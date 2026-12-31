@@ -25,7 +25,10 @@ Drive’s Trash is a private folder. Permanently deleting a Trash entry removes 
   writing on the device. If you close a new page before its first save, reopen it from
   **On this device** on the site. When the browser cannot keep a copy, stay in the tab or
   choose **Download writing** to keep the text.
-- If two tabs or devices edit a page, **Compare versions** shows the fields that differ.
+- The editor offers **Load changes** when the page changes elsewhere, without moving
+  your cursor. It checks on return and when this device reports changes. Outside the
+  demo it checks the visible page's versions every 15 seconds too. These checks do
+  not publish anything. **Compare versions** shows the fields that differ.
   Separate edits, including edits to different blocks of text, are selected for review.
   Choose what to keep where they overlap. **Save combination** keeps the result private.
   **Save mine as a copy** makes a separate draft and leaves the other version alone.

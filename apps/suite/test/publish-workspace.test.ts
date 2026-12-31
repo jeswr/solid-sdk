@@ -61,6 +61,8 @@ function fixture() {
   const repo: PublishRepository = {
     listSites: vi.fn(async () => ({ items: sites, invalid: [], trash: [] })),
     listPages: vi.fn(async () => ({ items: pages, invalid: [], trash: [] })),
+    latestSite: vi.fn(async (site) => site),
+    latestPage: vi.fn(async (_site, page) => page),
     listVersions: vi.fn(async () => ({ items: [], invalid: [] })),
     createSite: vi.fn(async (key, data) => ({
       url: `${root}publish/${key}/site.ttl`,
@@ -1009,4 +1011,150 @@ it("recognises a saved draft after a reply is lost and a later read confirms it"
   expect(await workspace.savePage(site.url, first.url, data, "draft", false, first)).toBe(true);
   expect(workspace.storedPage(site.url, first.url)?.etag).toBe('"next"');
   expect(failure).not.toHaveBeenCalled();
+});
+
+describe("following what is open", () => {
+  it("checks only the active page and keeps an exact version for the editor", async () => {
+    const { workspace, site, repo, first, second } = fixture();
+    await workspace.revisit(site.url);
+    await workspace.load();
+    await workspace.revisit("unknown");
+    const initial = workspace.getSnapshot();
+    await workspace.revisit(site.url, "new");
+    await workspace.revisit(site.url, first.url, true);
+    expect(repo.latestPage).toHaveBeenCalledOnce();
+    expect(repo.latestSite).toHaveBeenCalledOnce();
+    expect(workspace.getSnapshot()).toBe(initial);
+    const next = { ...first, etag: "after", data: { ...first.data, title: "A new heading" } };
+    vi.mocked(repo.latestPage).mockResolvedValueOnce(next);
+    await workspace.revisit(site.url, first.url);
+    expect(workspace.getSnapshot().review).toBe(1);
+    expect(workspace.storedPage(site.url, first.url)).toBe(next);
+    expect(workspace.storedPage(site.url, second.url)).toBe(second);
+    expect(repo.listPages).toHaveBeenCalledOnce();
+    expect(repo.listSites).toHaveBeenCalledOnce();
+    expect(repo.refreshPublic).not.toHaveBeenCalled();
+    expect(repo.savePage).not.toHaveBeenCalled();
+    vi.mocked(repo.latestPage).mockResolvedValueOnce(undefined);
+    await workspace.revisit(site.url, first.url);
+    expect(workspace.storedPage(site.url, first.url)).toBeUndefined();
+    expect(workspace.getSnapshot().trash.pages[site.url]).toEqual([]);
+    const gone = { ...second, etag: "out", data: { ...second.data, deleted: at } };
+    vi.mocked(repo.latestPage).mockResolvedValueOnce(gone);
+    await workspace.revisit(site.url, second.url);
+    expect(workspace.getSnapshot().trash.pages[site.url]).toEqual([gone]);
+    expect(repo.deletePage).not.toHaveBeenCalled();
+  });
+
+  it("updates the pages and appearance of one site without repairs or clearing Trash", async () => {
+    const { workspace, site, sites, repo, first, second } = fixture();
+    const other = { ...site, url: site.url.replace("notes", "walks") };
+    sites.push(other);
+    vi.mocked(repo.listSites).mockResolvedValueOnce({
+      items: sites,
+      trash: [],
+      invalid: [
+        { url: new URL("pages/broken.ttl", site.url).href },
+        { url: new URL("site.ttl", other.url).href },
+      ],
+    });
+    await workspace.load();
+    const named = { ...site, etag: "edited", data: { ...site.data, name: "New title" } };
+    const look = { url: new URL("look.ttl", site.url).href, data: { modified: at }, etag: "look" };
+    vi.mocked(repo.latestSite)
+      .mockResolvedValueOnce(named)
+      .mockResolvedValueOnce({ ...named, look });
+    const gone = { ...second, data: { ...second.data, deleted: at } };
+    vi.mocked(repo.listPages).mockResolvedValueOnce({
+      items: [first],
+      invalid: [{ url: "bad" }],
+      trash: [gone],
+    });
+    await workspace.revisit(site.url);
+    let snapshot = workspace.getSnapshot();
+    expect(snapshot.sites).toContainEqual(named);
+    expect(snapshot.pages[other.url]).toEqual([first, second]);
+    expect(snapshot.pages[site.url]).toEqual([first]);
+    expect(snapshot.trash.pages[site.url]).toEqual([gone]);
+    expect(snapshot.invalid).toEqual([{ url: other.url }, { url: "bad" }]);
+    expect(repo.expired).not.toHaveBeenCalled();
+    await workspace.revisit(site.url, first.url);
+    snapshot = workspace.getSnapshot();
+    expect(snapshot.sites).toContainEqual({ ...named, look });
+    expect(repo.refreshPublic).not.toHaveBeenCalled();
+    vi.mocked(repo.latestSite).mockResolvedValueOnce({ ...named, look: null });
+    await workspace.revisit(site.url, first.url);
+    expect(workspace.getSnapshot().sites).toContainEqual({ ...named, look: null });
+    vi.mocked(repo.latestSite).mockResolvedValueOnce(undefined);
+    await workspace.revisit(site.url);
+    expect(workspace.getSnapshot().sites).toEqual([other]);
+    const removed = { ...other, data: { ...other.data, deleted: at } };
+    vi.mocked(repo.latestSite).mockResolvedValueOnce(removed);
+    await workspace.revisit(other.url);
+    expect(workspace.getSnapshot().sites).toEqual([]);
+    expect(workspace.getSnapshot().trash.sites).toEqual([removed]);
+  });
+
+  it("keeps the current version during saves, on failure and after leaving", async () => {
+    const { workspace, site, repo, first, failure } = fixture();
+    await workspace.load();
+    const original = workspace.getSnapshot();
+    vi.mocked(repo.latestSite).mockRejectedValueOnce(new Error("Offline"));
+    await workspace.revisit(site.url);
+    const slow = deferred<StoredPage>();
+    vi.mocked(repo.latestPage).mockImplementationOnce(() => slow.promise);
+    const earlier = workspace.revisit(site.url, first.url, true);
+    await workspace.revisit(site.url, first.url, true);
+    slow.resolve({ ...first, etag: "old" });
+    await earlier;
+    expect(workspace.getSnapshot()).toBe(original);
+    const check = workspace.revisit(site.url);
+    const saved = workspace.savePage(
+      site.url,
+      first.url,
+      { ...first.data, title: "My title" },
+      "draft",
+    );
+    await workspace.revisit(site.url);
+    expect(await saved).toBe(true);
+    await check;
+    expect(workspace.storedPage(site.url, first.url)?.data.title).toBe("My title");
+    const cancel = new AbortController();
+    const stopping = workspace.revisit(site.url, undefined, false, cancel.signal);
+    cancel.abort();
+    await stopping;
+    const end = workspace.revisit(site.url);
+    workspace.dispose();
+    await end;
+    await workspace.revisit(site.url);
+    expect(failure).not.toHaveBeenCalled();
+    expect(workspace.storedPage(site.url, first.url)?.data.title).toBe("My title");
+  });
+});
+
+it("limits removal to the page or site version that was on screen", async () => {
+  const { workspace, repo, site, first } = fixture();
+  await workspace.load();
+  expect(
+    await workspace.trashPage(site.url, first.url, { ...first, etag: "before" }),
+  ).toBeUndefined();
+  expect(repo.trashPage).not.toHaveBeenCalled();
+  expect(await workspace.trashSite(site.url, { ...site, etag: "before" })).toBeUndefined();
+  expect(repo.trashSite).not.toHaveBeenCalled();
+  expect(await workspace.trashPage(site.url, first.url, first)).toBeTypeOf("function");
+  expect(await workspace.trashSite(site.url, site)).toBeUndefined();
+  expect(repo.trashSite).not.toHaveBeenCalled();
+  expect(await workspace.trashSite(site.url, site)).toBeTypeOf("function");
+});
+
+it("ignores the end of a site check after an account change", async () => {
+  const { repo, site } = fixture();
+  let active = true;
+  const workspace = createPublishWorkspace(repo, root, vi.fn(), () => active);
+  await workspace.load();
+  const before = workspace.getSnapshot();
+  const checking = workspace.revisit(site.url);
+  active = false;
+  await checking;
+  expect(workspace.getSnapshot()).toBe(before);
 });

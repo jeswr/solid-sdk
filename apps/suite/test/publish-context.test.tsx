@@ -519,3 +519,78 @@ it("keeps distinct storage warnings visible until dismissed or the account chang
   await act(async () => report?.("An earlier save finished"));
   expect(current.warnings).toEqual([]);
 });
+
+it("follows the open page and appearance while visible and stops on leaving", async () => {
+  const { watchOpenSite } = await import("../src/apps/publish/state/watch-open-site");
+  let tell!: (url: string) => void;
+  const stop = vi.fn();
+  const subscribe = (fn: typeof tell) => {
+    tell = fn;
+    return stop;
+  };
+  const visit = vi.fn(
+    async (_site: string, _page?: string, _pageOnly?: boolean, _signal?: AbortSignal) => {},
+  );
+  const folder = "https://pod.example/publish/notes/";
+  const site = `${folder}site.ttl`;
+  const page = `${folder}pages/test.ttl`;
+  const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  vi.useFakeTimers();
+  try {
+    const close = watchOpenSite({ mode: "solid", subscribe }, visit, site, page);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(visit).toHaveBeenCalledWith(site, page, true, expect.any(AbortSignal));
+    visit.mockClear();
+    tell(`${folder}versions/test.ttl`);
+    tell(`${folder}pages/else.ttl`);
+    tell("https://pod.example/publish/other/pages/test.ttl");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(visit).not.toHaveBeenCalled();
+    tell(page);
+    tell(`${folder}changes/test.ttl`);
+    tell(site);
+    tell(`${folder}look.ttl`);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(visit).toHaveBeenCalledOnce();
+    expect(visit).toHaveBeenCalledWith(site, page, false, expect.any(AbortSignal));
+    visit.mockClear();
+    visible.mockReturnValue("hidden");
+    await vi.advanceTimersByTimeAsync(30_000);
+    visible.mockReturnValue("visible");
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(visit).not.toHaveBeenCalled();
+    online.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(visit).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(visit).toHaveBeenLastCalledWith(site, page, true, expect.any(AbortSignal));
+    expect(visit).toHaveBeenCalledTimes(2);
+    const signal = visit.mock.calls[0]?.[3];
+    visit.mockClear();
+    tell(page);
+    close();
+    expect(signal?.aborted).toBe(true);
+    expect(stop).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(visit).not.toHaveBeenCalled();
+    const leave = watchOpenSite({ mode: "demo", subscribe }, visit, site);
+    tell(page);
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(visit).toHaveBeenCalledOnce();
+    expect(visit).toHaveBeenCalledWith(site, undefined, false, expect.any(AbortSignal));
+    leave();
+    const hide = watchOpenSite({ mode: "demo", subscribe }, visit, site, page);
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(visit).toHaveBeenCalledTimes(2);
+    hide();
+  } finally {
+    online.mockRestore();
+    visible.mockRestore();
+    vi.useRealTimers();
+  }
+});

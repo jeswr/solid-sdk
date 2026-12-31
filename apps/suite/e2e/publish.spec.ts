@@ -1336,3 +1336,40 @@ test("a full device offers a text download and asks before leaving offline writi
   await open(page);
   await expect(text(page)).toContainText("A notebook for tomorrow.");
 });
+
+test("an open page offers changes from a second tab and the site list follows later edits", async ({
+  page,
+}) => {
+  await open(page, "/publish?site=field-journal");
+  await page.getByRole("link", { name: "A winter window box", exact: true }).click();
+  await expect(title(page)).toHaveValue("A winter window box");
+  await historySettled(page);
+  const other = await page.context().newPage();
+  try {
+    await open(other, page.url());
+    await expect(title(other)).toHaveValue("A winter window box");
+    await title(page).selectText();
+    await title(other).fill("Bringing the garden indoors");
+    await saved(other);
+    await page.bringToFront();
+    const load = button(page, "Load changes");
+    await expect(load).toBeVisible();
+    await expect(title(page)).toHaveValue("A winter window box");
+    await expect(button(page, "Publish")).toBeDisabled();
+    await audit(page);
+    await capture(page, "changes-ready");
+    await load.focus();
+    await page.keyboard.press("Enter");
+    await expect(title(page)).toHaveValue("Bringing the garden indoors");
+    await expect(title(page)).toBeFocused();
+    await saved(page);
+    await button(page, "Back to The little field journal").click();
+    await expect(page.getByRole("link", { name: "Bringing the garden indoors" })).toBeVisible();
+    await title(other).fill("A garden on the windowsill");
+    await saved(other);
+    await expect(page.getByRole("link", { name: "A garden on the windowsill" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Bringing the garden indoors" })).toHaveCount(0);
+  } finally {
+    await other.close();
+  }
+});

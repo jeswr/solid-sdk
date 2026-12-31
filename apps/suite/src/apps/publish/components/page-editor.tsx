@@ -26,7 +26,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { ArrowLeft, Ellipsis, Eye } from "lucide-react";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppFrame } from "@/shell/app-frame";
 import { mayLeave, warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -55,6 +55,7 @@ import { ownPictures } from "../lib/pictures";
 import { previewPages } from "../lib/preview";
 import { type Autosave, createAutosave, type SaveState } from "../state/autosave";
 import { usePublish } from "../state/publish-context";
+import { watchOpenSite } from "../state/watch-open-site";
 import { BodyEditor, type BodyEditorHandle } from "./body-editor";
 import { CompareVersions } from "./compare-versions";
 import { Confirm, type Question, questions } from "./confirm";
@@ -158,7 +159,18 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   }));
   const [state, setState] = useState<SaveState>("saved");
   const [onDevice, setOnDevice] = useState(true);
-  const [conflict, setConflict] = useState(start.conflict);
+  const [notice, setNotice] = useState<"conflict" | "update" | undefined>(
+    start.conflict ? "conflict" : undefined,
+  );
+  const conflict = notice !== undefined;
+  const focusLoaded = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the title is mounted again with the new body
+  useLayoutEffect(() => {
+    if (focusLoaded.current) {
+      focusLoaded.current = false;
+      document.getElementById("pub-title")?.focus();
+    }
+  }, [opened.version]);
   const [comparing, setComparing] = useState(false);
   const [copying, setCopying] = useState(false);
   const mounted = useRef(true);
@@ -197,19 +209,37 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     setOnDevice(start.device.keep(value, at, base));
   }
   /** The stored page when it is no longer the one these words started from: ask before saving. */
-  function changedElsewhere(): boolean {
+  function changedElsewhere(background = false): boolean {
     const page = current();
-    if ((page ? revisionOf(page) : "") === now.current.base.revision) return false;
+    if (
+      (page ? revisionOf(page) : "") === now.current.base.revision &&
+      workspace.getSnapshot().sites.some((item) => item.url === site.url)
+    )
+      return false;
     toast.dismiss("publish-failure");
     now.current.conflict = true;
-    setConflict(true);
+    setNotice(background ? "update" : "conflict");
     return true;
   }
+  useEffect(() => {
+    if (online && !comparing && !history && !publishing && !question)
+      return watchOpenSite(session, workspace.revisit, site.url, url);
+  }, [online, session, workspace, site.url, url, comparing, history, publishing, question]);
+  // Only a confirmed external read can raise this prompt. A save in this tab also changes
+  // the snapshot, just before the save promise resolves and advances the editor's base.
+  const reviewed = useRef(snapshot.review);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: compare once per external read
+  useLayoutEffect(() => {
+    if (reviewed.current === snapshot.review) return;
+    reviewed.current = snapshot.review;
+    changedElsewhere(true);
+  }, [snapshot.review]);
   /** Publish, unpublish and the like change the stored page themselves, so saving waits. */
   const acting = useRef<Promise<unknown>>(undefined);
   async function act(mode: "publish" | "unpublish" | "discard", data: PageData) {
     if (now.current.conflict || changedElsewhere()) return false;
-    const work = workspace.savePage(site.url, url, data, mode, closed ? "reopen" : true, current());
+    const confirmed = mode === "publish" && !live ? (closed ? "reopen" : true) : false;
+    const work = workspace.savePage(site.url, url, data, mode, confirmed, current());
     acting.current = work;
     const done = await work;
     acting.current = undefined;
@@ -314,7 +344,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
       epoch,
     };
     setComparing(false);
-    setConflict(false);
+    setNotice(undefined);
     setDraft(next);
     setOpened((last) => ({ body: openBody(next.body), version: last.version + 1 }));
     if (sameDraft(next, editorDraft(working(other)))) {
@@ -533,16 +563,24 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     if (last) await deletePage(workspace, site.url, last);
   }
 
-  const status = conflict
-    ? "Not saved"
-    : online
-      ? {
-          saved: exists ? "Saved" : "",
-          unsaved: "Saving soon…",
-          saving: "Saving…",
-          failed: "Not saved",
-        }[state]
-      : "Offline";
+  const newer =
+    notice === "update" &&
+    stored &&
+    state === "saved" &&
+    now.current.base.original &&
+    sameDraft(draft, now.current.base.original);
+  const status = newer
+    ? "New version"
+    : conflict
+      ? "Not saved"
+      : online
+        ? {
+            saved: exists ? "Saved" : "",
+            unsaved: "Saving soon…",
+            saving: "Saving…",
+            failed: "Not saved",
+          }[state]
+        : "Offline";
   const pictures = ownPictures(`${draft.body}\n${draft.image}`, site.url).length;
   const undescribed = undescribedPictures(draft.body);
   /** Whether publishing this makes it what the site opens with. */
@@ -705,7 +743,31 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
             </div>
           </div>
         )}
-        {conflict && stored && (
+        {newer && stored && (
+          <div className="pub-conflict pub-newer" role="status">
+            <p>A newer version is ready. Keep writing here or load the changes.</p>
+            <div className="pub-actions">
+              <Button
+                size="sm"
+                variant="outline"
+                id="pub-compare-open"
+                onClick={() => setComparing(true)}
+              >
+                Compare versions
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  focusLoaded.current = true;
+                  resolve(stored, editorDraft(working(stored)));
+                }}
+              >
+                Load changes
+              </Button>
+            </div>
+          </div>
+        )}
+        {conflict && stored && !newer && (
           <div className="pub-conflict" role="alert">
             <p>
               This page changed in another tab or on another device. Compare the edits before

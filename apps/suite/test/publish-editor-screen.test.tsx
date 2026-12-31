@@ -691,3 +691,74 @@ it("offers a new draft after a page is moved to Trash elsewhere", async () => {
     expect(listing.items[0]?.data.title).toBe("Copy of Writing to keep");
   });
 });
+
+it("offers a newer version on return without moving the cursor or writing it back", async () => {
+  await open();
+  await write("Last summer");
+  await flush();
+  await saved();
+  await changeElsewhere("This autumn");
+  const textarea = title();
+  textarea.focus();
+  textarea.setSelectionRange(1, 3);
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await settle(300);
+  await vi.waitFor(async () => {
+    await settle(20);
+    expect(button("Load changes")).toBeTruthy();
+  });
+  expect(title()).toBe(textarea);
+  expect(title().value).toBe("Last summer");
+  expect(textarea.selectionStart).toBe(1);
+  expect(textarea.selectionEnd).toBe(3);
+  expect(button("Publish")?.disabled).toBe(true);
+  await press("Load changes");
+  expect(title().value).toBe("This autumn");
+  expect(document.activeElement).toBe(title());
+  expect(state()).toBe("Saved");
+  expect((await storedPage())?.data.title).toBe("This autumn");
+  await changeElsewhere("In winter");
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  await settle(300);
+  await vi.waitFor(async () => {
+    await settle(20);
+    expect(button("Load changes")).toBeTruthy();
+  });
+  await press("type");
+  await conflict();
+  expect(button("Load changes")).toBeUndefined();
+  await press("Compare versions");
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain("In winter");
+  await press("Save combination");
+  await saved();
+  expect((await storedPage())?.data).toMatchObject({ title: "In winter", body: "Typed words" });
+});
+
+it("reviews another save made during comparison before keeping a combination", async () => {
+  await open();
+  await write("A draft");
+  await flush();
+  await saved();
+  await changeElsewhere("First revision");
+  await press("type");
+  await flush();
+  await conflict();
+  await press("Compare versions");
+  const dialog = document.querySelector("[role=dialog]");
+  expect(dialog?.textContent).toContain("First revision");
+  await changeElsewhere("Second revision");
+  expect(dialog?.textContent).toContain("First revision");
+  await press("Save combination");
+  await conflict();
+  expect((await storedPage())?.data).toMatchObject({ title: "Second revision", body: "" });
+  expect(recoverDraft(localStorage, key())?.draft.body).toBe("Typed words");
+  await press("Compare versions");
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain("Second revision");
+  await press("Save combination");
+  await saved();
+  expect((await storedPage())?.data).toMatchObject({
+    title: "Second revision",
+    body: "Typed words",
+  });
+});

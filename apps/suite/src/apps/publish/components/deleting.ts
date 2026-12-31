@@ -33,6 +33,10 @@ async function tell(work: Promise<Undo | undefined>, name: string, open: boolean
   return true;
 }
 export const deletePage = (workspace: PublishWorkspace, siteUrl: string, page: StoredPage) =>
-  tell(workspace.trashPage(siteUrl, page.url), nameOf(page), page.data.status === "published");
-export const deleteSite = (workspace: PublishWorkspace, { url, data }: StoredSite) =>
-  tell(workspace.trashSite(url), data.name, Boolean(data.publicUrl));
+  tell(
+    workspace.trashPage(siteUrl, page.url, page),
+    nameOf(page),
+    page.data.status === "published",
+  );
+export const deleteSite = (workspace: PublishWorkspace, site: StoredSite) =>
+  tell(workspace.trashSite(site.url, site), site.data.name, Boolean(site.data.publicUrl));

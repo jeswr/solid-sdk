@@ -32,6 +32,7 @@ import { pageIdOf, siteKeyOf } from "../lib/address";
 import { copyOf, devicePages, deviceStorage, working } from "../lib/editor";
 import { previewPages } from "../lib/preview";
 import { usePublish } from "../state/publish-context";
+import { watchOpenSite } from "../state/watch-open-site";
 import { Confirm, type Question, questions } from "./confirm";
 import { deletePage, deleteSite } from "./deleting";
 import { goTo, PlaceLink } from "./place";
@@ -132,6 +133,10 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
   const [preview, setPreview] = useState<{ slug?: string }>();
   const [question, setQuestion] = useState<Question>();
   const [find, setFind] = useState("");
+  useEffect(() => {
+    if (!offline.disabled && !settings && !preview && !question)
+      return watchOpenSite(session, workspace.revisit, site.url);
+  }, [offline.disabled, settings, preview, question, session, site.url, workspace]);
   const root = repository.publicUrl(site);
   // Until readers can't open a page any more, it stays where it was.
   const [leaving, setLeaving] = useState<ReadonlyMap<string, StoredPage>>(new Map());
@@ -181,7 +186,9 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
   }
   async function unpublish(page: StoredPage) {
     setLeaving((all) => new Map(all).set(page.url, page));
-    await tellUnpublished(workspace.savePage(site.url, page.url, page.data, "unpublish"));
+    await tellUnpublished(
+      workspace.savePage(site.url, page.url, page.data, "unpublish", false, page),
+    );
     setLeaving((all) => new Map([...all].filter(([url]) => url !== page.url)));
   }
   /** A private draft with the same words and pictures, to start another from. */

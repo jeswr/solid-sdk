@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 import type { StoredPage, StoredSite } from "@jeswr/solid-publish";
 import { act, type ReactNode } from "react";
@@ -7,6 +8,8 @@ import { expect, it, vi } from "vitest";
 import { SiteView } from "../src/apps/publish/components/site-view";
 
 const seam = vi.hoisted(() => ({
+  revisit: vi.fn(),
+  subscribe: vi.fn(() => () => {}),
   reorder: vi.fn(),
   updatePublic: vi.fn(),
   savePage: vi.fn(),
@@ -18,6 +21,7 @@ const seam = vi.hoisted(() => ({
 vi.mock("../src/apps/publish/state/publish-context", () => ({
   usePublish: () => ({
     workspace: {
+      revisit: seam.revisit,
       reorder: seam.reorder,
       updatePublic: seam.updatePublic,
       reopen: seam.reopen,
@@ -25,7 +29,7 @@ vi.mock("../src/apps/publish/state/publish-context", () => ({
     },
     repository: { publicUrl: () => "https://pod.example/public/sites/site/" },
     snapshot: { sites: [], outdated: seam.outdated, closed: seam.closed, pending: seam.pending },
-    session: { displayName: "Writer" },
+    session: { displayName: "Writer", subscribe: seam.subscribe },
   }),
 }));
 vi.mock("@/shell/app-frame", () => ({

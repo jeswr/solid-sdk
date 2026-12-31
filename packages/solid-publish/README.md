@@ -136,6 +136,12 @@ as `page.changes` when newer than the publication. Readers see nothing until `pu
 Operations on stale edits fail their version check. Publishing a page exactly as it is
 (to finish an update) and re-ordering keep its changes.
 
+`latestSite(site)` and `latestPage(site, page)` check just the open documents by
+version, including the appearance or the page's private edits. They read changed
+documents without scanning the site or updating any files. A missing source gives
+`undefined`, a source in Trash has its deletion date, and a network error rejects.
+Keep the version the author actually edited as the precondition for a save.
+
 An edit written during deletion or on a device with a slow clock can be absent from the
 draft. Restore keeps those words privately in Version history. Before replacing or clearing
 unseen edits, Publish also saves any distinct words there, even when ordinary history is

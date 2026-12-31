@@ -32,6 +32,8 @@ export interface PublishData {
 export type Undo = () => Promise<boolean>;
 export interface PublishSnapshot extends PublishData {
   status: "loading" | "ready" | "error";
+  /** Advances only on a read from another tab or device, never an optimistic change. */
+  review: number;
   pending: number;
   error: string | null;
   /** Public sites whose readers do not yet see everything that is saved. */
@@ -68,6 +70,7 @@ export function createPublishWorkspace(
   let snapshot: PublishSnapshot = {
     ...baseline,
     status: "loading",
+    review: 0,
     pending: 0,
     error: null,
     outdated: [],
@@ -83,6 +86,8 @@ export function createPublishWorkspace(
   const partialLooks = new WeakMap<StoredSite, StoredSite>();
   let uploads = 0;
   let generation = 0;
+  let reviewing = 0;
+  let review = 0;
   let checking = 0;
   let nextId = 0;
   let active = true;
@@ -94,6 +99,7 @@ export function createPublishWorkspace(
     snapshot = {
       ...visible,
       status,
+      review,
       pending: pending.length,
       error,
       outdated: [...outdated],
@@ -377,6 +383,68 @@ export function createPublishWorkspace(
       },
     },
   });
+  function sameSite(a: StoredSite, b: StoredSite) {
+    return (
+      a.etag === b.etag && a.look?.etag === b.look?.etag && (a.look === null) === (b.look === null)
+    );
+  }
+  /** Follow another writer without triggering any of the repair or deletion work done on load.
+   * Stage a complete read. Never place an older answer over a later read, save or account. */
+  async function revisit(
+    siteUrl: string,
+    pageUrl?: string,
+    pageOnly = false,
+    signal?: AbortSignal,
+  ) {
+    const open = baseline.sites.find((item) => item.url === siteUrl);
+    if (!active || !open || pending.length) return;
+    const version = generation;
+    const visit = ++reviewing;
+    let next = baseline;
+    try {
+      const latest = pageOnly ? open : await repository.latestSite(open);
+      if (!latest || latest.data.deleted) {
+        next = withoutSite(siteUrl)(next);
+        if (latest) next.trash.sites.unshift(latest);
+      } else {
+        if (!sameSite(open, latest)) next = replaceSite(next, latest);
+        if (pageUrl) {
+          const before = storedPage(siteUrl, pageUrl);
+          if (before) {
+            const now = await repository.latestPage(latest, before);
+            if (!now || now.data.deleted) {
+              next = withoutPage(siteUrl, pageUrl)(next);
+              if (now) next = intoTrash(next, siteUrl, now);
+            } else if (revisionOf(now) !== revisionOf(before))
+              next = replacePage(next, siteUrl, now);
+          }
+        } else {
+          const { items, trash, invalid } = await repository.listPages(latest);
+          const folder = new URL("pages/", siteUrl).href;
+          next = {
+            ...next,
+            pages: { ...next.pages, [siteUrl]: items },
+            trash: { ...next.trash, pages: { ...next.trash.pages, [siteUrl]: trash } },
+            invalid: [...next.invalid.filter(({ url }) => !url.startsWith(folder)), ...invalid],
+          };
+        }
+      }
+    } catch {
+      // Keep the last confirmed version. A failed read is never evidence of deletion.
+      return;
+    }
+    if (
+      version !== generation ||
+      visit !== reviewing ||
+      signal?.aborted ||
+      !isCurrent() ||
+      next === baseline
+    )
+      return;
+    baseline = next;
+    ++review;
+    emit();
+  }
   function erasePage(siteUrl: string, url: string, timeUp = false) {
     const without = withoutPage(siteUrl, url);
     return move(
@@ -458,6 +526,7 @@ export function createPublishWorkspace(
       };
     },
     load,
+    revisit,
     /** Only recheck the audience. No source reload, publication or interruption to a draft. */
     checkAccess: () => catchUp(true),
     dispose() {
@@ -610,11 +679,17 @@ export function createPublishWorkspace(
       );
     },
     /** Off the public site and into the trash. Answers with the way back, once it is there. */
-    async trashPage(siteUrl: string, url: string): Promise<Undo | undefined> {
+    async trashPage(
+      siteUrl: string,
+      url: string,
+      expected?: StoredPage,
+    ): Promise<Undo | undefined> {
       let undo: Undo | undefined;
       const without = withoutPage(siteUrl, url);
       await move(without, siteUrl, async () => {
         const current = page(siteUrl, url);
+        if (expected && revisionOf(current) !== revisionOf(expected))
+          throw new PublicationError(CHANGED_ELSEWHERE);
         const published = current.data.status === "published";
         const behind = outdated.has(siteUrl);
         // Until it is done, readers may still see something of it.
@@ -645,11 +720,13 @@ export function createPublishWorkspace(
     /** For good. */
     erasePage: (siteUrl: string, url: string) => erasePage(siteUrl, url),
     /** Take the whole site down and into the trash. Answers with the way back, once it is there. */
-    async trashSite(url: string): Promise<Undo | undefined> {
+    async trashSite(url: string, expected?: StoredSite): Promise<Undo | undefined> {
       let undo: Undo | undefined;
       const without = withoutSite(url);
       await move(without, url, async () => {
-        const { site: gone, open } = await repository.trashSite(site(url));
+        const before = site(url);
+        if (expected && !sameSite(before, expected)) throw new PublicationError(CHANGED_ELSEWHERE);
+        const { site: gone, open } = await repository.trashSite(before);
         setShut(url, false);
         outdated.delete(url);
         undo = () =>

@@ -90,6 +90,10 @@ export const erasedAfter = (deleted: Date) => new Date(deleted.getTime() + TRASH
 export interface PublishRepository {
   listSites(): Promise<ListingWithTrash<StoredSite>>;
   listPages(site: StoredSite): Promise<ListingWithTrash<StoredPage>>;
+  /** Check the versions of just the open documents, including appearance and private changes.
+   * A missing file returns undefined. A record moved to Trash still has a deletion date. */
+  latestSite(site: StoredSite): Promise<StoredSite | undefined>;
+  latestPage(site: StoredSite, page: StoredPage): Promise<StoredPage | undefined>;
   /** The earlier contents of one page, kept privately as WebPage documents. */
   listVersions(site: StoredSite, page: StoredPage, before?: string): Promise<VersionListing>;
   /** The requested key is a preference. Open the returned URL after the folder is reserved. */
@@ -800,6 +804,40 @@ export function publishRepository(
       );
       return undefined;
     }
+  }
+  /** A hint to a reader. Writes always check their own preconditions again. */
+  async function versionAt(url: string) {
+    try {
+      return validator((await storage.head(url)).etag);
+    } catch (error) {
+      if (!missing(error)) throw error;
+      return undefined;
+    }
+  }
+  async function latestSite(site: StoredSite): Promise<StoredSite | undefined> {
+    siteKey(site);
+    const tag = await versionAt(site.url);
+    if (!tag) return;
+    const { look, ...before } = site;
+    const main = tag === site.etag ? before : await read<SiteData>(site.url, parseSite);
+    const appearance = await versionAt(lookUrl(site.url));
+    if (!appearance) return main;
+    const current = appearance === look?.etag ? look : await readLook(site.url);
+    return current === undefined ? main : { ...main, look: current };
+  }
+  async function latestPage(site: StoredSite, page: StoredPage): Promise<StoredPage | undefined> {
+    const url = changesUrl(site, page);
+    const tag = await versionAt(page.url);
+    if (!tag) return;
+    const { changes, ...before } = page;
+    const main = tag === page.etag ? before : await read<PageData>(page.url, parsePage);
+    if (main.data.status !== "published") return main;
+    const edits = await versionAt(url);
+    if (!edits) return main;
+    const current = edits === changes?.etag ? changes : await readChanges(url);
+    return current && current.data.modified > main.data.modified
+      ? { ...main, changes: current }
+      : main;
   }
   async function listPages(site: StoredSite): Promise<ListingWithTrash<StoredPage>> {
     siteKey(site);
@@ -2112,6 +2150,8 @@ export function publishRepository(
   return {
     listSites,
     listPages,
+    latestSite,
+    latestPage,
     listVersions,
     createSite,
     saveSite,

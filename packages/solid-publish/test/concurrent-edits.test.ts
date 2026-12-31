@@ -157,3 +157,69 @@ it("leaves both the draft and concurrent edit intact until a private copy is saf
   expect((await storage.head(page.url)).etag).toBe(draft.page.etag);
   expect((await storage.head(other?.changes?.url as string)).etag).toBe(other?.changes?.etag);
 });
+
+it("checks an open page by version and reads only the documents that changed", async () => {
+  const { repo, site, page, open, wrap, storage } = await opened(true);
+  const readRdf = vi.fn(storage.readRdf);
+  const watching = open(wrap({ readRdf }));
+  expect(await watching.latestPage(site, page)).toEqual(page);
+  expect(readRdf).not.toHaveBeenCalled();
+  const edits = await repo.saveChanges(site, page, {
+    ...page.data,
+    body: privateWords,
+    modified: offsetDate(1000),
+  });
+  expect(await watching.latestPage(site, page)).toEqual(edits);
+  expect(readRdf.mock.calls.map(([url]) => url)).toEqual([edits.changes?.url]);
+  readRdf.mockClear();
+  expect(await watching.latestPage(site, edits)).toEqual(edits);
+  expect(readRdf).not.toHaveBeenCalled();
+  const cleared = await repo.discardChanges(site, edits);
+  expect(await watching.latestPage(site, edits)).toEqual(cleared);
+  const taken = await repo.unpublish(site, cleared);
+  expect(await watching.latestPage(site, cleared)).toEqual(taken.page);
+  expect(readRdf.mock.calls.map(([url]) => url)).toEqual([page.url]);
+  await storage.delete(page.url, { ifMatch: taken.page.etag });
+  expect(await watching.latestPage(site, taken.page)).toBeUndefined();
+});
+
+it("reads only this site's saved versions and keeps earlier private edits out of a new publication", async () => {
+  const { repo, site, page, open, wrap, storage } = await opened(true);
+  await repo.saveChanges(site, page, { ...page.data, body: privateWords, modified: at });
+  const head = vi.fn(storage.head);
+  const watching = open(wrap({ head }));
+  await expect(watching.latestPage(site, { ...page, url: site.url })).rejects.toThrow(/outside/);
+  expect(head).not.toHaveBeenCalled();
+  expect(await watching.latestPage(site, page)).toEqual(page);
+  head.mockRejectedValueOnce(new Error("Offline"));
+  await expect(watching.latestPage(site, page)).rejects.toThrow("Offline");
+});
+
+it("checks site details and appearance without touching other sites or the public files", async () => {
+  const { repo, site, open, wrap, storage } = await opened(true);
+  const readRdf = vi.fn(storage.readRdf);
+  const watching = open(wrap({ readRdf }));
+  expect(await watching.latestSite(site)).toEqual(site);
+  expect(readRdf).not.toHaveBeenCalled();
+  const named = await repo.saveSite(site, { ...site.data, name: "High tides" });
+  expect(await watching.latestSite(site)).toEqual(named);
+  const styled = await repo.saveLook(named, { accent: "green", modified: at });
+  expect(await watching.latestSite(named)).toEqual(styled);
+  const look = styled.look;
+  if (!look) throw new Error("Expected a saved appearance");
+  const disappearing = open(
+    wrap({
+      async readRdf(url, options) {
+        if (url === look.url) await storage.delete(look.url, { ifMatch: look.etag });
+        return storage.readRdf(url, options);
+      },
+    }),
+  );
+  readRdf.mockClear();
+  expect(await watching.latestSite(styled)).toEqual(styled);
+  expect(readRdf).not.toHaveBeenCalled();
+  expect(await disappearing.latestSite(named)).toEqual(named);
+  expect(await watching.latestSite(styled)).toEqual(named);
+  await storage.delete(site.url, { ifMatch: named.etag });
+  expect(await watching.latestSite(styled)).toBeUndefined();
+});
