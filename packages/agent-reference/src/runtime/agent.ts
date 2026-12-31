@@ -3372,8 +3372,14 @@ export class AgentRuntime {
       );
     delete this.state.pending[pending.actionDigest];
     const cont = pending.continuation as unknown as Continuation;
-    // Only a held reply makes the exchange wait. Ending its question is no activity in it.
-    if (conversation && cont.type === "reply")
+    // Only a held reply makes the exchange wait, until the last one in it has ended. Ending its
+    // question is no activity in it.
+    const waits = Object.values(this.state.pending).some(
+      (other) =>
+        other.conversation === pending.conversation &&
+        (other.continuation as unknown as Continuation).type === "reply",
+    );
+    if (conversation && cont.type === "reply" && !waits)
       this.apply(conversation, { type: "approval-resolved", at: conversation.updatedAt });
     if (this.keepsRecordByPolicy()) this.clearUnusedApprovals(pending.actionDigest);
     if (cont.type !== "effect") return;

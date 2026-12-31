@@ -7664,6 +7664,68 @@ it.each([
   f.b.close();
 });
 
+it.each([
+  "one by one",
+  "by a stop",
+] as const)("keeps a due challenge until the last held reply of its exchange ends (%s)", async (mode) => {
+  const f = await dueChallenge();
+  const runtime = f.a;
+  const conversation = () => required(runtime.conversation(f.conversation));
+  const held = (name: string) =>
+    runtime["park"](
+      f.conversation,
+      {
+        action: `urn:test:${name}`,
+        operation: "urn:test:operation",
+        target: "urn:test:target",
+        parameters: {},
+        conversation: f.conversation,
+        recipient: offeree.party,
+      },
+      {
+        type: "reply",
+        inReplyTo: `urn:test:${name}-delivery`,
+        reply: { type: "refuse", reason: "not-authorised" },
+      },
+      [],
+      true,
+    );
+  const first = held("first");
+  expect(conversation().phase).toBe("awaiting-approval");
+  // Two receipts take an agreement with outcomes of both parties out of the wait and back.
+  runtime["state"].conversations[f.conversation] = { ...conversation(), phase: "uncertain" };
+  runtime["state"].conversations[f.conversation] = { ...conversation(), phase: "agreed" };
+  const second = held("second");
+  expect(conversation().phase).toBe("awaiting-approval");
+  const end = (question: typeof first) =>
+    runtime["cancelQuestion"](
+      required(runtime["state"].pending[question.actionDigest]),
+      f.now().toISOString(),
+    );
+  if (mode === "one by one") {
+    end(first);
+    expect(conversation().phase).toBe("awaiting-approval");
+    expect(runtime.agreementMessages()).toMatchObject([{ id: f.id, state: "waiting" }]);
+    end(second);
+  } else
+    await runtime.stop(
+      await signPrincipalInstruction(f.cast.get(offeror.name).ownerKey, {
+        type: "PrincipalInstruction",
+        actor: offeror.actor,
+        issuer: offeror.party,
+        action: "stop",
+        sequence: 1,
+        issuedAt: f.now().toISOString(),
+        validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
+      }),
+    );
+  expect(conversation().phase).not.toBe("awaiting-approval");
+  if (mode === "one by one")
+    expect(runtime.agreementMessages()).toMatchObject([{ id: f.id, state: "due" }]);
+  runtime.close();
+  f.b.close();
+});
+
 it("keeps the mark of a newer attempt when an older one answers late", async () => {
   const f = await dueChallenge();
   const runtime = f.a;
