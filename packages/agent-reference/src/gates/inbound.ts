@@ -872,7 +872,7 @@ export class InboundGate {
     if (isMessagePacket(wire)) {
       let configuration: string;
       try {
-        configuration = documentConfiguration(wire, this.deps.gate).configuration;
+        configuration = documentConfiguration(wire).configuration;
       } catch {
         return false;
       }
@@ -992,7 +992,7 @@ export class InboundGate {
     if (isMessagePacket(wire)) {
       let declared: ReturnType<typeof documentConfiguration>;
       try {
-        declared = documentConfiguration(wire, this.deps.gate);
+        declared = documentConfiguration(wire);
       } catch (error) {
         const refused = refusal(error);
         return refused.reason === "bounds-exceeded"

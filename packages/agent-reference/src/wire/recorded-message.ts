@@ -69,7 +69,7 @@ async function verifyDecodedProof(
   const resolveActor = trust.actorResolver(trust.receiptTime(digestBytes(proof), at), ownKey);
   if (packet) {
     try {
-      const declared = documentConfiguration(packet, local);
+      const declared = documentConfiguration(packet);
       if (!declared.signed) return undefined;
       const resolve = (id: string) => resolveActor(id.replace(/^urn:awp:key:/, ""));
       const checked = await verifyMessagePacket(packet, {

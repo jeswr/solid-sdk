@@ -2715,8 +2715,13 @@ it("honors nanosecond issuance and expiry boundaries for role validity", async (
     roleUntil: until,
   });
   expect((await f.submit({ signer: roleHolder }, f.roleKey)).disposition).toBe("rejected");
-  f.advance("2026-11-13T09:00:00.001Z");
-  expect((await f.submit({ signer: roleHolder }, f.roleKey)).disposition).toBe("accepted");
+  const issuedAt = "2026-11-13T09:00:00.001Z";
+  f.advance(issuedAt);
+  expect((await f.submit({ signer: roleHolder }, f.roleKey)).disposition).toBe("rejected");
+  expect(f.released()).toBe(0);
+  expect((await f.submit({ signer: roleHolder, issuedAt }, f.roleKey)).disposition).toBe(
+    "accepted",
+  );
   expect(f.released()).toBe(1);
 });
 
