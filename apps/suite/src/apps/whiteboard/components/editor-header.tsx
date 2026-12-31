@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -199,10 +200,12 @@ export const EditorHeader = memo(function EditorHeader({
       <IconButton label="All boards" variant="ghost" onClick={onBack}>
         <ArrowLeft className="suite-rtl-mirror" size={19} aria-hidden="true" />
       </IconButton>
-      <BoardTitle title={title} onRename={onRename} />
-      <span className="wb-save" data-state={readOnly ? "readonly" : status}>
-        {readOnly ? (canComment ? "Can comment" : "View only") : SAVE_TEXT[status]}
-      </span>
+      <div className={readOnly ? "wb-read-title" : "wb-write-title"}>
+        <BoardTitle title={title} onRename={onRename} />
+        <span className="wb-save" data-state={readOnly ? "readonly" : status}>
+          {readOnly ? (canComment ? "Can comment" : "View only") : SAVE_TEXT[status]}
+        </span>
+      </div>
       {/* Every pause saves, so only trouble is read out, and the end of it. */}
       <span role="status" className="wb-hidden">
         {trouble}

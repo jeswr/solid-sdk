@@ -2,9 +2,62 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Scene } from "@jeswr/excalidraw-scene";
 import { StorageError } from "@jeswr/storage-client";
-import { hear, heardOf, type Remark } from "../lib/comments";
+import { checkChanges } from "../lib/comment-edits";
+import {
+  type BoardMessage,
+  type BoardThread,
+  bringBack,
+  hear,
+  heardOf,
+  isRemoval,
+  type Remark,
+  removeMessage,
+  revise,
+  sameMessage,
+  threadsOf,
+  withdrawn,
+} from "../lib/comments";
 import { QUIET_LOOK_MS } from "../lib/look";
 import type { BoardRemarks, Waiting } from "../lib/remarks";
+
+/** The old text stays in memory for a refusal. Never send it back to the folder. */
+export interface LocalRevision {
+  remark: Remark;
+  original: BoardMessage;
+  thread: BoardThread;
+}
+
+/** The pod's next drawing may still show the original while an edit is in
+ * transit or waiting for an editor. Hide only that exact copy in this tab. */
+export class LocalRevisions {
+  private readonly changes = new Map<string, LocalRevision>();
+  remember(change: LocalRevision) {
+    this.changes.set(change.remark.message.id, change);
+  }
+  apply(scene: Scene) {
+    let next = scene;
+    const retired = withdrawn(scene);
+    for (const { remark, original, thread } of this.changes.values()) {
+      const current = threadsOf(next).find(({ id }) => thread.id === id);
+      if (retired.has(original.id)) this.changes.delete(remark.message.id);
+      if (!current) continue;
+      const matches = current.messages.filter((m) => m.id === original.id);
+      if (matches.length !== 1 || !sameMessage(matches[0] as BoardMessage, original)) continue;
+      const done = current.messages.some(({ id }) => id === remark.message.id);
+      next = revise(next, thread.id, original, done || isRemoval(remark) ? null : remark.message);
+    }
+    return next;
+  }
+  refused(scene: Scene, remark: Remark) {
+    const { message, place } = remark;
+    const change = this.changes.get(message.id);
+    if (!change) return removeMessage(scene, place.id, message.id);
+    this.changes.delete(message.id);
+    const { original, thread } = change;
+    if (isRemoval(remark)) return bringBack(scene, thread, original);
+    return revise(scene, thread.id, message, original);
+  }
+}
 
 /**
  * The comments that go through the folder beside a board: brings in what others left there, and
@@ -17,7 +70,9 @@ export class RemarkPost {
   private nextCheck = 0;
   private busy = false;
   constructor(
-    private readonly remarks: Pick<BoardRemarks, "list" | "post" | "clear" | "useless">,
+    private readonly remarks: Pick<BoardRemarks, "list" | "post" | "clear" | "useless"> & {
+      readonly folder?: string;
+    },
     private readonly told: {
       /** Comments in the folder that the board doesn't have. */
       found: (waiting: Waiting) => void;
@@ -83,8 +138,14 @@ export class RemarkPost {
     } catch (error) {
       if (error instanceof StorageError && ["forbidden", "not-found"].includes(error.code)) {
         // Return every answer to a refused first post. There is no thread to send it to.
+        const refused = new Set([id]);
         for (const [key, waiting] of this.waiting)
-          if (key === id || (remark.begins && waiting.place.id === remark.place.id)) {
+          if (
+            key === id ||
+            (remark.begins && waiting.place.id === remark.place.id) ||
+            (waiting.replaces && refused.has(waiting.replaces))
+          ) {
+            refused.add(key);
             this.waiting.delete(key);
             this.received.delete(key);
             this.told.refused(waiting);
@@ -105,19 +166,22 @@ export class RemarkPost {
       }
       this.nextCheck = 0;
       // An answer that got lost can hide a comment that arrived.
-      for (const { message, place } of found.remarks) {
+      for (const { message, place, replaces } of found.remarks) {
         const waiting = this.waiting.get(message.id);
         if (
           waiting?.place.id === place.id &&
-          waiting.message.by === message.by &&
-          waiting.message.text === message.text
+          waiting.replaces === replaces &&
+          sameMessage(waiting.message, message)
         )
           this.accepted(message.id);
       }
       await this.settle();
       const now = this.board.now();
-      if (hear(now, found.remarks, found.whole) !== now && (await this.board.current()))
-        this.told.found(found);
+      const verified = this.remarks.folder
+        ? await checkChanges(this.remarks.folder, now, found.remarks)
+        : undefined;
+      if (hear(now, found.remarks, found.whole, verified) !== now && (await this.board.current()))
+        this.told.found(verified?.size ? { ...found, verified } : found);
       const stored = this.board.stored?.();
       if (stored) {
         const heard = new Set(heardOf(stored));

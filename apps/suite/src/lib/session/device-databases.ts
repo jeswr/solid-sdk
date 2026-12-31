@@ -154,6 +154,8 @@ export const SHARED_DATABASES: Readonly<Record<string, string>> = {
   "solid-drive-protection":
     "addresses of files whose access or deletion Drive still has to finish, with the access rules",
   "solid-suite-agent-keys": "keys that cannot be read out, which sign requests to an agent",
+  "suite-whiteboard-comment-keys":
+    "non-extractable signing keys for changing a comment from this browser, without the comment text",
   "solid-suite-demo": "the demo pod's files",
   "suite.health.sync": "an empty, temporary lock for Health tabs without Web Locks",
   "suite-tasks-documents":

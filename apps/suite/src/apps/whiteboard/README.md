@@ -33,9 +33,41 @@ A saved link opens its board directly, even if it is on a later page.
   selections. The relay carries names, WebIDs, positions in board coordinates and a save
   counter. A save prompts an immediate check of the drawing on the pod. Regular checks
   continue. Anonymous visits, the demo and pods without a relay use no presence.
-- A commenter can start a conversation or reply. The folder grants read and append access.
-  A name in a posted file cannot prove authorship. Whiteboard keeps those permissions
-  and offers no way for a commenter to overwrite or remove a posted comment.
+- Press **C**, then Enter on the canvas to start a conversation. Choose a pin to read
+  and reply. Ctrl or Cmd and Enter sends the text. Escape closes the conversation and
+  keeps unfinished words. **Edit comment** and **Delete comment** act on one message.
+  Removing a question leaves its replies in place. **Undo** restores just that message.
+
+## Commenting on a shared board
+
+With **Can comment**, you can correct or remove your own new posts, including replies,
+on the same account in the same browser. The drawing stays read only. If storage is
+blocked, the controls work until you leave the board. Without Web Crypto you can still
+post. Older comments and comments posted from another browser lack a matching key.
+Clearing the site's data also clears the keys. The owner can remove individual messages.
+
+A commenter's access to `<id>.comments/` stays at Read and Append. Every correction
+or removal is a new post. Undoing a removal sends the original words as a new post.
+Until someone able to save the board takes in the change, the pending files can still
+contain the earlier words. Someone with an earlier copy can still see them.
+
+Whiteboard uses the browser's Web Crypto API to sign each new commenter post and bind
+changes to the board, conversation and exact previous message. A signature proves that
+the same key was used. The name and WebID in a post are still the writer's own claim.
+IndexedDB keeps a separate non-extractable signing key per account and board, indexed
+by a digest. The key store holds no addresses or comment text. Signing out keeps the
+keys on the device. A different account gets its own key.
+
+Two different corrections to the same words appear together. If a correction arrives
+while you are typing, **Comments to check** on the board list keeps your unfinished
+text. If a post cannot be sent, keep the board open to retry. The owner clears pending
+files only after the corresponding save, checking the file version again first.
+
+An older tab can show a correction as a separate reply. It leaves removal requests
+unread. A current editor can match a correction back to the original and check the
+signature even if an earlier editor already copied it into the drawing. The drawing
+keeps recent message IDs alongside its existing file receipts so a late save cannot
+reintroduce the same signed text. Copies, exports and versions omit these receipts.
 
 ## Saving and recovery
 

@@ -257,6 +257,10 @@
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
+.wb-read-title,
+.wb-write-title {
+  display: contents;
+}
 .wb-title {
   min-width: 0;
   margin: 0;
@@ -903,6 +907,7 @@
   flex-direction: column;
   width: min(320px, calc(100% - 16px));
   max-height: min(380px, calc(100% - 16px));
+  overflow-y: auto;
   font-size: 14px;
 }
 .wb-comment-card:focus {
@@ -926,6 +931,9 @@
 }
 .wb-comment-card ol {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 76px;
   gap: 12px;
   margin: 0;
   padding-block: 10px;
@@ -941,6 +949,12 @@
 .wb-comment-card p a {
   color: var(--primary);
   text-decoration: underline;
+}
+.wb-comment-card .wb-comment-storage {
+  padding: 8px 14px 0;
+  color: var(--foreground-muted);
+  font-size: 13px;
+  line-height: 1.4;
 }
 .wb-comment-by {
   display: flex;
@@ -962,6 +976,7 @@
 }
 .wb-comment-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 10px 14px;
 }
@@ -1665,6 +1680,23 @@
   }
   .wb-title-input {
     flex: 1;
+  }
+  /* Keep the whole role visible, even with a long name in the narrow bar. */
+  .wb-read-title {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+    padding-inline: 8px;
+  }
+  .wb-read-title .wb-title button {
+    min-height: 0;
+    padding: 0;
+    line-height: 20px;
+  }
+  .wb-read-title .wb-save {
+    font-size: 12px;
+    line-height: 16px;
   }
   /* The usual state needs no words in a narrow bar; it is still read out. */
   .wb-save[data-state="saved"],

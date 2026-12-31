@@ -133,6 +133,27 @@ describe("comments on a board", () => {
     ]);
     expect(said(bringBack(withoutComments(scene), before))).toEqual(said(scene));
   });
+  it("deleting the opening comment keeps replies and undo leaves later corrections alone", () => {
+    const question = begin(plan, "Where?");
+    const { id } = first(question);
+    const before = reply(question, id, BEN, "Over there");
+    const [opening, other] = first(before).messages;
+    const removed = removeMessage(before, id, opening?.id as string);
+    expect(said(removed)).toEqual([["Over there"]]);
+    const corrected = editMessage(removed, id, other?.id as string, "Near the door");
+    expect(said(bringBack(corrected, first(before)))).toEqual([["Where?", "Near the door"]]);
+  });
+  it("keeps a reply sent while the opening comment is being removed", () => {
+    const question = begin(plan, "Where?");
+    const { id, messages } = first(question);
+    const answer = reply(question, id, BEN, "Outside");
+    const removed = removeMessage(question, id, messages[0]?.id as string);
+    for (const [one, two] of [
+      [removed, answer],
+      [answer, removed],
+    ] as const)
+      expect(said(mergeScenes(question, one, two))).toEqual([["Outside"]]);
+  });
   it("leaves out what is not a comment, and never trusts who or how much", () => {
     const good = {
       id: "t",

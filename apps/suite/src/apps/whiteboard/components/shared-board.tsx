@@ -114,7 +114,8 @@ export function SharedBoardView({
       }),
     );
     access.read(descriptor).then(
-      (board) => {
+      async (board) => {
+        if (active && !access.canEdit) await access.remarks?.prepareAuthor(session.webId);
         if (!active) return;
         onOpened(descriptor, board.title);
         const shown = showing.current;
@@ -138,7 +139,7 @@ export function SharedBoardView({
     return () => {
       active = false;
     };
-  }, [descriptor, canvas, account, draft, onOpened, again]);
+  }, [descriptor, canvas, account, draft, onOpened, again, session.webId]);
   // Leaving the board ends the use of the account on the other pod, once the last edit is sent.
   const writers = useRef(new Set<BoardAutosave>());
   const left = useRef(false);

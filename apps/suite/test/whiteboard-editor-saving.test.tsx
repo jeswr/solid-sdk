@@ -20,9 +20,10 @@ import { BoardEditor } from "../src/apps/whiteboard/components/editor";
 import { useReplyCopies } from "../src/apps/whiteboard/components/reply-copies";
 import { SharedBoardView } from "../src/apps/whiteboard/components/shared-board";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
-import { reply, startThread } from "../src/apps/whiteboard/lib/comments";
+import { editMessage, reply, startThread, threadsOf } from "../src/apps/whiteboard/lib/comments";
 import { activateDraftOwner, BoardDrafts, PICTURE_ROOM } from "../src/apps/whiteboard/lib/drafts";
 import { BoardCanvasError } from "../src/apps/whiteboard/lib/drawing-io";
+import { mergeScenes } from "../src/apps/whiteboard/lib/merge";
 import { BoardRemarks, remarksOf } from "../src/apps/whiteboard/lib/remarks";
 import type { Board, BoardAccess } from "../src/apps/whiteboard/lib/repository";
 import { liveServices } from "../src/lib/live/services";
@@ -79,7 +80,7 @@ vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session }),
 }));
 
-const { act, cleanup, fireEvent, render, screen, within } = createRequire(
+const { act, cleanup, fireEvent, render, screen, waitFor, within } = createRequire(
   new URL("../../../packages/suite-ui/package.json", import.meta.url),
 )(
   "@testing-library/react",
@@ -104,6 +105,231 @@ const board = {
   descriptor: "https://pod.example/whiteboards/plan.ttl",
   scene: addElement(emptyScene(), rectangle(0, 0, 10, 10)),
 } as unknown as Board;
+
+it("lets a commenter correct and remove their own reply using only new posts", async () => {
+  const scene = startThread(
+    board.scene,
+    { id: "post", x: 5, y: 5, resolved: false },
+    session.webId,
+    "Older message",
+  );
+  const remarks = new BoardRemarks(remarksOf(board.id), vi.fn());
+  await remarks.prepareAuthor(session.webId);
+  vi.spyOn(remarks, "list").mockResolvedValue({ remarks: [], whole: true });
+  const post = vi.spyOn(remarks, "post").mockResolvedValue();
+  const save = vi.fn();
+  render(
+    <BoardEditor
+      board={{ ...board, scene }}
+      repository={{ save, read: vi.fn() }}
+      readOnly
+      owner={false}
+      remarks={remarks}
+      me={session.webId}
+      onBack={() => {}}
+      onChange={() => {}}
+      retain={() => {}}
+      onCopy={() => {}}
+      hasDraft={false}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Comments (1)" }));
+  const list = screen.getByRole("region", { name: "Comments on this board" });
+  fireEvent.click(within(list).getByRole("button", { name: /Older message/ }));
+  const card = within(screen.getByRole("region", { name: "Comment" }));
+  expect(card.queryByRole("button", { name: "Edit comment" })).toBeNull();
+  expect(card.queryByRole("button", { name: "Delete comment" })).toBeNull();
+  const reply = card.getByRole("textbox", { name: "Reply" });
+  fireEvent.change(reply, { target: { value: "Thursday" } });
+  fireEvent.keyDown(reply, { key: "Enter", ctrlKey: true });
+  await card.findByText("Thursday");
+  fireEvent.click(await card.findByRole("button", { name: "Edit comment" }));
+  const edit = card.getByRole("textbox", { name: "Edit your comment" });
+  fireEvent.change(edit, { target: { value: "Friday" } });
+  fireEvent.keyDown(edit, { key: "Enter", ctrlKey: true });
+  await card.findByText("Friday");
+  expect(card.queryByText("Thursday")).toBeNull();
+  fireEvent.click(await card.findByRole("button", { name: "Delete comment" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+  expect(card.getByText("Older message")).toBeTruthy();
+  expect(card.queryByText("Friday")).toBeNull();
+  expect(card.queryByRole("button", { name: "Resolve" })).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("keeps unsent corrections through access changes and retries without touching the drawing", async () => {
+  const place = { id: "start", x: 1, y: 2, resolved: false };
+  const remarks = new BoardRemarks(remarksOf(board.id), vi.fn());
+  await remarks.prepareAuthor(session.webId);
+  if (!remarks.author) throw new Error("Expected a signing key");
+  const signed = await remarks.author.write(place.id, "A first thought");
+  const scene = startThread(
+    board.scene,
+    place,
+    session.webId,
+    signed.text,
+    new Date(signed.at),
+    signed.id,
+  );
+  vi.spyOn(remarks, "list").mockResolvedValue({ whole: true, remarks: [] });
+  const denied = new StorageError("forbidden", { url: remarks.folder, method: "POST" });
+  const post = vi
+    .spyOn(remarks, "post")
+    .mockRejectedValueOnce(denied)
+    .mockRejectedValueOnce(denied)
+    .mockResolvedValue();
+  const save = vi.fn();
+  const keepReply = vi.fn(() => vi.fn());
+  render(
+    <>
+      <BoardEditor
+        board={{ ...board, scene, etag: '"t"' }}
+        readOnly
+        owner={false}
+        me={session.webId}
+        remarks={remarks}
+        keepReply={keepReply}
+        repository={{ save, read: vi.fn() }}
+        onBack={() => {}}
+        onChange={() => {}}
+        retain={() => {}}
+        onCopy={() => {}}
+        hasDraft={false}
+      />
+      <Toaster />
+    </>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Comments (1)" }));
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Comments on this board" })).getByRole("button", {
+      name: /A first thought/,
+    }),
+  );
+  const card = within(screen.getByRole("region", { name: "Comment" }));
+  const change = async () =>
+    fireEvent.click(await card.findByRole("button", { name: "Edit comment" }));
+  await change();
+  fireEvent.click(card.getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Comment" }));
+  await change();
+  const field = card.getByRole("textbox", { name: "Edit your comment" }) as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "Another thought" } });
+  const signing = vi.spyOn(remarks.author, "write").mockRejectedValueOnce(new Error("Unavailable"));
+  const submit = () => fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  submit();
+  await waitFor(() => expect(field.readOnly).toBe(false));
+  expect(field.value).toEqual("Another thought");
+  expect(post).not.toHaveBeenCalled();
+  submit();
+  await waitFor(() => expect(post).toHaveBeenCalledOnce());
+  expect(keepReply).toHaveBeenCalledWith(expect.objectContaining({ text: "Another thought" }));
+  expect(keepReply.mock.results[0]?.value).not.toHaveBeenCalled();
+  await card.findByText("A first thought");
+  fireEvent.click(await card.findByRole("button", { name: "Delete comment" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  expect(keepReply).toHaveBeenCalledOnce();
+  const pin = await screen.findByRole("button", { name: /^Comment by .*A first thought/ });
+  fireEvent.click(pin);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete comment" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+  expect(screen.queryByRole("button", { name: /^Comment by / })).toBeNull();
+  const notice = await screen.findByText("Deleted the comment");
+  const toast = notice.closest("[data-sonner-toast]") as HTMLElement;
+  await act(async () => void fireEvent.click(within(toast).getByRole("button", { name: "Undo" })));
+  expect(signing).toHaveBeenCalledTimes(5);
+  expect(signing).toHaveBeenLastCalledWith(expect.any(String), "A first thought");
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(4));
+  expect(post.mock.calls[3]?.[0].message).toMatchObject({ text: "A first thought" });
+  expect(post.mock.calls[3]?.[0].message.id).not.toBe(signed.id);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("keeps a correction separate when the same words change on another device", async () => {
+  const place = { id: "talk", x: 2, y: 2, resolved: false };
+  const initial = startThread(board.scene, place, session.webId, "Next week");
+  const other = editMessage(
+    initial,
+    place.id,
+    threadsOf(initial)[0]?.messages[0]?.id as string,
+    "In June",
+  );
+  const version = vi.fn(async () => '"1"');
+  const keepReply = vi.fn(() => vi.fn());
+  const save = vi.fn();
+  let refresh = () => {};
+  render(
+    <BoardEditor
+      board={{ ...board, scene: initial, etag: '"1"' }}
+      repository={{ save, read: async () => ({ ...board, scene: other, etag: '"2"' }), version }}
+      me={session.webId}
+      onBack={() => {}}
+      onChange={() => {}}
+      keepReply={keepReply}
+      retain={() => {}}
+      onCopy={() => {}}
+      hasDraft={false}
+      watch={(look) => {
+        refresh = look;
+        return () => {};
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Comments (1)" }));
+  const list = screen.getByRole("region", { name: "Comments on this board" });
+  fireEvent.click(within(list).getByRole("button", { name: /Next week/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit comment" }));
+  const edit = screen.getByRole("textbox", { name: "Edit your comment" });
+  fireEvent.change(edit, { target: { value: "In July" } });
+  version.mockResolvedValue('"2"');
+  await act(async () => refresh());
+  expect(keepReply).toHaveBeenCalledWith(expect.objectContaining({ text: "In July", draft: true }));
+  expect(screen.queryByRole("textbox", { name: "Edit your comment" })).toBeNull();
+  expect(within(screen.getByRole("region", { name: "Comment" })).getByText("In June")).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("keeps both corrections when another writer saves the same comment during a save", async () => {
+  const place = { id: "plans", x: 0, y: 0, resolved: false };
+  const initial = startThread(board.scene, place, session.webId, "Early");
+  const old = threadsOf(initial)[0]?.messages[0];
+  if (!old) throw new Error("Expected opening comment");
+  const other = editMessage(initial, place.id, old.id, "After noon");
+  const retain = vi.fn();
+  const save = vi.fn(async (original: Board, scene: Board["scene"]) => ({ ...original, scene }));
+  render(
+    <BoardEditor
+      board={{ ...board, scene: initial, etag: '"t"' }}
+      repository={{ save, read: vi.fn() }}
+      me={session.webId}
+      retain={retain}
+      onBack={() => {}}
+      onChange={() => {}}
+      onCopy={() => {}}
+      hasDraft={false}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Comments (1)" }));
+  const list = screen.getByRole("region", { name: "Comments on this board" });
+  fireEvent.click(within(list).getByRole("button", { name: /Early/ }));
+  const card = within(screen.getByRole("region", { name: "Comment" }));
+  fireEvent.click(card.getByRole("button", { name: "Edit comment" }));
+  const edit = card.getByRole("textbox", { name: "Edit your comment" });
+  fireEvent.change(edit, { target: { value: "Before noon" } });
+  fireEvent.keyDown(edit, { key: "Enter", ctrlKey: true });
+  const current = retain.mock.calls.at(-1)?.[0].scene;
+  const together = mergeScenes(initial, current, other);
+  expect(
+    threadsOf(together)[0]
+      ?.messages.map((m) => m.text)
+      .sort(),
+  ).toEqual(["After noon", "Before noon"]);
+  const field = card.getByRole("textbox", { name: "Reply" });
+  fireEvent.change(field, { target: { value: "On Wednesday" } });
+  const send = card.getByRole("button", { name: "Reply" });
+  send.focus();
+  fireEvent.click(send);
+  expect(document.activeElement).toBe(field);
+});
 
 it("saves a draft once, not again each time saving changes the draft's state", async () => {
   const save = vi.fn(async (saved: Board, scene: Board["scene"]) => ({ ...saved, scene }));

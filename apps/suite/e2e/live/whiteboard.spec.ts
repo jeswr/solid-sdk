@@ -52,6 +52,76 @@ async function invite(page: Page, guest: SignedIn, role: "Editor" | "Commenter",
   return { other, link };
 }
 
+const conversation = (page: Page) => page.getByRole("region", { name: "Comment", exact: true });
+const pin = (page: Page) => page.getByRole("button", { name: /^Comment by / });
+
+test("a commenter can correct a post after reloading and remove it while keeping replies", async ({
+  browser,
+  page,
+}) => {
+  const guest = await signedIn(browser, "Bob");
+  try {
+    const { other, link } = await invite(page, guest, "Commenter", "Timing");
+    const changes: string[] = [];
+    other.on("request", (request) => {
+      if (
+        /\.(?:excalidraw|comments\/.*)$/.test(request.url()) &&
+        ["PUT", "POST", "PATCH", "DELETE"].includes(request.method()) &&
+        request.postData()
+      )
+        changes.push(request.method());
+    });
+    const role = other.locator(".wb-save");
+    await expect(role).toHaveText("Can comment");
+    expect(await role.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await add(other, "c");
+    const text = other.getByRole("textbox", { name: "Write a comment" });
+    await text.fill("Before lunch");
+    await text.press("Control+Enter");
+    const edit = button(other, "Edit comment");
+    await expect(edit).toBeEnabled();
+    await settled(other);
+    await other.reload();
+    await button(other, "Open with your account").click();
+    await pin(other).press("Enter");
+    await edit.press("Enter");
+    const field = conversation(other).getByRole("textbox", { name: "Edit your comment" });
+    await expect(field).toBeFocused();
+    await field.fill("After lunch");
+    await field.press("Control+Enter");
+    await expect(conversation(other).getByText("After lunch")).toBeVisible();
+    await expect(edit).toBeEnabled();
+    await settled(other);
+    await page.bringToFront();
+    await page.goto(link);
+    await expect(pin(page)).toHaveAccessibleName(/After lunch/);
+    await pin(page).click();
+    const answer = conversation(page).getByRole("textbox", { name: "Reply" });
+    await answer.fill("That works");
+    await answer.press("Control+Enter");
+    await expect(conversation(page).getByRole("listitem")).toHaveCount(2);
+    await saved(page);
+    await settled(page);
+    await other.bringToFront();
+    const card = conversation(other);
+    await expect(card.getByText("That works")).toBeVisible({ timeout: 20000 });
+    await expect(button(other, "Delete comment")).toHaveCount(1);
+    await button(other, "Delete comment").press("Enter");
+    await expect(card.getByRole("listitem")).toHaveCount(1);
+    await expect(card.getByText("That works")).toBeVisible();
+    await settled(other);
+    expect(changes).toEqual(["POST", "POST", "POST"]);
+    await page.bringToFront();
+    await expect(conversation(page).getByRole("listitem")).toHaveCount(1, { timeout: 20000 });
+    await expect(conversation(page).getByText("That works")).toBeVisible();
+    await saved(page);
+    await page.reload();
+    await expect(pin(page)).toHaveAccessibleName(/That works$/);
+  } finally {
+    await guest.close();
+  }
+});
+
 test("an editor working alone keeps the earlier drawing for the owner", async ({
   browser,
   page,

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Comments by people who may read a board but not change it. The board's own file is not theirs to
@@ -14,7 +15,14 @@ import { StorageError, wacAllowOf } from "@jeswr/storage-client";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
-import { MAX_REMARK_BYTES, type Remark, readRemark } from "./comments";
+import { type CommentAuthor, commentAuthor } from "./comment-edits";
+import {
+  isRemoval,
+  MAX_REMARK_BYTES,
+  type Remark,
+  readRemark,
+  type VerifiedChanges,
+} from "./comments";
 import { boundedText } from "./drawing-io";
 
 /** Other people fill this folder, so what is read from it is bounded. */
@@ -27,10 +35,17 @@ export const remarksOf = (descriptor: string) => descriptor.replace(/\.ttl$/, ".
 /** What a look at the folder found. */
 export interface Waiting {
   remarks: Remark[];
+  /** Verified locally, never read from the file. */
+  verified?: VerifiedChanges;
   /** Whether that is everything there is. */
   whole: boolean;
 }
 export class BoardRemarks {
+  author: CommentAuthor | null = null;
+  /** Only someone opening this board as a commenter needs a local signing key. */
+  async prepareAuthor(webId: string) {
+    this.author = await commentAuthor(this.folder, webId);
+  }
   private readonly http: typeof fetch;
   /** What has been read, by file: a comment left here never changes. */
   private readonly read = new Map<string, { remark: Remark; etag: string | null } | null>();
@@ -137,14 +152,25 @@ export class BoardRemarks {
     return [...this.read].filter(([, remark]) => !remark).map(([url]) => nameOf(url));
   }
   async post(remark: Remark): Promise<void> {
+    const { place, begins, message, replaces } = remark;
+    // Old readers can show a correction as a reply. They leave a removal
+    // request for a newer reader without showing it as words someone wrote.
+    // Signed replies keep their pin when an older client has already lost
+    // the question. A current client still waits for the whole conversation.
+    const reply = !begins && message.id.startsWith("wb1p.");
+    const data = isRemoval(remark)
+      ? { withdrawal: { place, replaces, message } }
+      : {
+          place,
+          begins: begins || !!replaces || reply,
+          message,
+          replaces,
+          ...(reply && { reply }),
+        };
     await this.ask(this.folder, {
       method: "POST",
-      headers: { "content-type": "application/json", slug: `${remark.message.id}.json` },
-      body: JSON.stringify({
-        place: remark.place,
-        begins: remark.begins,
-        message: remark.message,
-      }),
+      headers: { "content-type": "application/json", slug: `${message.id.slice(-48)}.json` },
+      body: JSON.stringify(data),
       keepalive: true,
     });
   }

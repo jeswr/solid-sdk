@@ -964,6 +964,39 @@ test("a comment draft survives leaving the page and stays off the shared drawing
   await expect(pin(page, /Keep the path clear/)).toHaveCount(0);
 });
 
+test("removing an opening comment keeps replies and restores keyboard focus", async ({ page }) => {
+  await boardWithBox(page, "Discussion");
+  await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  const first = page.getByRole("textbox", { name: "Write a comment" });
+  await first.fill("When should we start?");
+  await first.press("Control+Enter");
+  const card = conversation(page);
+  const reply = card.getByRole("textbox", { name: "Reply" });
+  await reply.fill("In the morning");
+  await reply.press("Control+Enter");
+  const entries = card.getByRole("listitem");
+  await expect(entries).toHaveCount(2);
+  const edit = entries.first().getByRole("button", { name: "Edit comment" });
+  await edit.press("Enter");
+  await expect(card.getByRole("textbox", { name: "Edit your comment" })).toBeFocused();
+  await card.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(card).toBeFocused();
+  await entries.first().getByRole("button", { name: "Delete comment" }).press("Enter");
+  await expect(entries).toHaveCount(1);
+  await expect(entries).toContainText("In the morning");
+  await expect(card).toBeFocused();
+  await page
+    .locator("[data-sonner-toast]", { hasText: "Deleted the comment" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .press("Enter");
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first()).toContainText("When should we start?");
+  await expect(entries.last()).toContainText("In the morning");
+  await expect(card).toBeFocused();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
 test("a deleted comment comes back with Undo, and files leave comments out", async ({ page }) => {
   await boardWithBox(page, "Private talk");
   await page.keyboard.press("c");

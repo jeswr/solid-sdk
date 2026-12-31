@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Comments pinned to a board. They are kept in the board's own file, in a field Excalidraw leaves
@@ -33,6 +34,9 @@ export const COMMENTS_KEY = "whiteboardComments";
 export const MAX_COMMENT = 5000;
 /** Limit for a single pending comment, including its position and author. */
 export const MAX_REMARK_BYTES = 64 * 1024;
+// A signed id is still a 223-character opaque id for earlier readers.
+export const COMMENT_PROOF = /^wb1([ped])\.([\w-]{87})\.([\w-]{43})\.([\w-]{86})$/;
+export const REMOVAL_TEXT = "Comment deleted";
 /** Others write this file too, so what is read from it is bounded. */
 const MOST_THREADS = 1000;
 const MOST_MESSAGES = 200;
@@ -102,8 +106,8 @@ export function keepComments(from: Scene, to: Scene): Scene {
   return { ...withoutComments(to), ...Object.fromEntries(kept) } as Scene;
 }
 
-const message = (by: string, text: string, now: Date): BoardMessage => ({
-  id: newId(),
+const message = (by: string, text: string, now: Date, id = newId()): BoardMessage => ({
+  id,
   by,
   at: now.toISOString(),
   text: text.trim().slice(0, MAX_COMMENT),
@@ -129,11 +133,15 @@ export const startThread = (
   by: string,
   text: string,
   now = new Date(),
+  messageId?: string,
 ): Scene => {
   const threads = threadsOf(scene);
   if (threads.length >= MOST_THREADS)
     throw new Error("This board can't hold any more comments. Delete some first.");
-  return withThreads(scene, [...threads, { ...place, messages: [message(by, text, now)] }]);
+  return withThreads(scene, [
+    ...threads,
+    { ...place, messages: [message(by, text, now, messageId)] },
+  ]);
 };
 const change = (scene: Scene, id: string, make: (thread: BoardThread) => BoardThread): Scene =>
   withThreads(
@@ -141,14 +149,21 @@ const change = (scene: Scene, id: string, make: (thread: BoardThread) => BoardTh
     threadsOf(scene).map((thread) => (thread.id === id ? make(thread) : thread)),
   );
 /** An answer opens a thread that had been resolved, as it is being talked about again. */
-export const reply = (scene: Scene, id: string, by: string, text: string, now = new Date()) =>
+export const reply = (
+  scene: Scene,
+  id: string,
+  by: string,
+  text: string,
+  now = new Date(),
+  messageId?: string,
+) =>
   change(scene, id, (thread) => {
     if (thread.messages.length >= MOST_MESSAGES)
       throw new Error("This conversation is full. Start a new comment to go on.");
     return {
       ...thread,
       resolved: false,
-      messages: [...thread.messages, message(by, text, now)],
+      messages: [...thread.messages, message(by, text, now, messageId)],
     };
   });
 export const resolveThread = (scene: Scene, id: string, resolved: boolean) =>
@@ -160,10 +175,10 @@ export const editMessage = (scene: Scene, id: string, messageId: string, text: s
       m.id === messageId ? { ...m, text: text.trim().slice(0, MAX_COMMENT) } : m,
     ),
   }));
-/** Takes one message out, and the whole thread with its first. */
+/** Deleting a question doesn't delete the answers. The last message takes the pin with it. */
 export function removeMessage(scene: Scene, id: string, messageId: string): Scene {
   const thread = threadsOf(scene).find((t) => t.id === id);
-  if (thread?.messages[0]?.id === messageId)
+  if (thread?.messages.length === 1 && thread.messages[0]?.id === messageId)
     return withThreads(
       scene,
       threadsOf(scene).filter((t) => t.id !== id),
@@ -173,12 +188,25 @@ export function removeMessage(scene: Scene, id: string, messageId: string): Scen
     messages: t.messages.filter((m) => m.id !== messageId),
   }));
 }
-/** Undoes a deletion, with whatever has been said in the thread since. */
-export function bringBack(scene: Scene, before: BoardThread): Scene {
+/** Restore only what this action removed, in its earlier position. Never roll back a reply. */
+export function bringBack(scene: Scene, before: BoardThread, removed?: BoardMessage): Scene {
   const now = threadsOf(scene).find(({ id }) => id === before.id);
-  if (!now) return withThreads(scene, [...threadsOf(scene), before]);
-  const had = new Set(before.messages.map(({ id }) => id));
-  const messages = [...before.messages, ...now.messages.filter(({ id }) => !had.has(id))];
+  if (!now) {
+    if (threadsOf(scene).length >= MOST_THREADS)
+      throw new Error("This board can't hold any more comments. Delete some first.");
+    return withThreads(scene, [
+      ...threadsOf(scene),
+      removed ? { ...before, messages: [removed] } : before,
+    ]);
+  }
+  const present = new Map(now.messages.map((item) => [item.id, item]));
+  const messages = before.messages.flatMap((item) => {
+    const active = present.get(item.id);
+    present.delete(item.id);
+    return active ?? (!removed || item.id === removed.id ? item : []);
+  });
+  messages.push(...present.values());
+  if (messages.length > MOST_MESSAGES) throw new Error("This conversation is full.");
   return change(scene, before.id, (thread) => ({ ...thread, messages }));
 }
 const shapes = new WeakMap<Scene["elements"], Map<string, SceneElement>>();
@@ -206,16 +234,32 @@ const inOrder = (messages: BoardMessage[], begun: string | undefined) =>
   );
 /** Both people's comments: every message either wrote, without those either took away. */
 export function mergeThreads(base: Scene, mine: Scene, theirs: Scene): BoardThread[] {
-  return mergeById(threadsOf(base), threadsOf(mine), threadsOf(theirs), (b, m, t) => ({
-    ...t,
-    resolved: b && m.resolved === b.resolved ? t.resolved : m.resolved,
-    messages: inOrder(
-      mergeById(b?.messages ?? [], m.messages, t.messages, (was, here, there) =>
-        was && here.text === was.text ? there : here,
+  // A whole conversation missing on one side can still have new replies on
+  // the other. Merge at message level even for the very last deletion.
+  const before = threadsOf(base);
+  const includingRemoved = (scene: Scene) => {
+    const here = threadsOf(scene);
+    const have = new Set(here.map(({ id }) => id));
+    return [
+      ...here,
+      ...before.filter(({ id }) => !have.has(id)).map((t) => ({ ...t, messages: [] })),
+    ];
+  };
+  return mergeById<BoardThread>(
+    before,
+    includingRemoved(mine),
+    includingRemoved(theirs),
+    (b, m, t) => ({
+      ...t,
+      resolved: b && m.resolved === b.resolved ? t.resolved : m.resolved,
+      messages: inOrder(
+        mergeById(b?.messages ?? [], m.messages, t.messages, (was, here, there) =>
+          was && here.text === was.text ? there : here,
+        ),
+        (b ?? t).messages[0]?.id,
       ),
-      (b ?? t).messages[0]?.id,
-    ),
-  })).filter(({ messages }) => messages.length);
+    }),
+  ).filter(({ messages }) => messages.length);
 }
 
 /** A comment by someone who may only read the board, before it is part of the board. */
@@ -226,14 +270,38 @@ export interface Remark {
   place: Omit<BoardThread, "messages">;
   begins: boolean;
   message: BoardMessage;
+  /** An amendment is a new file. The old message is never overwritten in the folder. */
+  replaces?: string;
 }
 export function readRemark(name: string, text: string): Remark | null {
   try {
-    const { place, begins, message } = JSON.parse(text);
+    const data = JSON.parse(text);
+    const { place, begins, message, replaces } = data.withdrawal ?? data;
     const [thread] = readThread({ ...place, resolved: false, messages: [message] });
     if (!thread || !isName(name)) return null;
     const { messages, ...where } = thread;
-    return { name, place: where, begins: begins === true, message: messages[0] as BoardMessage };
+    if (replaces !== undefined) {
+      const proof = COMMENT_PROOF.exec(message.id);
+      if (
+        !isName(replaces) ||
+        !proof ||
+        proof[1] === "p" ||
+        proof[2] !== COMMENT_PROOF.exec(replaces)?.[2]
+      )
+        return null;
+    }
+    if (
+      data.withdrawal &&
+      (!replaces || !message.id.startsWith("wb1d.") || message.text !== REMOVAL_TEXT)
+    )
+      return null;
+    return {
+      name,
+      place: where,
+      begins: !replaces && data.reply !== true && begins === true,
+      message: messages[0] as BoardMessage,
+      ...(replaces && { replaces }),
+    };
   } catch {
     return null;
   }
@@ -248,22 +316,70 @@ export function saidSince(before: Scene, after: Scene): Remark[] {
       .map((message) => ({ name: message.id, place, begins: !had, message }));
   });
 }
-export function heardOf(scene: Scene): string[] {
+function receipts(scene: Scene): string[] {
   const kept = scene[HEARD_KEY];
   return Array.isArray(kept) ? kept.filter(isName).slice(-MOST_HEARD) : [];
 }
+// File names are single path segments. A slash separates these local receipts
+// from every possible name in the folder. They carry no earlier words.
+export const heardOf = (scene: Scene) => receipts(scene).filter((name) => !name.startsWith("/"));
+export const withdrawn = (scene: Scene) =>
+  new Set(
+    receipts(scene)
+      .filter((name) => name.startsWith("/"))
+      .map((name) => name.slice(1)),
+  );
 export function withHeard(scene: Scene, heard: readonly string[]): Scene {
   const { [HEARD_KEY]: _, ...rest } = scene;
   return (heard.length ? { ...rest, [HEARD_KEY]: heard.slice(-MOST_HEARD) } : rest) as Scene;
 }
+export const sameMessage = (a: BoardMessage, b: BoardMessage) =>
+  a.id === b.id && a.by === b.by && a.at === b.at && a.text === b.text;
+export const isRemoval = (remark: Remark) =>
+  !!remark.replaces && remark.message.id.startsWith("wb1d.");
+
+/** A signature was checked against a specific version. Check those words again at commit time. */
+export function revise(
+  scene: Scene,
+  thread: string,
+  old: BoardMessage,
+  next: BoardMessage | null,
+): Scene {
+  const original = threadsOf(scene).find((item) => item.id === thread);
+  const matches = original?.messages.filter(({ id }) => id === old.id);
+  if (matches?.length !== 1 || !sameMessage(matches[0] as BoardMessage, old))
+    throw new Error("This comment has changed. Your words are still here.");
+  if (!next) return removeMessage(scene, thread, old.id);
+  return change(scene, thread, (t) => ({
+    ...t,
+    messages: t.messages.map((m) => (m.id === old.id ? next : m)),
+  }));
+}
+
+/** Two independently signed corrections can refer to the same exact words.
+ * Compare the public key and target fingerprint, excluding the operation and proof. */
+export const sameOrigin = (m: BoardMessage, change: BoardMessage) =>
+  m.id.startsWith("wb1e.") &&
+  m.by === change.by &&
+  m.at === change.at &&
+  m.id.slice(5, -87) === change.id.slice(5, -87);
+
+/** Keys are the exact incoming posts. Only a matching original authorises
+ * replacement. A second correction next to a sibling can only add words. */
+export type VerifiedChanges = ReadonlyMap<Remark, { before: BoardMessage | null; remove: boolean }>;
 /**
  * The board with these comments in it, or the same board when it has them all. Each is taken in
  * once, so one that is deleted from the board afterwards stays deleted. `scene` must be the board
  * as it is in the pod: a conversation missing from an older copy need not have been deleted.
  * Without the `whole` of what is waiting, an answer's question may still be to come.
  */
-export function hear(scene: Scene, remarks: readonly Remark[], whole = true): Scene {
-  const heard = new Set(heardOf(scene));
+export function hear(
+  scene: Scene,
+  remarks: readonly Remark[],
+  whole = true,
+  verified?: VerifiedChanges,
+): Scene {
+  const heard = new Set(receipts(scene));
   const threads = new Map(threadsOf(scene).map((thread) => [thread.id, thread]));
   const fresh = remarks
     .filter(({ name }) => !heard.has(name))
@@ -273,15 +389,26 @@ export function hear(scene: Scene, remarks: readonly Remark[], whole = true): Sc
   const taken: string[] = [];
   /** Conversations that there is no room to begin. */
   const waiting = new Set<string>();
-  let room = fresh.length ? ROOM - JSON.stringify(threadsOf(scene)).length : 0;
-  for (const { name, place, begins, message } of fresh) {
+  let room = fresh.length || verified?.size ? ROOM - JSON.stringify(threadsOf(scene)).length : 0;
+  for (const { name, place, begins, message, replaces } of fresh) {
+    if (replaces) continue;
     const thread = threads.get(place.id);
     const size = JSON.stringify([place, message]).length;
-    if (thread?.messages.some(({ id }) => id === message.id)) taken.push(name);
-    else if (!thread && !begins) {
-      // An answer in a conversation that has been deleted.
-      if (whole && !waiting.has(place.id)) taken.push(name);
-    } else if (
+    const duplicate = thread?.messages.find(({ id }) => id === message.id);
+    if (duplicate) {
+      if (sameMessage(duplicate, message)) taken.push(name);
+      continue;
+    }
+    if (!thread && !begins) {
+      if (!whole || waiting.has(place.id)) continue;
+      // New posts retain their own pin if the question goes away while an
+      // answer is being written. Earlier files follow the earlier deletion rule.
+      if (!message.id.startsWith("wb1p.")) {
+        taken.push(name);
+        continue;
+      }
+    }
+    if (
       size <= room &&
       (thread ? thread.messages.length < MOST_MESSAGES : threads.size < MOST_THREADS)
     ) {
@@ -295,9 +422,51 @@ export function hear(scene: Scene, remarks: readonly Remark[], whole = true): Sc
       taken.push(name);
     } else if (!thread) waiting.add(place.id);
   }
-  if (!taken.length) return scene;
-  return withHeard(withThreads(scene, [...threads.values()]), [...heard, ...taken]);
+  // A correction can arrive before its original file, and a further correction
+  // can arrive before either. Each pass must use at least one verified file.
+  const changes = [...(verified ?? [])]
+    .filter(([item]) => !item.name || fresh.includes(item))
+    .sort(([, a], [, b]) => Number(a.remove) - Number(b.remove));
+  const settled = new Set<Remark>();
+  for (let progress = changes.length > 0; progress; ) {
+    progress = false;
+    for (const [amendment, { before: old, remove }] of changes) {
+      const { name, place, message } = amendment;
+      if (settled.has(amendment)) continue;
+      const thread = threads.get(place.id);
+      if (!thread) continue;
+      const matches = thread.messages.filter((m) => m.id === old?.id);
+      const target = matches[0];
+      if (matches.length > 1 || (target && !sameMessage(target, old as BoardMessage))) continue;
+      if (!target && !thread.messages.some((m) => sameOrigin(m, message))) continue;
+      const already = thread.messages.find((m) => m.id === message.id);
+      if (already && !sameMessage(already, message)) continue;
+      const size = remove || already ? 0 : JSON.stringify(message).length;
+      const difference = size - (target ? JSON.stringify(target).length : 0);
+      if (difference > 0 && difference > room) continue;
+      let messages = thread.messages;
+      if (target) {
+        // A newer edit may have already consumed this embedded one.
+        const replace = !remove && (name || already);
+        messages = messages.flatMap((m) =>
+          m === target ? (replace ? message : []) : m === already ? [] : m,
+        );
+        taken.push(`/${target.id}`);
+      } else if (!remove && !already) {
+        if (messages.length >= MOST_MESSAGES) continue;
+        messages = [...messages, message];
+      }
+      if (messages.length) threads.set(place.id, { ...thread, messages });
+      else threads.delete(place.id);
+      room -= difference;
+      if (name) taken.push(name);
+      settled.add(amendment);
+      progress = true;
+    }
+  }
+  if (!taken.length && !settled.size) return scene;
+  return withHeard(withThreads(scene, [...threads.values()]), [...new Set([...heard, ...taken])]);
 }
 export const mergeHeard = (mine: Scene, theirs: Scene) => [
-  ...new Set([...heardOf(theirs), ...heardOf(mine)]),
+  ...new Set([...receipts(theirs), ...receipts(mine)]),
 ];

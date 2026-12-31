@@ -98,12 +98,11 @@ import { arrivedShapes } from "../lib/arrivals";
 import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
 import {
   type BoardThread,
-  bringBack,
   hear,
+  isRemoval,
   pinOf,
   placeAt,
   type Remark,
-  removeMessage,
   resolveThread,
   saidSince,
   threadsOf,
@@ -164,7 +163,7 @@ import {
   type TextEntry,
   undo,
 } from "../state/history";
-import { RemarkPost } from "../state/outbox";
+import { type LocalRevision, LocalRevisions, RemarkPost } from "../state/outbox";
 import {
   DEFAULT_DRAW_STYLE,
   type DrawStyle,
@@ -761,11 +760,29 @@ export function BoardEditor({
     [],
   );
   const post = useRef<RemarkPost | null>(null);
-  const forget = ({ place, message }: Remark) => {
-    const next = removeMessage(current.current.present, place.id, message.id);
-    current.current = comment(current.current, next);
-    latest.current = next;
-    setState(current.current);
+  const [amendments] = useState(() => new LocalRevisions());
+  const [sending, setSending] = useState(() => new Set<string>());
+  const finishPost = (id: string) =>
+    setSending((items) => {
+      const next = new Set(items);
+      next.delete(id);
+      return next;
+    });
+  const forget = (remark: Remark) => {
+    finishPost(remark.message.id);
+    try {
+      const next = amendments.refused(current.current.present, remark);
+      current.current = comment(current.current, next);
+      latest.current = next;
+      setState(current.current);
+    } catch {
+      // A newer message arrived meanwhile. Leave it alone.
+    }
+    if (isRemoval(remark)) {
+      toast.dismiss(COMMENT_NOTICE);
+      toast.error("The comment couldn’t be deleted. Check your access to the board.");
+      return;
+    }
     toast.error("Your comment wasn't sent. You can copy it from All boards.", {
       id: REFUSED_NOTICE,
       duration: Number.POSITIVE_INFINITY,
@@ -773,12 +790,12 @@ export function BoardEditor({
     });
   };
   const listen = useRef<(waiting: Waiting) => void>(() => {});
-  listen.current = ({ remarks: found, whole }) =>
+  listen.current = ({ remarks: found, whole, verified }) =>
     whenStill(() => {
       const now = current.current.present;
       let next = now;
       try {
-        next = hear(now, found, whole);
+        next = amendments.apply(hear(now, found, whole, verified));
         if (next === now) return;
         current.current = comment(current.current, next);
       } catch {
@@ -804,10 +821,9 @@ export function BoardEditor({
           listen.current(found);
         },
         late: () =>
-          toast.warning(
-            "Your comment isn't sent yet. Keep the board open and it will be tried again.",
-            { id: LATE_NOTICE },
-          ),
+          toast.warning("Your change hasn’t been sent. Keep the board open to try again.", {
+            id: LATE_NOTICE,
+          }),
         refused: (remark) => {
           if (post.current === sender) refused.current(remark);
         },
@@ -836,7 +852,7 @@ export function BoardEditor({
     };
   }, [remarks, owner, writer]);
   /** Changes what is said about the board, which is saved with it but is no step to undo. */
-  const discuss = (make: (scene: Scene) => Scene): boolean => {
+  const discuss = (make: (scene: Scene) => Scene, revision?: LocalRevision): boolean => {
     if (!me) return false;
     try {
       const before = current.current.present;
@@ -844,14 +860,26 @@ export function BoardEditor({
       if (readOnly) {
         // The board isn't this person's to change: what they say goes beside it.
         if (!post.current) return false;
-        for (const remark of saidSince(before, next.present)) {
-          const received = keepReply?.({
-            id: board.id,
-            title: board.title,
-            messageId: remark.message.id,
-            text: remark.message.text,
+        if (revision) amendments.remember(revision);
+        for (const remark of revision ? [revision.remark] : saidSince(before, next.present)) {
+          const id = remark.message.id;
+          const received =
+            !isRemoval(remark) &&
+            keepReply?.({
+              id: board.id,
+              title: board.title,
+              messageId: remark.message.id,
+              text: remark.message.text,
+            });
+          setSending((items) => new Set(items).add(id));
+          void post.current.send(remark, () => {
+            finishPost(id);
+            if (received) received();
+            if (root.current)
+              say(
+                isRemoval(remark) ? "Deletion sent" : revision ? "Correction sent" : "Comment sent",
+              );
           });
-          void post.current.send(remark, received);
         }
       }
       current.current = next;
@@ -883,7 +911,7 @@ export function BoardEditor({
       const near = present.elements.length > 1000 ? 5 : 50;
       const next = {
         past: past.slice(-near).map(bring),
-        present: bring(present),
+        present: amendments.apply(bring(present)),
         future: future.slice(0, near).map(bring),
       };
       current.current = next;
@@ -2569,6 +2597,8 @@ export function BoardEditor({
           me={me}
           owner={owner}
           mayChange={!readOnly}
+          author={readOnly ? remarks?.author : null}
+          sending={sending}
           pins={preferences.comments}
           open={talk}
           listing={listing}
@@ -2600,19 +2630,25 @@ export function BoardEditor({
                 messageId: newId(),
                 draft: true,
               });
-              toast.warning("The comment was removed. You can copy your text from All boards.", {
-                id: REFUSED_NOTICE,
-                duration: Number.POSITIVE_INFINITY,
-                action: { label: "All boards", onClick: onBack },
-              });
+              toast.warning(
+                "The comment changed or was removed. You can copy your text from All boards.",
+                {
+                  id: REFUSED_NOTICE,
+                  duration: Number.POSITIVE_INFINITY,
+                  action: { label: "All boards", onClick: onBack },
+                },
+              );
             })
           }
-          onRemoved={(before) =>
+          onRemoved={(restore) =>
             toast("Deleted the comment", {
               id: COMMENT_NOTICE,
               action: {
                 label: "Undo",
-                onClick: () => discuss((now) => bringBack(now, before)),
+                onClick: () =>
+                  whenStill(() => {
+                    if (root.current) restore();
+                  }),
               },
             })
           }
