@@ -485,8 +485,8 @@ awp:transferMessage a rdf:Property;
 
 awp:approvalDecision a rdf:Property;
     rdfs:label "Approval decision";
-    rdfs:comment "The recorded principal’s decision on the proposed action.";
-    rdfs:domain awp:ApprovalRecord;
+    rdfs:comment "The recorded principal’s decision on the proposed action, also in an answer that was refused.";
+    rdfs:domain rdfs:Resource;
     rdfs:range rdfs:Resource.
 
 awp:approvalProofDigest a rdf:Property;
@@ -1446,6 +1446,26 @@ awp:configurationHoldBinding a rdf:Property;
 awp:configurationHoldReceipt a rdf:Property;
     rdfs:label "Held message receipt";
     rdfs:comment "The host receipt that correlates the held message with its final decision.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range xsd:string .
+
+awp:questionAskedAt a rdf:Property;
+    rdfs:label "Question time";
+    rdfs:comment "The time at which the principal was asked about a held message.";
+    rdfs:domain rdfs:Resource; rdfs:range xsd:dateTime .
+
+awp:trustQuestionAbout a rdf:Property;
+    rdfs:label "Trust question basis";
+    rdfs:comment "The rule and the configuration of the decision that asked the principal about a held message.";
+    rdfs:domain awp:TrustHold; rdfs:range rdfs:Resource .
+
+awp:trustQuestionOpening a rdf:Property;
+    rdfs:label "Trust question opening";
+    rdfs:comment "An identifier made each time the principal is asked about a held message.";
+    rdfs:domain awp:TrustHold; rdfs:range xsd:string .
+
+awp:configurationHoldPrompt a rdf:Property;
+    rdfs:label "Held message question";
+    rdfs:comment "The question that the principal was asked about the held message.";
     rdfs:domain awp:ConfigurationHold; rdfs:range xsd:string .
 
 awp:configurationHoldMessage a rdf:Property;

@@ -258,7 +258,8 @@ export interface InboundDeps {
   readonly record: (record: { readonly type: string }) => void;
   readonly gate: GateContext;
   readonly pendingContinuity?: () => import("../trust/roots/continuity.js").Continuity | undefined;
-  readonly checkRootLookup?: () => void;
+  /** Runs before and after each lookup. It throws when the lookup may not begin. */
+  readonly checkRootLookup?: (begins: boolean) => void;
   readonly rootQuestion?: RootQuestion;
   readonly mandates?: () => Record<Iri, SavedMandate> | undefined;
   /** Labels of admitted facts, shared with this agent's outbound gate. */
@@ -944,6 +945,8 @@ export class InboundGate {
       duplicateReceipt?: (message: AnyMessage) => boolean;
     },
     approvedKey?: PinnedKey,
+    /** With trust roots: look the sender up now, also while an earlier answer could be used. */
+    askAgain = false,
   ): Promise<IntegrityResult> {
     const { identity, limits } = this.deps;
     const at = this.deps.now();
@@ -963,7 +966,14 @@ export class InboundGate {
     let resolveRoot: ReturnType<typeof methodFor>;
     if (this.roots) {
       if (rate?.allowDiscovery?.() === false) return INBOUND_RATE_REFUSAL;
-      const sender = await this.roots.sender(wire, limits, this.deps.conversationScope);
+      const sender = await this.roots
+        .sender(wire, limits, this.deps.conversationScope, askAgain)
+        .catch((error: Error & Partial<Extract<IntegrityResult, { ok: false }>>) => {
+          const { reason, detail } = error;
+          if (reason === "stopped-by-principal" && detail)
+            return { ok: false as const, reason, detail };
+          throw error;
+        });
       if (!sender.ok) return sender;
       roots = sender.answer;
       resolveRoot = methodFor(roots, roots.question.identifier, "actor");
@@ -5036,6 +5046,9 @@ export class Admission {
     if (gate.roots) this.lookups = new EvidenceLookups(deps.limits.maxEvidenceItems);
   }
 
+  /** Why the principal's question or answer about this message ended, asked at the last moment. */
+  questionEnded?: () => ReasonCode | undefined;
+
   get subject(): string {
     return this.about.messageId;
   }
@@ -5101,7 +5114,11 @@ export class Admission {
   failIntegrity(reason: string, detail: string, roots?: Answer): void {
     this.done.add("integrity");
     // TF-7: a lookup that could not be completed leaves the check undecided. It still refuses.
-    const undecided = reason === "lookup-failed" || roots?.result.verdict === "indeterminate";
+    // The same holds for one that a stopped agent does not begin.
+    const undecided =
+      reason === "lookup-failed" ||
+      reason === "stopped-by-principal" ||
+      roots?.result.verdict === "indeterminate";
     this.gate.verdictEvent(
       "integrity",
       undecided ? "indeterminate" : "fail",
@@ -6687,6 +6704,8 @@ export class Admission {
         return { ok: false as const, reason, detail };
       }
       const decide = () => this.gate.decisionEvent("ask-more", detail, reason);
+      const unanswered = this.answerEnded();
+      if (unanswered) return unanswered;
       if (transaction && this.admittedClaims.length) {
         const failure = this.commitRootEvidence(transaction, decide, true);
         if (failure) return failure;
@@ -6927,6 +6946,15 @@ export class Admission {
     return { ok: true };
   }
 
+  /** A question about this message, and the answer that it rests on, must still hold. */
+  private answerEnded() {
+    const reason = this.questionEnded?.();
+    if (!reason) return undefined;
+    const detail = "The principal's question or answer about this message ended first.";
+    this.refuse(reason, detail);
+    return { ok: false as const, reason, detail };
+  }
+
   /** One last check for either a complete admission or the statements that passed on their own. */
   private commitRootEvidence(transaction: RootAdmission, decide: () => void, askMore: boolean) {
     const credentials = new Set(
@@ -6950,7 +6978,12 @@ export class Admission {
             ),
         )
       : this.paths;
-    const admission = this.gate.roots!.admission(askMore ? paths : [...paths, ...this.reliedOn]);
+    const admission = this.gate.roots!.admission(
+      askMore ? paths : [...paths, ...this.reliedOn],
+      !askMore,
+    );
+    const unanswered = this.answerEnded();
+    if (unanswered) return unanswered;
     const expired =
       !askMore &&
       (this.mandateProofs?.current() ??

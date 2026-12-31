@@ -254,13 +254,14 @@ async function hint(
 
 export class InboundRootResolver {
   private readonly resolver: RootResolver;
+  private refused?: { readonly error: unknown };
   constructor(
     private readonly options: InboundRoots,
     private readonly now: () => string,
     owner: Iri,
     pending?: () => Continuity | undefined,
     retained?: () => Iterable<IssuerAnswer>,
-    private readonly checkLookup?: () => void,
+    private readonly checkLookup?: (begins: boolean) => void,
   ) {
     if (owner !== options.principal)
       throw new Error("These trust roots belong to another principal.");
@@ -272,8 +273,8 @@ export class InboundRootResolver {
             begin: (sender) => {
               const lookup = options.dereferencer.begin(sender);
               return {
-                document: (address) => this.lookup(() => lookup.document(address)),
-                replies: (issuer, party) => this.lookup(() => lookup.replies(issuer, party)),
+                document: (address) => this.step(() => lookup.document(address)),
+                replies: (issuer, party) => this.step(() => lookup.replies(issuer, party)),
               };
             },
           },
@@ -406,6 +407,7 @@ export class InboundRootResolver {
     wire: unknown,
     limits: PilotLimits,
     conversation?: (id: Iri) => { purpose?: Iri; operation?: Iri },
+    askAgain = false,
   ): Promise<Failure | { ok: true; answer: Answer }> {
     let question: RootQuestion;
     try {
@@ -420,8 +422,13 @@ export class InboundRootResolver {
         "Invalid envelope or statement hint.",
       );
     }
-    const result = await this.lookup(() => this.resolver.resolveForIntegrity(question));
+    const result = await this.lookup(() => this.resolver.resolveForIntegrity(question, askAgain));
     return { ok: true, answer: { question, result: this.resolver.current(question, result) } };
+  }
+
+  /** The principal accepted this sender's changed key, for this evaluation only (TA-18). */
+  approveChange({ question, result }: Answer): Answer {
+    return { question, result: this.resolver.approveChange(question, result) };
   }
 
   async issuer(question: RootQuestion, sender: Iri): Promise<Answer> {
@@ -436,9 +443,23 @@ export class InboundRootResolver {
   }
 
   private async lookup<T>(resolve: () => Promise<T>) {
-    this.checkLookup?.();
+    this.refused = undefined;
+    const result = await this.step(resolve);
+    // The resolver takes a step that may not begin for one that found nothing.
+    const refused = this.refused as { readonly error: unknown } | undefined;
+    if (refused) throw refused.error;
+    return result;
+  }
+
+  private async step<T>(resolve: () => Promise<T>) {
+    try {
+      this.checkLookup?.(true);
+    } catch (error) {
+      this.refused = { error };
+      throw error;
+    }
     const result = await resolve();
-    this.checkLookup?.();
+    this.checkLookup?.(false);
     return result;
   }
 
@@ -543,9 +564,12 @@ export class InboundRootResolver {
     return current;
   }
 
-  admission(answers: readonly Answer[]): { failure: Answer } | { continuity: Continuity } {
+  admission(
+    answers: readonly Answer[],
+    admitted = true,
+  ): { failure: Answer } | { continuity: Continuity } {
     const paths = answers.flatMap((answer) => [answer, ...(answer.support ?? [])]);
-    const { failure, continuity } = this.resolver.admission(paths);
+    const { failure, continuity } = this.resolver.admission(paths, admitted);
     if (!failure)
       for (const path of paths) {
         if (proofExpired(this.now(), path))

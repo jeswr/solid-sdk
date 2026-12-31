@@ -349,6 +349,8 @@ const formerlyUntypedPayloads = {
       // A challenge can expire without an answer.
       id: iri("recordIdentifier", true),
       issuer: iri(VC + "issuer", true),
+      // What the principal signed. Older rows do not have it.
+      decision: enumeration("approvalDecision", "approval-decision", ["approve", "deny"], true),
       // Older rows do not name the action.
       actionDigest: text("actionDigest", true),
       signer: iri("approvalSigner", true),

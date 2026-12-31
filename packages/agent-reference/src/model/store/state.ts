@@ -168,6 +168,7 @@ storeModel("RootEvidence", {
 const trustActorKey = link("node", "trustActorKey", "PinnedKey", true);
 storeModel("TrustPin", { verifiedKey: trustActorKey });
 storeModel("TrustHold", {
+  createdAt: instant("questionAskedAt", true),
   digest: text("digest"),
   message: field("open", "trustMessage"),
   wire: field("open", "trustWire"),
@@ -178,6 +179,8 @@ storeModel("TrustHold", {
   expiresAt: instant("effectiveUntil"),
   verifiedKey: trustActorKey,
   question: text("trustQuestion", true),
+  about: field("open", "trustQuestionAbout", true),
+  opening: text("trustQuestionOpening", true),
   resolution: field("open", "trustResolution", true),
 });
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
@@ -187,7 +190,9 @@ storeModel("RememberedConfiguration", {
 });
 storeModel("ConfigurationMemoryEviction", configurationEvictionFields);
 storeModel("ConfigurationHold", {
+  createdAt: instant("questionAskedAt", true),
   intent: field("open", "configurationHoldIntent"),
+  prompt: text("configurationHoldPrompt", true),
   wire: field("open", "configurationHoldWire"),
   binding: text("configurationHoldBinding", true),
   admissionReceipt: text("configurationHoldReceipt", true),

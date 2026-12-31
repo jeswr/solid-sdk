@@ -378,6 +378,9 @@ awp:TrustControllerShape a sh:NodeShape;
 awp:TrustHoldShape a sh:NodeShape;
     sh:targetClass awp:TrustHold;
     sh:name "TrustHold";
+    sh:property [ sh:path awp:questionAskedAt; sh:name "createdAt"; sh:maxCount 1; sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:string ] ) ];
+    sh:property [ sh:path awp:trustQuestionAbout; sh:name "about"; sh:maxCount 1; sh:node awp:StoreNamedValuesShape ];
+    sh:property [ sh:path awp:trustQuestionOpening; sh:name "opening"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:trustActorKey; sh:name "verifiedKey"; sh:maxCount 1; sh:node awp:PinnedKeyShape ];
     sh:property [ sh:path awp:digest; sh:name "digest"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:trustMessage; sh:name "trustMessage"; sh:maxCount 1; sh:minCount 1; sh:node awp:StoreNamedValuesShape ];
@@ -649,10 +652,15 @@ awp:RememberedConfigurationLastSeenShape a sh:PropertyShape;
 awp:ConfigurationHoldShape a sh:NodeShape;
     sh:targetClass awp:ConfigurationHold;
     sh:name "ConfigurationHold";
+    sh:property [ sh:path awp:questionAskedAt; sh:name "createdAt"; sh:maxCount 1; sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:string ] ) ];
     sh:property awp:ConfigurationHoldIntentShape, awp:ConfigurationHoldWireShape,
         awp:ConfigurationHoldBindingShape, awp:ConfigurationHoldReceiptShape,
         awp:ConfigurationHoldMessageShape, awp:ConfigurationDecisionExpiryShape,
-        awp:ConfigurationHoldSettlementShape, awp:ConfigurationHoldReplayShape .
+        awp:ConfigurationHoldSettlementShape, awp:ConfigurationHoldReplayShape,
+        awp:ConfigurationHoldPromptShape .
+
+awp:ConfigurationHoldPromptShape a sh:PropertyShape;
+    sh:path awp:configurationHoldPrompt; sh:name "prompt"; sh:maxCount 1; sh:datatype xsd:string .
 
 awp:ConfigurationHoldReplayShape a sh:PropertyShape;
     sh:path awp:configurationHoldReplay; sh:name "settlementReplay"; sh:maxCount 1;
@@ -766,6 +774,7 @@ awp:ApprovalRefusedRecordShape a sh:NodeShape;
     sh:property [ sh:path awp:approvalSigner; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:targetClass awp:ApprovalRefusedRecord;
     sh:name "ApprovalRefusedRecord";
+    sh:property [ sh:path awp:approvalDecision; sh:name "approvalDecision"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:actionDigest; sh:name "actionDigest"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:recordIdentifier; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:conversation; sh:maxCount 1; sh:nodeKind sh:IRI ];

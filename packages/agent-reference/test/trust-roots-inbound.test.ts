@@ -14,9 +14,10 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import type { GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { type SigningKey, signCompact } from "../src/mechanisms/jws.js";
+import { signApproval } from "../src/mechanisms/mandate.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
-import { TYP } from "../src/mechanisms/statements.js";
+import { signPrincipalInstruction, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { SnapshotMemo } from "../src/model/store/state.js";
@@ -29,6 +30,7 @@ import { Cast, mandateOf } from "../src/scenarios/common.js";
 import {
   acceptedRoot,
   CLAIM,
+  later,
   PURPOSE,
   robinRoot,
   START,
@@ -56,7 +58,13 @@ import { InboundRootResolver } from "../src/trust/roots/inbound.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { RecordedMessageRestore } from "../src/wire/recorded-message.js";
 import { deferred } from "./helpers/deferred.js";
-import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  pausePoint,
+  principal,
+  required,
+} from "./helpers/runtime-controls.js";
 
 const delegated = { actor: WEB.bankAgent, onBehalfOf: WEB.bank };
 const from = { actor: WEB.bank, onBehalfOf: WEB.bank };
@@ -806,8 +814,7 @@ describe("retained issuer answers", () => {
     else {
       expect(result).toMatchObject({ disposition: "rejected", reason: "evidence-missing" });
       expect(f.onInvoke).toHaveBeenCalledTimes(1);
-      if (status === "expired")
-        expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
+      expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
     }
   });
 
@@ -1656,7 +1663,11 @@ describe("trust roots for mandates", () => {
     expect(world.web.requests).toEqual([]);
   });
 
-  it.each(["ordinary", "changed document"])("checks a named approver (%s)", async (mode) => {
+  it.each([
+    "ordinary",
+    "changed document",
+    "stopped",
+  ])("checks a named approver (%s)", async (mode) => {
     const world = await TrustWorld.create();
     const f = await chainFixture(world);
     const changed = mode === "changed document";
@@ -1707,6 +1718,40 @@ describe("trust roots for mandates", () => {
       expect(await restarted.receive(await f.signed(next))).toMatchObject({
         reason: "representation-invalid",
       });
+      return;
+    }
+    if (mode === "stopped") {
+      const stop = await signPrincipalInstruction(f.ownerKey, {
+        type: "PrincipalInstruction",
+        action: "stop",
+        sequence: 1,
+        issuer: principal.party,
+        actor: principal.actor,
+        issuedAt: START,
+        validUntil,
+      });
+      const yes = await answer(world.key("robin"));
+      // A message that is being checked keeps the queue busy.
+      const begin = world.web.begin.bind(world.web);
+      const lookup = pausePoint();
+      vi.spyOn(world.web, "begin").mockImplementationOnce((sender) => {
+        const made = begin(sender);
+        return {
+          ...made,
+          async document(address) {
+            await lookup.here();
+            return made.document(address);
+          },
+        };
+      });
+      const received = runtime.receive(f.wire);
+      const submitted = runtime.submitOrganisationApproval(yes);
+      const stopped = await lookup.during(() => runtime.stop(stop));
+      await received;
+      const { length } = world.web.requests;
+      expect(await submitted).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
+      expect(world.web.requests).toHaveLength(length);
+      expect(await stopped()).toMatchObject({ disposition: "local" });
       return;
     }
     expect(await submit(world.key("bank"))).toMatchObject({ reason: "unknown-key" });
@@ -2814,6 +2859,7 @@ describe("inbound trust roots", () => {
     expect(state.conversations).toEqual({});
     expect(state.domain["_purpose:" + f.message().conversation]).toBeUndefined();
     expect(state.recordMessages).toEqual({});
+    // CORE-IN-2a: the message was evaluated, so other content under its id is a conflict.
     expect(Object.keys(state.seen)).toEqual([JSON.stringify([WEB.robin, f.message().id])]);
     expect(f.ledger.entries().some((e) => e.record.type === "message-in")).toBe(false);
     for (const events of [f.events(), f.ledger.entries().map((e) => e.record)]) {
@@ -3211,6 +3257,57 @@ describe("inbound trust roots", () => {
         expect.objectContaining({ role: "issuer", kid: world.key("bank").kid }),
       ]),
     );
+  });
+
+  it("remembers the issuer's key and not the sender's when a yes ends in ask-more", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const old = world.key("other");
+    world.set({
+      domain: { principalDecides: true },
+      continuity: [
+        {
+          identifier: WEB.bank,
+          role: "actor",
+          kid: old.kid,
+          alg: old.alg,
+          publicJwk: old.publicJwk,
+          lastVerified: START,
+        },
+      ],
+    });
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+    });
+    const stale = await f.claim(
+      world.key("bank"),
+      WEB.bank,
+      "2026-12-01T09:00:00.000Z",
+      "urn:claim:stale",
+    );
+    await f.runtime.receive(await f.signed(f.message(1, from, [await f.claim(), stale])));
+    const [id, hold] = required(Object.entries(f.runtime.pendingTrustRequests())[0]);
+    const yes = await signApproval(f.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:changed",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: hold.message.conversation,
+      actionDigest: hold.digest,
+      decision: "approve",
+      issuedAt: START,
+      validUntil: later(START, 300),
+    });
+    expect(await f.runtime.submitTrustDecision(id, yes)).toMatchObject({ reason: "stale-data" });
+    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
+    const known = world.settings.continuity.map(({ role, kid }) => [role, kid]);
+    expect(known).toContainEqual(["issuer", world.key("bank").kid]);
+    expect(known.filter(([role]) => role === "actor")).toEqual([["actor", old.kid]]);
+    expect(f.store.load()).toMatchObject({ trustHolds: {}, usedApprovals: {} });
+    const rows = f.ledger.entries().map(({ record }) => record);
+    const reason = rows.findLast(({ type }) => type === "gate-decision")?.reason;
+    expect(rows.filter(({ type }) => type === "approval-refused")).toMatchObject([{ reason }]);
+    expect(gateRunProblems(f.events())).toEqual([]);
   });
 
   it("closes an ask-more evaluation on a late veto without keeping the fit claim", async () => {
@@ -3644,6 +3741,9 @@ describe("inbound trust roots", () => {
       "startInvocation",
       "pendingTrustRequests",
       "principalControl",
+      "stop",
+      "resume",
+      "submitTrustDecision",
       "mandateStatus",
       "activeMandateDigest",
       "recordHead",
@@ -3682,8 +3782,6 @@ describe("inbound trust roots", () => {
     ] as const;
     const unsupported = [
       "reloadMandate",
-      "stop",
-      "resume",
       "revokeMandate",
       "description",
       "installHandler",
@@ -3712,7 +3810,6 @@ describe("inbound trust roots", () => {
       "storeInEvidencePod",
       "readByReference",
       "withdrawAccess",
-      "submitTrustDecision",
       "issueDerivationRequest",
       "protocolStatement",
       "signJointInputAttestation",

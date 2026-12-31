@@ -681,6 +681,52 @@ describe("a key that changes (TA-18)", () => {
     expect(answer.identity).not.toHaveProperty("method");
   });
 
+  it("lets the principal's answer explain that one change, for one evaluation", async () => {
+    const world = await TrustWorld.create();
+    const [root, old] = [world.key("root"), world.key("other")];
+    const known = (identifier: string, role: "root" | "actor", key: typeof root) => ({
+      identifier,
+      role,
+      kid: key.kid,
+      alg: key.alg,
+      publicJwk: key.publicJwk,
+      lastVerified: START,
+    });
+    const agent = known(WEB.bankAgent, "actor", old);
+    const earlier = [known(WEB.root, "root", root), agent];
+    world.set({ domain: { principalDecides: true }, continuity: earlier });
+    const resolver = world.resolver();
+    const question = world.ask("bankAgent");
+    const asked = await resolver.resolveForIntegrity(question);
+    expect(asked).toMatchObject({ verdict: "ask-principal", change: { role: "actor" } });
+    const approved = resolver.approveChange(question, asked);
+    expect(approved).toMatchObject({ verdict: "pass", change: asked.change });
+    const now = () => brief(resolver.current(question, approved));
+    expect(now()).toBe("pass");
+
+    // The key becomes known only with an admission.
+    const actors = (admitted: boolean) => {
+      const { continuity } = resolver.admission([{ question, result: approved }], admitted);
+      return continuity?.filter(({ role }) => role === "actor").map(({ kid }) => kid);
+    };
+    expect(actors(false)).toEqual([old.kid]);
+    expect(actors(true)).toEqual([old.kid, question.kid]);
+
+    // Another key on the path changed, or the principal answered about other earlier keys.
+    world.set({ continuity: [known(WEB.root, "root", old), agent] });
+    expect(now()).toBe("indeterminate lookup-failed");
+    world.set({ continuity: [earlier[0]!, { ...agent, lastVerified: later(START, -60) }] });
+    expect(now()).toBe("indeterminate lookup-failed");
+    world.set({ continuity: earlier, domain: {} });
+    expect(now()).toBe("fail source-unknown");
+    world.set({ domain: { principalDecides: true } });
+    expect(now()).toBe("pass");
+    // The answer is worth nothing to the next lookup.
+    expect(brief(await resolver.resolveForIntegrity(question))).toBe(
+      "ask-principal source-unknown",
+    );
+  });
+
   it("takes a change that the earlier key signed", async () => {
     const { world, ask, change } = await known();
     expect(brief(await ask([await signKeyChange(world.key("robin"), change)]))).toBe("pass");

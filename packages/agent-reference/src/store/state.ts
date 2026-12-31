@@ -422,6 +422,8 @@ export interface RuntimeState {
     string,
     {
       readonly createdAt?: string;
+      /** Made for each opening of the question. Its digest covers it. */
+      readonly opening?: string;
       digest: string;
       message: import("../core/types.js").AnyMessage;
       wire: WireMessage;
@@ -432,6 +434,8 @@ export interface RuntimeState {
       expiresAt: string;
       verifiedKey?: PinnedKey;
       question?: string;
+      /** The rule and the configuration of the decision that asked it. */
+      about?: { readonly rule?: string; readonly configuration?: string };
       resolution?: import("../trace/types.js").TraceEventInput["resolution"];
     }
   >;
