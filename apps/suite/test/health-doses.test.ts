@@ -39,7 +39,13 @@ import {
 } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { shift } from "../src/apps/health/lib/diary-time";
-import { doses, dropDose, emptyHealthDocument, putDose } from "../src/apps/health/lib/model";
+import {
+  addRecord,
+  doses,
+  dropDose,
+  emptyHealthDocument,
+  putDose,
+} from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const ROOT = "https://doses.test/";
@@ -1086,6 +1092,108 @@ describe("deleting a medication for good", () => {
       loadDoses(store, { start: new Date("2026-01-01Z"), end: new Date("2027-01-01Z") });
     return { pod, store, opened, all };
   }
+  it("restores every month without overwriting an unrelated edit when the final delete conflicts", async () => {
+    const { store, opened, all } = await logged();
+    const remove = store.remove;
+    vi.spyOn(store, "remove").mockImplementationOnce(async (...args) => {
+      await saveRecord(
+        store,
+        OWNER,
+        "medications",
+        "pill",
+        { ...draft, dose: "changed" },
+        { etag: opened.etag as string },
+        NOW,
+      );
+      await logDoses(store, OWNER, [
+        input({ id: "received", statement: other, outcome: "skipped" }),
+      ]);
+      return remove(...args);
+    });
+    await expect(deleteForGood(store, opened)).rejects.toMatchObject({ status: 412 });
+    expect((await all()).filter((item) => item.statement === STATEMENT)).toHaveLength(3);
+    expect((await all()).filter((item) => item.statement === other)).toMatchObject([
+      { outcome: "skipped" },
+    ]);
+    expect(await loadRecords(store, "medications")).toMatchObject([{ dose: "changed" }]);
+  });
+  it("keeps a new answer received during deletion and restores the other months", async () => {
+    const { store, opened, all } = await logged();
+    const write = store.write;
+    vi.spyOn(store, "write").mockImplementationOnce(async (...args) => {
+      const response = await write(...args);
+      const month = args[0].slice(-11, -4);
+      await logDoses(store, OWNER, [
+        input({ id: "new-answer", scheduledAt: new Date(`${month}-24T08:00Z`) }),
+      ]);
+      return response;
+    });
+    await expect(deleteForGood(store, opened)).rejects.toMatchObject({ status: 412 });
+    expect(await all()).toHaveLength(5);
+    expect(await loadRecords(store, "medications")).toHaveLength(1);
+  });
+  it("does not delete any dose when two prescriptions share a document", async () => {
+    const { store, opened, all } = await logged();
+    const path = opened.iri.split("#")[0] as string;
+    const { document, etag } = await store.read(path);
+    addRecord(document, {
+      iri: `${path}#other`,
+      kind: "medications",
+      patient: OWNER,
+      reference: other,
+      name: "Other medicine",
+      reminders: [],
+    });
+    await store.write(path, document, { etag: etag as string });
+    const both = await loadRecords(store, "medications");
+    const shared = both.find((item) => item.iri === opened.iri) as ClinicalRecord;
+    await expect(deleteForGood(store, shared)).rejects.toThrow(/shared/);
+    expect(await loadRecords(store, "medications")).toHaveLength(2);
+    expect(await all()).toHaveLength(4);
+  });
+  it("rechecks a lost DELETE reply before deciding whether to restore doses", async () => {
+    const { store, opened, all } = await logged(async (url, init, next) => {
+      const response = await next(url, init);
+      if (init?.method === "DELETE") throw new TypeError("Failed to fetch");
+      return response;
+    });
+    await deleteForGood(store, opened);
+    expect(await loadRecords(store, "medications")).toHaveLength(0);
+    expect(await all()).toMatchObject([{ statement: other }]);
+  });
+  it("ignores a month outside the doses folder and rejects a record in a subfolder", async () => {
+    const { store, opened } = await logged();
+    const listing = store.listing;
+    const unrelated = `${store.base}observations/2026-11.ttl`;
+    vi.spyOn(store, "listing").mockImplementation(async (path) => [
+      ...(await listing(path)),
+      unrelated,
+      `${store.base}doses/2026-13.ttl`,
+    ]);
+    const read = vi.spyOn(store, "read");
+    const nested = {
+      ...opened,
+      id: "sub/pill",
+      iri: opened.iri.replace("/pill.ttl", "/sub/pill.ttl"),
+    };
+    expect.soft(canDelete(store, nested)).toBe(false);
+    await deleteForGood(store, opened);
+    expect(read).not.toHaveBeenCalledWith(unrelated);
+    expect(read).not.toHaveBeenCalledWith(`${store.base}doses/2026-13.ttl`);
+  });
+  it("restores the acknowledged and unacknowledged changes when a dose write loses its reply", async () => {
+    const { store, opened, all } = await logged();
+    const write = store.write;
+    let current = 0;
+    vi.spyOn(store, "write").mockImplementation(async (...args) => {
+      const response = await write(...args);
+      if (++current === 2) throw new TypeError("Failed to fetch");
+      return response;
+    });
+    await expect(deleteForGood(store, opened)).rejects.toThrow();
+    expect(await all()).toHaveLength(4);
+    expect(await loadRecords(store, "medications")).toHaveLength(1);
+  });
   it("takes every dose logged for it, and nobody else's", async () => {
     const { store, opened, all } = await logged();
     await deleteForGood(store, opened);

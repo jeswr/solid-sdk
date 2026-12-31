@@ -25,6 +25,7 @@ import {
   Condition,
   type DoseRecord,
   emptyHealthDocument,
+  HealthClass,
   type HealthDocument,
   HealthIoError,
   Immunization,
@@ -34,7 +35,7 @@ import {
   type RecordKind,
   Reminder,
 } from "../model";
-import type { HealthStore } from "./metrics";
+import { type HealthStore, readShard } from "./metrics";
 import { matchedTimes, scheduleFor } from "./prescription";
 
 export { scheduleFor };
@@ -767,11 +768,54 @@ export async function saveRecord(
 }
 /** Only a document Health made holds a single record, so only that can be deleted whole. */
 export function canDelete(store: Pick<HealthStore, "base">, record: ClinicalRecord): boolean {
-  return record.iri === `${store.base}${record.kind}/${record.id}.ttl#it` && record.etag !== null;
+  return (
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(record.id) &&
+    record.iri === `${store.base}${record.kind}/${record.id}.ttl#it` &&
+    record.etag !== null
+  );
+}
+/** A document address alone doesn't establish that the entire file is ours.
+ * Only remove the opened record and Health's own numbered slots and reminders. */
+export async function deletableRecord(store: HealthStore, record: ClinicalRecord) {
+  if (!canDelete(store, record)) throw new TypeError("This record can't be deleted here");
+  const stored = await readShard(store, record.iri.split("#")[0] as string);
+  if (!stored) return null;
+  if (stored.etag !== record.etag) throw new HealthIoError(412, "delete");
+  const root = {
+    medications: HealthClass.MedicationStatement,
+    conditions: HealthClass.Condition,
+    immunisations: HealthClass.Immunization,
+  }[record.kind];
+  const owned = new Map([[record.iri, root as string]]);
+  const prefix = `${record.iri}-`;
+  const shared = () => new TypeError("Health can't delete a shared record.");
+  for (const { subject, predicate, object } of stored.document) {
+    if (subject.termType !== "NamedNode") throw shared();
+    const id = subject.value;
+    if (!owned.has(id)) {
+      if (record.kind !== "medications" || !id.startsWith(prefix)) throw shared();
+      const suffix = id.slice(prefix.length);
+      if (/^reminder-\d+$/.test(suffix)) owned.set(id, `${NS.SCHEDULING}Reminder`);
+      else if (/^(?:schedule(?:-\d+)?|past--?\d+-(?:gap-)?\d+)$/.test(suffix))
+        owned.set(id, HEALTH.Schedule);
+      else throw shared();
+    }
+    if (predicate.value === `${NS.RDF}type` && object.value !== owned.get(id)) throw shared();
+  }
+  for (const [id, type] of owned)
+    if (!new ScheduleFields(id, stored.document, DataFactory).types.has(type)) throw shared();
+  return stored.url;
 }
 export async function deleteRecord(store: HealthStore, record: ClinicalRecord): Promise<void> {
-  if (!canDelete(store, record)) throw new TypeError("This record can't be deleted here");
-  await store.remove(record.iri.split("#")[0] as string, record.etag as string);
+  const url = await deletableRecord(store, record);
+  if (!url) return;
+  try {
+    await store.remove(url, record.etag as string);
+  } catch (error) {
+    // A failed response may follow a successful deletion. Only a definite
+    // missing document settles it. An unreadable document is inconclusive.
+    if ((await readShard(store, url).catch(() => undefined)) !== null) throw error;
+  }
 }
 /** Whether Health can work out when a medication is due; another app may store a bad date or zone. */
 export function followsSchedule(record: ClinicalRecord): boolean {

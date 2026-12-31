@@ -10,6 +10,7 @@ import {
   type DoseRecord,
   doses,
   dropDose,
+  emptyHealthDocument,
   type HealthDocument,
   HealthIoError,
   MedicationStatement,
@@ -23,7 +24,7 @@ import { changeShard, type HealthStore, readShard, type WriteChecks } from "./me
 import { dueTimes, matchedTimes } from "./prescription";
 import {
   type ClinicalRecord,
-  canDelete,
+  deletableRecord,
   deleteRecord,
   followsSchedule,
   isRecordDate,
@@ -195,24 +196,90 @@ export async function removeDose(
     { folder: "doses/", ...queued },
   );
 }
+/** Only months immediately in this person's dose folder can be changed. */
+async function monthsFor(store: HealthStore, statement: string) {
+  const paths = [...new Set(await store.listing("doses/"))].filter((url) => {
+    const name = url.slice(-11);
+    return /^\d{4}-(?:0[1-9]|1[012])\.ttl$/.test(name) && url === `${store.base}doses/${name}`;
+  });
+  const months = await mapConcurrent(paths, async (path) => {
+    const found = await readShard(store, path);
+    if (!found) return [];
+    const { document, etag } = found;
+    const own = doses(document).filter((dose) => dose.statement === statement);
+    if (!own.length) return [];
+    if (!etag) throw new TypeError("A strong ETag is required");
+    return [{ path, document, etag, own }];
+  });
+  return months.flat();
+}
+
+interface RemovedDoses {
+  path: string;
+  doses: DoseRecord[];
+  removed: HealthDocument;
+}
+/** Restore only the fields actually removed. A later correction always wins. */
+async function restoreMonth(store: HealthStore, undo: RemovedDoses) {
+  await change(store, undo.path, (document) => {
+    const current = doses(document);
+    let changed = false;
+    for (const dose of undo.doses) {
+      if (current.some((other) => other.iri === dose.iri || sameDose(other, dose))) continue;
+      for (const quad of undo.removed.match(DataFactory.namedNode(dose.iri))) {
+        document.add(quad);
+        changed = true;
+      }
+    }
+    return changed;
+  });
+}
 /**
- * Deletes a record and, for a medication, every dose logged for it. The doses go first, so a
- * failure part of the way leaves the medication in the list to try again; nothing is touched when
- * the record changed since it was opened.
+ * A pod has conditional writes per document. Snapshot every affected month,
+ * refuse concurrent changes, and compensate earlier writes if a later one fails.
+ * Keep the prescription available to review whenever deletion is incomplete.
  */
 export async function deleteForGood(store: HealthStore, record: ClinicalRecord): Promise<void> {
-  if (record.kind === "medications" && canDelete(store, record)) {
-    const stored = await readShard(store, record.iri.split("#")[0] as string);
-    if (stored && stored.etag !== record.etag) throw new HealthIoError(412, "delete");
-    const months = (await store.listing("doses/")).filter((url) => /\/\d{4}-\d\d\.ttl$/.test(url));
-    for (const path of months)
-      await change(store, path, (document) => {
-        const own = doses(document).filter((dose) => dose.statement === record.iri);
-        for (const dose of own) dropDose(document, dose.iri);
-        return own.length > 0;
-      });
+  if (record.kind !== "medications") return deleteRecord(store, record);
+  if (!(await deletableRecord(store, record))) return;
+  const months = await monthsFor(store, record.iri);
+  const undone: RemovedDoses[] = [];
+  if (months.length) await store.initialize();
+  try {
+    for (const { path, document, etag, own } of months) {
+      if (!(await deletableRecord(store, record))) throw new HealthIoError(412, "delete");
+      const removed = emptyHealthDocument();
+      for (const dose of own) {
+        const before = [...document.match(DataFactory.namedNode(dose.iri))];
+        dropDose(document, dose.iri);
+        for (const quad of before) if (!document.has(quad)) removed.add(quad);
+      }
+      try {
+        await store.write(
+          path,
+          document,
+          { etag },
+          {
+            onAttempt: () => undone.push({ path, doses: own, removed }),
+          },
+        );
+      } catch (error) {
+        // A rejected conditional write made no change. A lost reply might have.
+        if (error instanceof HealthIoError && error.status === 412 && undone.at(-1)?.path === path)
+          undone.pop();
+        throw error;
+      }
+    }
+    if ((await monthsFor(store, record.iri)).length) throw new HealthIoError(412, "delete doses");
+    await deleteRecord(store, record);
+  } catch (error) {
+    // Do not roll a concurrent definitive deletion back. Keep trying the
+    // other months if a single restoration is refused or the network drops.
+    const url = record.iri.split("#")[0] as string;
+    if ((await readShard(store, url).catch(() => undefined)) !== null)
+      for (const undo of undone) await restoreMonth(store, undo).catch(() => {});
+    throw error;
   }
-  await deleteRecord(store, record);
 }
 /** The product a medication record names, so a logged dose names the same one. */
 export async function medicationOf(store: HealthStore, record: ClinicalRecord) {
