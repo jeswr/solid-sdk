@@ -181,6 +181,9 @@ function storePolicies(model: SiteModel, policies: ProfileResult["writeResponses
   }
 }
 
+/** By code unit, so the order doesn't depend on the computer's language. */
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 export async function profileSite(options: ProfileOptions): Promise<ProfileResult> {
   const now = options.now ?? (() => new Date());
   const startUrl = normaliseUrl(options.startUrl);
@@ -438,7 +441,10 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
     const candidates = mergeCandidates([...clusters, ...formCandidates, ...scriptCandidates])
       .map((c) => addFilterInputs(c, formPages))
       .map((c) => addNavigationInputs(c, formPages))
-      .map((c) => learnDemonstratedForm(c, formPages));
+      .map((c) => learnDemonstratedForm(c, formPages))
+      // Parallel requests go out in the order in which earlier answers arrive. Names, positions
+      // and warnings follow this order instead, so an unchanged site gives an unchanged model.
+      .sort((a, b) => compareText(a.urlTemplate, b.urlTemplate) || compareText(a.key, b.key));
 
     // 5 + 6. Extraction proposals and labels; decide what enters the model.
     const usedIds = new Set<string>();
