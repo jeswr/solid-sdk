@@ -156,7 +156,7 @@ export function learnWriteResponses(
       // A script-only landing can use a learned, witnessed identity read instead.
       let readBack: WriteResponsePolicy["readBack"];
       if (!read && !reads.length && identity) {
-        // The first answer that shows the item decides, not the place of an operation in the list.
+        // The first request that shows the item decides, in request-start order.
         outer: for (const follow of trace) {
           if (
             follow.seq <= current.seq ||

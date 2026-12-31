@@ -182,6 +182,23 @@ export function verificationScopeMatches(
     const a = selectors(write, writeOperation),
       b = selectors(read, readOperation, true);
     if (!a || !b) return false;
+    if (witnessed.length) {
+      const actual = readOnlyScopeConstants(write, read, readOperation);
+      if (
+        witnessed.some(
+          ({ location, name, value }) =>
+            !actual.some(
+              (pin) =>
+                pin.location === location &&
+                pin.value === value &&
+                (location === "header"
+                  ? pin.name.toLowerCase() === name.toLowerCase()
+                  : pin.name === name),
+            ),
+        )
+      )
+        return false;
+    }
     for (const key of new Set([...a.keys(), ...b.keys()])) {
       const left = a.get(key),
         right = b.get(key);

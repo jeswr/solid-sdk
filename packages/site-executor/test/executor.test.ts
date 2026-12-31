@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+import { readSiteModel, writeSiteModel } from "@jeswr/site-model";
 import { Parser, Store } from "n3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { InMemorySessions } from "../src/cookies.js";
@@ -421,6 +422,18 @@ describe("flows", () => {
     },
     inputEvidence: { input: "delivery", property: `${S}orderDelivery` },
   };
+  const readBack: WriteResponsePolicy["readBack"] = {
+    operation: "urn:op:search",
+    bind: { q: { identity: true } },
+    identityPattern: "/orders/{id}",
+  };
+  const verification: NonNullable<WriteResponsePolicy["verification"]> = {
+    operation: "urn:op:search",
+    bind: { q: { input: "delivery" } },
+    identityInput: "delivery",
+    identityPattern: "/orders/{id}",
+    changes: [{ input: "delivery", property: `${S}name` }],
+  };
   const storing = (id: string, policy: WriteResponsePolicy) => {
     const model = shopModel(shop.url);
     const operation = model.operations.find((op) => op.id === id);
@@ -436,6 +449,106 @@ describe("flows", () => {
       ["urn:op:search", orderPolicy],
     ] as const)
       expect(() => createExecutor({ model: storing(id, policy), sessions })).toThrow();
+  });
+
+  it.each<[string, string, WriteResponsePolicy]>([
+    [
+      "effect verification of an order",
+      `${S}BuyAction`,
+      { createdLocationPattern: "/", verification },
+    ],
+    [
+      "created-item evidence of an update",
+      `${S}UpdateAction`,
+      { createdLocationPattern: "/orders/{id}", readBack },
+    ],
+    [
+      "created-item evidence with completion only",
+      `${S}BuyAction`,
+      { ...orderPolicy, completionOnly: true },
+    ],
+    [
+      "read-back beside landing extraction",
+      `${S}BuyAction`,
+      { createdLocationPattern: "/orders/{id}", readBack, extraction: orderPolicy.extraction },
+    ],
+    [
+      "changed values of a deletion",
+      `${S}DeleteAction`,
+      { createdLocationPattern: "/", verification },
+    ],
+    [
+      "absence for an update",
+      `${S}UpdateAction`,
+      {
+        createdLocationPattern: "/",
+        verification: {
+          ...verification,
+          notFound: { status: 404, contentType: "text/html", structure: "a".repeat(64) },
+        },
+      },
+    ],
+    [
+      "a number format on a difference",
+      `${S}UpdateAction`,
+      {
+        createdLocationPattern: "/",
+        verification: {
+          ...verification,
+          changes: [
+            {
+              input: "qty",
+              property: `${S}name`,
+              mode: "delta",
+              format: { prefix: "", suffix: "", scale: 2 },
+            },
+          ],
+        },
+      },
+    ],
+    [
+      "an HTML attribute in JSON",
+      `${S}BuyAction`,
+      {
+        createdLocationPattern: "/orders/{id}",
+        extraction: {
+          format: "json",
+          itemType: `${S}Order`,
+          fields: [{ property: `${S}identifier`, path: "/id", attribute: "value" }],
+        },
+      },
+    ],
+    [
+      "an id field without a rule",
+      `${S}BuyAction`,
+      {
+        createdLocationPattern: "/orders/{id}",
+        extraction: {
+          format: "html",
+          itemType: `${S}Order`,
+          idField: `${S}url`,
+          fields: [{ property: `${S}identifier`, path: ".number" }],
+        },
+      },
+    ],
+  ])("refuses a policy that promises a check it can't make: %s", async (_name, actionType, policy) => {
+    const id = "urn:op:checkout";
+    const typed = (model: ReturnType<typeof shopModel>) => {
+      for (const op of model.operations) if (op.id === id) op.actionType = actionType;
+      return model;
+    };
+    const stored = readSiteModel(await writeSiteModel(typed(storing(id, policy))));
+    const before = structuredClone(shop.state);
+    expect(() => createExecutor({ model: stored, sessions })).toThrow();
+    expect(() =>
+      createExecutor({
+        model: typed(shopModel(shop.url)),
+        sessions,
+        writeResponses: { [id]: policy },
+      }),
+    ).toThrow();
+    expect(() => createExecutor({ model: typed(shopModel(shop.url)), sessions })).not.toThrow();
+    expect(shop.state).toEqual(before);
   });
 
   it("lets a host's own policy replace the one in the model", async () => {

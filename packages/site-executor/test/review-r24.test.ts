@@ -300,6 +300,121 @@ describe("a write that needs a sign-in", () => {
   });
 });
 
+describe("what a policy declares about the answer", () => {
+  const JsonOk = { format: "json" as const, path: "/ok", value: "true" };
+  const Mark = {
+    format: "html" as const,
+    selector: ".ok",
+    attribute: "data-state",
+    value: "saved",
+  };
+  const page = (body: string, status = 200) =>
+    new Response(body, { status, headers: { "content-type": "text/html" } });
+  const landing = { createdLocationPattern: "/notes/{id}" };
+  const item = {
+    ...landing,
+    extraction: {
+      format: "html" as const,
+      itemType: `${S}Comment`,
+      fields: [
+        { property: `${S}identifier`, path: ".id" },
+        { property: `${S}name`, path: "h1" },
+      ],
+    },
+    inputEvidence: { input: "title", property: `${S}name` },
+  };
+  const comment = { ...post, actionType: `${S}CommentAction` };
+  const note = '<h1>Example note</h1><p class="id">42</p>';
+  const direct = { createdLocationPattern: "/" };
+  const saved = '<p class="ok" data-state="saved">Saved</p>';
+
+  it.each<[string, WriteResponsePolicy, () => Response, string | undefined, string]>([
+    [
+      "a JSON marker",
+      { ...direct, success: JsonOk },
+      () => Response.json({ ok: true }),
+      undefined,
+      "completed",
+    ],
+    [
+      "another JSON value",
+      { ...direct, success: JsonOk },
+      () => Response.json({ ok: 1 }),
+      undefined,
+      "uncertain",
+    ],
+    ["no JSON at all", { ...direct, success: JsonOk }, () => page("Saved"), undefined, "uncertain"],
+    ["an HTML marker", { ...direct, success: Mark }, () => page(saved), undefined, "completed"],
+    [
+      "another HTML value",
+      { ...direct, success: Mark },
+      () => page('<p class="ok" data-state="new">'),
+      undefined,
+      "uncertain",
+    ],
+    [
+      "no named attribute",
+      { ...direct, success: { ...Mark, value: undefined } },
+      () => page('<p class="ok">'),
+      undefined,
+      "uncertain",
+    ],
+    [
+      "the final status",
+      { ...direct, finalStatus: 201 },
+      () => Response.json({}, { status: 201 }),
+      undefined,
+      "completed",
+    ],
+    [
+      "another final status",
+      { ...direct, finalStatus: 201 },
+      () => Response.json({}),
+      undefined,
+      "uncertain",
+    ],
+    [
+      "no redirect where one is declared",
+      { ...direct, redirectCount: 1 },
+      () => Response.json({}),
+      undefined,
+      "uncertain",
+    ],
+    ["no redirect to the created item", item, () => page(note), undefined, "uncertain"],
+    ["the created item", item, () => page(note), "/notes/42", "completed"],
+    ["another destination", item, () => page(note), "/drafts/42", "uncertain"],
+    [
+      "an error address",
+      { ...item, errorLocationPatterns: ["/notes/new"] },
+      () => page(note),
+      "/notes/new",
+      "uncertain",
+    ],
+  ])("checks %s", async (_name, policy, answer, location, status) => {
+    const sessions = new InMemorySessions();
+    sessions.set(O, undefined, { cookies: [cookie("sid", "one")] });
+    let posts = 0;
+    const executor = createExecutor({
+      model: model([comment]),
+      sessions,
+      gate: allow,
+      writeResponses: { [post.id]: policy },
+      fetch: async (_url, init) => {
+        if (init?.method === "POST") {
+          posts++;
+          if (location) return new Response(null, { status: 303, headers: { location } });
+        }
+        return answer();
+      },
+    });
+    const result = await executor.execute(action(comment.actionType));
+    expect(result.outcome?.status, result.error).toBe(status);
+    expect(posts).toBe(1);
+    expect(result.committed).toHaveLength(1);
+    if (status !== "completed") expect(result.outcome?.result).toBeUndefined();
+  });
+});
+
 describe("a checked update", () => {
   const read: Operation = {
     ...post,
