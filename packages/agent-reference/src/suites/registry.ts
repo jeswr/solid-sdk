@@ -128,43 +128,20 @@ export interface Configuration {
 export const CHECKS_WITH_CONVERSATION = "https://answerableagents.org/ns/vocab/checks/0.2";
 /** The version of the reason codes that adds its pass code, `fits-conversation`. */
 export const REASONS_WITH_CONVERSATION = "https://answerableagents.org/ns/vocab/reason-codes/0.2";
-const CHECKS_VERSIONS: readonly string[] = [
-  "https://answerableagents.org/ns/vocab/checks/0.1",
-  CHECKS_WITH_CONVERSATION,
-];
-/** Any way of naming a version of one of our lists, also a short or an unknown one. */
-const listNames = (list: string) =>
-  new RegExp(`^(https?://answerableagents\\.org/ns/(vocab/)?)?${list}([/@#:]|$)`);
-const CHECKS_LIST = listNames("checks");
-/** The core codes only. `reason-codes/reference` is the separate list that profiles add to. */
-const REASONS_LIST = listNames("reason-codes(?!/reference([/@#:]|$))");
 
-const PROFILE_REASONS = "https://answerableagents.org/ns/vocab/reason-codes/reference/0.1";
-/** The list of codes that profiles add. */
-const PROFILE_REASONS_LIST = listNames("reason-codes/reference");
-
-/** Decision Semantics 5.2: why these versions of the checks and the reason codes can't be fixed. */
-export function checksProblem({
-  vocabularies = [],
-}: Pick<Configuration, "vocabularies">): string | undefined {
-  const lists = vocabularies.filter((id) => CHECKS_LIST.test(id));
-  if (lists.length > 1 || lists.some((id) => !CHECKS_VERSIONS.includes(id)))
-    return `this engine runs one list of checks: ${CHECKS_VERSIONS.join(" or ")}`;
-  // The check and its pass code come together.
-  const reasons = vocabularies.filter((id) => REASONS_LIST.test(id));
+/** Decision Semantics 5.2: published versions that this engine does not implement yet. */
+export function unsupportedVersions(
+  configuration: Pick<Configuration, "layers" | "versions" | "vocabularies">,
+): string | undefined {
+  const { layers, vocabularies = [] } = configuration;
+  if (vocabularies.includes(CHECKS_WITH_CONVERSATION))
+    return `this engine does not implement ${CHECKS_WITH_CONVERSATION}`;
   if (
-    lists.includes(CHECKS_WITH_CONVERSATION) &&
-    !(reasons.length === 1 && reasons[0] === REASONS_WITH_CONVERSATION)
+    layers.commitments === "signed-offer-acceptance" &&
+    profileVersion(configuration, "commitments") === "0.2" &&
+    vocabularies.includes(REASONS_WITH_CONVERSATION)
   )
-    return `${CHECKS_WITH_CONVERSATION} needs ${REASONS_WITH_CONVERSATION} and no other version`;
-  // The check can give `capacity`, which is in the list of codes that profiles add.
-  const added = vocabularies.filter((id) => PROFILE_REASONS_LIST.test(id));
-  if (
-    lists.includes(CHECKS_WITH_CONVERSATION) &&
-    !(added.length === 1 && added[0] === PROFILE_REASONS)
-  )
-    return `${CHECKS_WITH_CONVERSATION} needs ${PROFILE_REASONS} and no other version`;
-  if (reasons.length > 1) return "a configuration fixes one version of the core reason codes";
+    return `this engine does not implement signed-offer-acceptance 0.2 with ${REASONS_WITH_CONVERSATION}`;
   return undefined;
 }
 
@@ -259,8 +236,9 @@ export class SuiteRegistry {
       const elsewhere = [...this.suites.values()].some((s) => s.id === id);
       problems.push({ layer, problem: elsewhere ? "wrong-layer" : "unknown-suite", suite: id });
     }
-    const lists = checksProblem(config);
-    if (lists) problems.push({ layer: "vocabularies", problem: "constraint", detail: lists });
+    const unsupported = unsupportedVersions(config);
+    if (unsupported)
+      problems.push({ layer: "vocabularies", problem: "constraint", detail: unsupported });
     if (problems.length === 0) {
       const layers = config.layers as Readonly<Record<LayerId, SuiteId>>;
       for (const c of this.constraints) {

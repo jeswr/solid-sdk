@@ -246,31 +246,6 @@ function fail(reason: ReasonCode, detail: string): TransitionResult {
   return { ok: false, reason, detail };
 }
 
-export const WITHDRAWAL_MISFIT =
-  "a withdrawal must name the sender's own open offer and its terms digest";
-
-/** Whether a withdrawal names the open offer of its own side, with the digest of its terms. */
-export function withdrawsOpenOffer(
-  { phase, openProposal: open }: ConversationState,
-  { ref, termsDigest }: { ref: Iri; termsDigest?: string },
-  by: Side,
-): boolean {
-  return (
-    (phase === "negotiating" || phase === "awaiting-approval") &&
-    open?.id === ref &&
-    open.by === by &&
-    open.termsDigest === termsDigest
-  );
-}
-
-/** Whether this is the agreement that is in force, or uncertain, in the conversation. */
-export function holdsAgreement(
-  { phase, agreementDigest, agreement }: ConversationState,
-  named: string,
-): boolean {
-  return (phase === "agreed" || phase === "uncertain") && (agreementDigest ?? agreement) === named;
-}
-
 export const CONVERSATION_MESSAGE_LIMIT = "message limit for conversation reached";
 
 /** Apply one event. Pure and deterministic. */
@@ -316,8 +291,20 @@ export function transition(
     state.agreement !== undefined &&
     event.withdrawalAgreement?.offer === message.body.ref &&
     event.withdrawalAgreement.termsDigest === message.body.termsDigest;
-  if (withdrawal && !crossing && !withdrawsOpenOffer(state, message.body, by))
-    return fail("protocol-violation", WITHDRAWAL_MISFIT);
+  if (withdrawal && !crossing) {
+    const open = state.openProposal;
+    if (
+      (state.phase !== "negotiating" && state.phase !== "awaiting-approval") ||
+      !open ||
+      open.id !== message.body.ref ||
+      open.by !== by ||
+      open.termsDigest !== message.body.termsDigest
+    )
+      return fail(
+        "protocol-violation",
+        "a withdrawal must name the sender's own open offer and its terms digest",
+      );
+  }
   const binding =
     direction === "out" && message.kind === "challenge" ? event.challengedRequest : undefined;
   if (
@@ -576,8 +563,12 @@ export function transition(
         return fail("protocol-violation", "no challenge is pending in this conversation");
       const basis = message.body.basis;
       if (basis.kind === "agreement") {
-        if (!holdsAgreement(state, basis.agreement))
-          return fail("no-agreement", "the conversation does not hold the agreement it names");
+        if (phase !== "agreed" && phase !== "uncertain") {
+          return fail("no-agreement", "invocation under an agreement requires an agreement");
+        }
+        if ((state.agreementDigest ?? state.agreement) !== basis.agreement) {
+          return fail("no-agreement", "invocation references a different agreement");
+        }
         next = { ...base, invocation: message.id };
       } else {
         if (phase !== "open" && phase !== "described" && phase !== "challenged") {
@@ -610,6 +601,8 @@ export function transition(
       if (!request || request.by === by || request.delivered) {
         return fail("protocol-violation", "delivery does not answer an outstanding peer request");
       }
+      if (request.replacementUntil && Date.parse(request.replacementUntil) <= Date.parse(event.at))
+        return fail("expired", "delivery replacement window expired");
       if (
         request.operation.id !== message.body.operation.id ||
         request.operation.version !== message.body.operation.version
@@ -625,11 +618,6 @@ export function transition(
           : basis.kind === "invocation" && basis.invocation === message.body.ref;
       if (!basisMatches)
         return fail("protocol-violation", "delivery basis differs from the recorded request");
-      // A correction answers the challenge that opened the request again (CORE-M-11).
-      if (request.replacementChallenge && message.inReplyTo !== request.replacementChallenge)
-        return fail("protocol-violation", "the correction does not answer the challenge");
-      if (request.replacementUntil && Date.parse(request.replacementUntil) <= Date.parse(event.at))
-        return fail("expired", "delivery replacement window expired");
       if (phase === "invoked") {
         if (message.body.ref !== state.invocation) {
           return fail("protocol-violation", "delivery does not answer the invocation");

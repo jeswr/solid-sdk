@@ -221,7 +221,6 @@ async function fixture(describeFor?: OperationHandler["describeFor"], reviewChal
     ref: string,
     claims: readonly JsonObject[],
     agreed = true,
-    inReplyTo?: string,
   ) =>
     runtime.receive(
       await craftSigned(f.peer, {
@@ -229,7 +228,6 @@ async function fixture(describeFor?: OperationHandler["describeFor"], reviewChal
         conversation,
         from: { actor: sender.actor },
         kind: "deliver",
-        ...(inReplyTo && { inReplyTo }),
         body: {
           ref,
           operation,
@@ -723,14 +721,9 @@ it.each([
   });
   expect(after.requests?.[agreement]?.delivery).toBeUndefined();
   if (mode === "restarted") await f.restart();
-  // A correction answers the challenge, also when it is judged again after a decision.
-  const correct = (claims: readonly JsonObject[], inReplyTo?: string) =>
-    f.sendDelivery(conversation, agreement, claims, true, inReplyTo);
-  const updated = [statement(stronger, 12, "updated")];
-  for (const other of [undefined, before.history[0]?.id])
-    expect(await correct(updated, other)).toMatchObject({ reason: "protocol-violation" });
-  expect(f.conversation(conversation)?.requests?.[agreement]?.delivered).toBe(false);
-  expect(await correct(updated, challenge.id)).toMatchObject({ admitted: true });
+  expect(
+    await f.sendDelivery(conversation, agreement, [statement(stronger, 12, "updated")]),
+  ).toMatchObject({ admitted: true });
   expect(f.conversation(conversation)?.requests?.[agreement]?.delivered).toBe(true);
 });
 

@@ -50,7 +50,7 @@ import {
 import { Buffer } from "../platform/index.js";
 import { readCarried } from "../settlement/carried.js";
 import { profileVersion } from "../suites/registry.js";
-import { activeConfiguration, hasConversationCheck } from "./common.js";
+import { activeConfiguration } from "./common.js";
 
 // AUTHORED-BY Codex GPT-6
 
@@ -1440,12 +1440,6 @@ export class InboundGate {
       ...(fetchedKey ? { fetchedKey } : {}),
       ...(fetchedKey && webId?.ok && webId.backing ? { fetchedBacking: webId.backing } : {}),
     };
-  }
-
-  /** Whether the configuration of the message being checked has the check `conversation`. */
-  checksConversation(): boolean {
-    const { gate } = this.deps;
-    return hasConversationCheck(gate, gate?.carriage?.() ?? "");
   }
 
   configurationDecision(
@@ -5096,7 +5090,7 @@ export class Admission {
   }
 
   failConversationLimit(reason: ReasonCode, detail: string): void {
-    if (this.decided || !this.gate.checksConversation()) return;
+    if (this.decided) return;
     this.gate.verdictEvent("conversation", "fail", detail, {
       reason,
       clause: "CORE-IN-18",

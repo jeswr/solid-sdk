@@ -976,8 +976,9 @@ versions keep their prior rules (CORE-L-15).
 - CORE-IN-1 uses Core §9's recording fallback for a public request. CORE-IN-2 and CORE-IN-2a
   apply the late-final-answer exception and distinguish a fresh evaluation from dispatch of a
   stored answer.
-- The reference engine runs the check under a configuration that fixes version 0.2 of the list
-  of checks. It does not start such a configuration together with trust roots, and it takes no
-  message under one on its settlement path.
+- Checks 0.2 and core reason codes 0.2 are published vocabulary versions. No published
+  configuration fixes checks 0.2. The reference engine does not implement checks 0.2 and refuses
+  configurations that fix it. It also refuses configurations that select
+  `signed-offer-acceptance` 0.2 together with core reason codes 0.2.
 - CORE-IN-16 says how unstructured content that is not admitted as evidence may reach the core.
   It said before that only admitted content does, which UNS-2 and CORE-E-5 contradict.

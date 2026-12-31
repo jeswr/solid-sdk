@@ -53,7 +53,7 @@ c:CM-4 a ans:Clause;
     ans:text "The acceptance. How acceptance refers to the offer, who can accept, and what\n  authority the acceptance carries with it. A party that wants different terms MUST send a new\n  offer.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:AcceptBodyShape;
-    ans:proseOnlyBecause "The shape requires the offer and the digest of its terms. Who may accept, and with what authority, depends on the mandate.".
+    ans:proseOnlyBecause "The shape requires the offer and the digest of its terms. Who may accept, and with what authority, depends on the mandate. For configurations that fix checks 0.2 or select signed-offer-acceptance 0.2 together with core reason codes 0.2, CM-4 requires a new propose for different terms. Other configurations follow the earlier CM-4 rule.".
 
 c:CM-5 a ans:Clause;
     ans:clauseId "CM-5";

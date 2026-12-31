@@ -776,10 +776,10 @@ audience and identifier were checked, and nothing was established about its send
 alteration on the way. `unsigned-public-request` is outside the published registry through
 reason codes 0.2. The recording requirement applies when a public-read configuration fixes a
 registry version that lists it. If the pinned registry omits it, use the nearest pinned Pass
-code and disclose the recording gap under CF-10, as for `public-read/0.1`. With reason codes
-0.2, use `evidence-complete` for the finding that the request carried what the receiver needed
-to check it. The rest of CORE-E-1a still applies. Pass codes are recorded and never sent
-(CORE-X-2a, CORE-X-4).
+code and disclose the recording gap under CF-10, as for `public-read/0.1`. Under checks 0.2,
+when the pinned registry omits `unsigned-public-request`, use `evidence-complete` for the
+finding that the request carried what the receiver needed to check it. The rest of CORE-E-1a
+still applies. Pass codes are recorded and never sent (CORE-X-2a, CORE-X-4).
 
 A question that is established carries a code from the Pass group, so that every entry for a
 question has a reason code (CORE-R-2). The codes in the last group are the only ones a

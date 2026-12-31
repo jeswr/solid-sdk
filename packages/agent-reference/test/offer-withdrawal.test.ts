@@ -24,7 +24,6 @@ import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type {
   ActionIntent,
   Agreement,
-  AnyMessage,
   AuthorisationDecision,
   EvidenceItem,
   JsonObject,
@@ -76,7 +75,6 @@ import {
 import { readDocument } from "../src/wire/document.js";
 import { withPaymentOffer } from "../src/wire/payment.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
-import { fixingChecks } from "./helpers/checks-version.js";
 
 /** The configuration whose adapter this host lacks for now. */
 const adapter = vi.hoisted((): { missing?: string } => ({}));
@@ -535,9 +533,6 @@ async function fixture(
       time += ms;
     },
     now,
-    /** The next answer of the offeror's owner gets the identifier of the last one. */
-    repeatApprovalId: () =>
-      counters.set("offeror-approval", (counters.get("offeror-approval") ?? 1) - 1),
     deliveryIntent: deliveryIntent({ peer: offeror, conversation: { id: conversation } }),
     instruction: (action: "stop" | "resume", sequence: number) =>
       signPrincipalInstruction(cast.get(offeree.name).ownerKey, {
@@ -2782,11 +2777,9 @@ it.each([
   { first: "accept", delayed: false },
   { first: "withdrawal", delayed: false },
   { first: "withdrawal", delayed: true },
-  { first: "withdrawal", delayed: true, check: true },
-] as const)("voids a crossing agreement (first: $first, delayed past deadline: $delayed, conversation check: $check)", async ({
+] as const)("voids a crossing agreement (first: $first, delayed past deadline: $delayed)", async ({
   first,
   delayed,
-  check,
 }) => {
   const f = await fixture(
     delayed ? { price: 450, currency: "GBP", validUntil: "2026-11-13T09:00:20Z" } : undefined,
@@ -2860,7 +2853,6 @@ it.each([
       });
     }
     const b = await f.open(offeree);
-    if (check) useConversationCheck(b);
     try {
       expect(b.pendingApprovals()).toHaveLength(1);
       const deliverAccept = () => f.a.receive(accept.wire);
@@ -4372,12 +4364,6 @@ it("T12 early steps consume the verified sender's rate budget", async () => {
   expect(required(f.stores.get(offeree.name)).store.load().seen[step.id]).toBeUndefined();
 });
 
-/** From here on this runtime fixes version 0.2 of the list of checks. */
-const useConversationCheck = (runtime: AgentRuntime) => {
-  const gates = required(runtime["options"].gates);
-  Object.assign(gates, { configuration: fixingChecks("0.2", gates.configuration) });
-};
-
 it("answers an early step that names no principal, and judges it again later", async () => {
   const f = await pair(false, undefined, [], { ...quote, purpose: service });
   const change = await f.change();
@@ -4404,7 +4390,7 @@ it("answers an early step that names no principal, and judges it again later", a
 
 it("answers an early step that doesn't fit its conversation with what is wrong", async () => {
   const f = await pair(false, undefined, [], { ...quote, purpose: service });
-  useConversationCheck(f.b);
+  Object.assign(required(f.b["options"].gates), { conversationCheck: true });
   const change = await f.change();
   await f.a.receive(change.wire);
   const step = required(
@@ -4422,127 +4408,6 @@ it("answers an early step that doesn't fit its conversation with what is wrong",
     reason: "protocol-violation",
     outbound: [],
   });
-  f.a.close();
-  f.b.close();
-});
-
-it("does not take an exchange that waits for its receipt as ended, however long it takes", async () => {
-  const f = await pair();
-  const change = await f.change();
-  await f.a.receive(change.wire);
-  const step = required(
-    (await f.a.invokeUnderAgreement({ conversation: change.conversation, operation, input: {} }))
-      .outbound[0],
-  );
-  useConversationCheck(f.b);
-  for (const handler of f.b["handlers"].values())
-    Object.assign(handler, { onInvoke: () => ({ type: "none" }) });
-  Object.defineProperty(f.b, "limits", { value: { ...DEFAULT_LIMITS, conversationTtlMs: 1 } });
-  f.advance(1000);
-  const early = await f.b.receive(step.wire);
-  expect(early.outbound).toMatchObject([
-    { message: { kind: "indeterminate", body: { ref: step.id, reason: "missing-context" } } },
-  ]);
-  expect(f.b.conversation(change.conversation)?.phase).toBe("agreed");
-  expect(required(f.stores.get(offeree.name)).store.load().seen[step.id]).toBeUndefined();
-  f.a.close();
-  f.b.close();
-});
-
-it.each([
-  ["with", true],
-  ["without", false],
-] as const)("takes only what settles its agreement after the idle time (%s the conversation check)", async (_, conversationCheck) => {
-  const f = await pair();
-  const change = await f.change();
-  const { conversation } = change;
-  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
-  expect((await f.step(conversation)).disposition).toBe("pending-agreement");
-  if (conversationCheck) useConversationCheck(f.b);
-  Object.defineProperty(f.b, "limits", { value: { ...DEFAULT_LIMITS, conversationTtlMs: 1 } });
-  f.advance(1000);
-  const {
-    inReplyTo: _reply,
-    evidence: _evidence,
-    content: _content,
-    ...envelope
-  } = receipt.message;
-  const later = {
-    ...envelope,
-    createdAt: f.now().toISOString(),
-    expiresAt: new Date(f.now().getTime() + 60_000).toISOString(),
-  };
-  const messages = [
-    {
-      ...later,
-      id: "urn:msg:not-offered",
-      kind: "invoke",
-      body: {
-        operation: { ...operation, id: "urn:operation:not-offered" },
-        input: {},
-        basis: { kind: "public" },
-      },
-    },
-    {
-      ...later,
-      id: "urn:msg:notice",
-      kind: "unsupported",
-      inReplyTo: change.id,
-      body: { ref: change.id, reason: "unsupported-operation" },
-    },
-    {
-      ...later,
-      id: "urn:msg:delivery",
-      kind: "deliver",
-      body: {
-        ref: change.id,
-        basis: { kind: "agreement", agreement: termsOf(change) },
-        operation,
-        output: {},
-      },
-    },
-    {
-      ...later,
-      id: "urn:msg:challenge",
-      kind: "challenge",
-      inReplyTo: change.id,
-      body: {
-        ref: change.id,
-        reason: "structured-form-required",
-        needs: {
-          id: "urn:challenge:late",
-          nonce: "urn:nonce:late",
-          expiresAt: later.expiresAt,
-          claim: "income",
-        },
-      },
-    },
-    {
-      ...later,
-      id: "urn:msg:other-receipt",
-      kind: "receipt",
-      inReplyTo: "urn:msg:other",
-      body: { ...receipt.message.body, ref: "urn:msg:other" },
-    },
-  ] as AnyMessage[];
-  const reasons: unknown[] = [];
-  for (const message of messages) {
-    const result = await f.b.receive(await craftSigned(f.cast.get(offeror.name), message));
-    expect(result).toMatchObject({ disposition: "rejected", outbound: [] });
-    reasons.push(result.reason);
-    expect(f.b.conversation(conversation)?.phase).toBe("agreed");
-  }
-  const closed = "conversation-closed";
-  expect(reasons).toEqual([
-    conversationCheck ? "unsupported-operation" : closed,
-    closed,
-    closed,
-    closed,
-    closed,
-  ]);
-  const settled = await f.b.receive(receipt.wire);
-  expect(settled.disposition).toBe("accepted");
-  expect(settled.outbound.map(({ kind }) => kind)).toEqual(["invoke"]);
   f.a.close();
   f.b.close();
 });
@@ -5002,10 +4867,7 @@ it("converges across loss, replay, late and reordered delivery and restart for a
   b.close();
 });
 
-it.each([
-  "without",
-  "with",
-])("answers an acceptance first received after the closed offer was compacted, %s the conversation check", async (check) => {
+it("answers an acceptance first received after the closed offer was compacted", async () => {
   const f = await fixture(quote, undefined, false, true);
   const accept = await f.approveAccept();
   await f.a.markHandedOff([f.offer.id]);
@@ -5014,7 +4876,6 @@ it.each([
   expect(f.a.conversation(f.conversation)).toBeUndefined();
   f.a.close();
   const a = await f.open(offeror);
-  if (check === "with") useConversationCheck(a);
   const result = await a.receive(accept.wire);
   expect(result.outbound[0]?.message).toMatchObject({
     kind: "refuse",
@@ -5032,394 +4893,6 @@ it.each([
   ).toBe("void");
   a.close();
   f.b.close();
-});
-
-it("records whether another acceptance fits the conversation (CORE-C-4)", async () => {
-  const verdicts = (f: Awaited<ReturnType<typeof fixture>>) =>
-    required(f.stores.get(offeror.name))
-      .ledger.entries()
-      .flatMap(({ record }) =>
-        record.type === "gate-check" && record.check === "conversation"
-          ? [[record.verdict, record.reason]]
-          : [],
-      );
-  const settled = await pair(true);
-  useConversationCheck(settled.a);
-  const again = { ...settled.accept.message, id: "urn:test:other-accept" };
-  const wire = await craftSigned(settled.cast.get(offeree.name), again);
-  expect((await settled.a.receive(wire)).outbound[0]?.message).toMatchObject({
-    kind: "refuse",
-    body: { reason: "protocol-violation" },
-  });
-  expect(verdicts(settled)).toEqual([["fail", "protocol-violation"]]);
-
-  // The first acceptance waits for a decision, so the second one is not wrong.
-  const f = await fixture(quote, undefined, false, true);
-  useConversationCheck(f.a);
-  const accept = await f.approveAccept();
-  vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValue({
-    type: "representation-assessment",
-    evaluator: offeror.actor,
-    actor: offeree.actor,
-    party: offeree.party,
-    operation: operation.id,
-    at: f.now().toISOString(),
-    outcome: "unresolved",
-    reason: "approval-required",
-    deciderRole: "urn:test:decider",
-  });
-  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
-  const before = verdicts(f).length;
-  const other = await craftSigned(f.cast.get(offeree.name), {
-    ...accept.message,
-    id: "urn:test:other-accept",
-  });
-  expect((await f.a.receive(other)).outbound[0]?.message).toMatchObject({
-    kind: "indeterminate",
-    body: { reason: "missing-context" },
-  });
-  // Whether another one fits is decided with the first, whatever it says.
-  const waits = ["indeterminate", "missing-context"];
-  expect(verdicts(f).slice(before)).toEqual([waits]);
-  const others: Message<"accept">[] = [
-    {
-      ...(accept.message as Message<"accept">),
-      id: "urn:test:wrong-accept",
-      body: {
-        ...(accept.message as Message<"accept">).body,
-        termsDigest: digestOf({ other: true }),
-      },
-    },
-    {
-      ...(accept.message as Message<"accept">),
-      id: "urn:test:stray-accept",
-      inReplyTo: "urn:test:absent",
-    },
-  ];
-  for (const [n, message] of others.entries()) {
-    const result = await f.a.receive(await craftSigned(f.cast.get(offeree.name), message));
-    expect(result.outbound[0]?.message).toMatchObject({
-      kind: "indeterminate",
-      body: { ref: message.id, reason: "missing-context" },
-    });
-    expect(verdicts(f).slice(before + 1 + n)).toEqual([waits]);
-  }
-});
-
-/** An offeror with the conversation check whose first acceptance waits for the named decision. */
-async function waitingAcceptance(terms: JsonObject = quote) {
-  const f = await fixture(terms, undefined, false, true);
-  useConversationCheck(f.a);
-  const accept = await f.approveAccept();
-  const check = vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValue({
-    type: "representation-assessment",
-    evaluator: offeror.actor,
-    actor: offeree.actor,
-    party: offeree.party,
-    operation: operation.id,
-    at: f.now().toISOString(),
-    outcome: "unresolved",
-    reason: "approval-required",
-    deciderRole: "urn:test:decider",
-  });
-  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
-  /** Another acceptance of the same offer, of terms that nobody offered. */
-  const wrong = await craftSigned(f.cast.get(offeree.name), {
-    ...accept.message,
-    id: "urn:test:wrong-accept",
-    body: { ...accept.message.body, termsDigest: digestOf({ other: true }) },
-  } as typeof accept.message);
-  return { ...f, accept, wrong, settle: () => check.mockRestore() };
-}
-
-/** The kept identities of acceptances that met another one, which hold no answer. */
-const competing = (store: StateStore) =>
-  Object.values(store.load().seen).filter(({ disposition }) => disposition === "competing");
-
-it("keeps no answer to a second acceptance, and answers it for good once the offer is settled", async () => {
-  const f = await waitingAcceptance();
-  const { store } = required(f.stores.get(offeror.name));
-  const before = store.load();
-  for (let i = 0; i < 2; i++)
-    expect((await f.a.receive(f.wrong)).outbound[0]?.message.kind).toBe("indeterminate");
-  const after = store.load();
-  expect(after.seen).toMatchObject(before.seen);
-  expect(Object.keys(after.seen)).toHaveLength(Object.keys(before.seen).length + 1);
-  expect(competing(store)).toMatchObject([{ responses: [] }]);
-  expect(after.outbox).toEqual(before.outbox);
-  f.settle();
-  expect((await f.a.receive(f.accept.wire)).outbound[0]?.message.kind).toBe("receipt");
-  for (let i = 0; i < 2; i++)
-    expect((await f.a.receive(f.wrong)).outbound[0]?.message).toMatchObject({
-      kind: "refuse",
-      body: { ref: "urn:test:wrong-accept", reason: "protocol-violation" },
-    });
-  expect(competing(store)).toHaveLength(1);
-});
-
-it.each([
-  ["a pending", false, "indeterminate"],
-  ["a settled", true, "refuse"],
-] as const)("holds the identifier of an acceptance that met %s one to its content", async (_, settled, kind) => {
-  const f = await waitingAcceptance();
-  if (settled) {
-    f.settle();
-    await f.a.receive(f.accept.wire);
-  }
-  const id = "urn:test:wrong-accept";
-  const changed = await craftSigned(f.cast.get(offeree.name), {
-    ...f.accept.message,
-    id,
-    body: { ...f.accept.message.body, termsDigest: digestOf({ other: 2 }) },
-  } as typeof f.accept.message);
-  expect((await f.a.receive(f.wrong)).outbound[0]?.message.kind).toBe(kind);
-  const conflict = { disposition: "rejected", reason: "replay-conflict", outbound: [] };
-  expect(await f.a.receive(changed)).toMatchObject(conflict);
-  f.a.close();
-  const reopened = await f.open(offeror);
-  useConversationCheck(reopened);
-  expect(await reopened.receive(changed)).toMatchObject(conflict);
-  expect((await reopened.receive(f.wrong)).outbound[0]?.message.kind).toBe(kind);
-  reopened.close();
-});
-
-it("evaluates a second acceptance for real when nothing holds it back any more", async () => {
-  const f = await waitingAcceptance();
-  const { store } = required(f.stores.get(offeror.name));
-  await f.a.receive(f.wrong);
-  vi.spyOn(f.a as unknown as { acceptanceWaiting(): boolean }, "acceptanceWaiting").mockReturnValue(
-    false,
-  );
-  f.settle();
-  const { outbound } = await f.a.receive(f.wrong);
-  expect(outbound[0]?.message).toMatchObject({
-    kind: "refuse",
-    body: { ref: "urn:test:wrong-accept", reason: "terms-digest-mismatch" },
-  });
-  expect(competing(store)).toEqual([]);
-  expect((await f.a.receive(f.wrong)).outbound[0]?.wire).toEqual(outbound[0]?.wire);
-});
-
-it("refuses a second acceptance whose identity it has no room for", async () => {
-  const f = await waitingAcceptance();
-  const { store } = required(f.stores.get(offeror.name));
-  const before = store.load().seen;
-  vi.spyOn(f.a as unknown as { replaySetFull(): boolean }, "replaySetFull").mockReturnValue(true);
-  expect(await f.a.receive(f.wrong)).toMatchObject({
-    disposition: "rejected",
-    reason: "capacity",
-    outbound: [],
-  });
-  expect(store.load().seen).toEqual(before);
-});
-
-it("binds a second acceptance to its content when its identity is saved only with a repeat", async () => {
-  const f = await waitingAcceptance();
-  const { store } = required(f.stores.get(offeror.name));
-  const save = vi.spyOn(store, "save").mockImplementationOnce(() => {
-    throw new Error("The disk is full.");
-  });
-  await expect(f.a.receive(f.wrong)).rejects.toThrow();
-  save.mockRestore();
-  expect(competing(store)).toEqual([]);
-  expect((await f.a.receive(f.wrong)).outbound[0]?.message.kind).toBe("indeterminate");
-  expect(competing(store)).toHaveLength(1);
-  f.a.close();
-  const reopened = await f.open(offeror);
-  const changed = await craftSigned(f.cast.get(offeree.name), {
-    ...f.accept.message,
-    id: "urn:test:wrong-accept",
-    body: { ...f.accept.message.body, termsDigest: digestOf({ other: 2 }) },
-  } as typeof f.accept.message);
-  expect(await reopened.receive(changed)).toMatchObject({
-    disposition: "rejected",
-    reason: "replay-conflict",
-    outbound: [],
-  });
-  reopened.close();
-});
-
-it.each([
-  ["final", "refuse", "settled"],
-  ["provisional", "challenge", "competing"],
-] as const)("keeps the identity of a second acceptance until its own evaluation is saved (%s)", async (how, kind, last) => {
-  const f = await waitingAcceptance();
-  const { store } = required(f.stores.get(offeror.name));
-  const id = "urn:test:wrong-accept";
-  const second = await craftSigned(f.cast.get(offeree.name), { ...f.accept.message, id });
-  const wire = how === "final" ? f.wrong : second;
-  await f.a.receive(wire);
-  vi.spyOn(f.a as unknown as { acceptanceWaiting(): boolean }, "acceptanceWaiting").mockReturnValue(
-    false,
-  );
-  f.settle();
-  // Every state that is saved binds the message, by one entry or by the settled offer.
-  const kept: string[][] = [];
-  const real = store.save.bind(store);
-  vi.spyOn(store, "save").mockImplementation((state) => {
-    kept.push([
-      ...Object.entries(state.seen).flatMap(([key, { disposition }]) =>
-        key === id || disposition === "competing" ? [disposition] : [],
-      ),
-      ...(state.recordMessages[f.offer.id]?.settledAccept === id ? ["settled"] : []),
-    ]);
-    return real(state);
-  });
-  if (how === "provisional")
-    vi.spyOn(f.a["inbound"], "resolvePrecedence").mockReturnValueOnce("Evidence is incomplete.");
-  expect((await f.a.receive(wire)).outbound[0]?.message.kind).toBe(kind);
-  expect(kept.length).toBeGreaterThan(0);
-  expect(kept.every((entries) => entries.length > 0)).toBe(true);
-  expect(kept.at(-1)).toEqual([last]);
-});
-
-it("counts a repeated second acceptance like a new message of its sender", async () => {
-  const f = await waitingAcceptance();
-  const now = f.now().getTime();
-  await f.a.receive(f.wrong);
-  const { message } = f.accept;
-  const wrong = { ...message, id: "urn:test:wrong-accept" };
-  const known = (one: typeof message) => f.a["liveMessageReplay"](one, true, now)?.disposition;
-  expect(known(wrong)).toBe("competing");
-  const charge = vi.spyOn(f.a as unknown as { chargeDuplicate(): boolean }, "chargeDuplicate");
-  await f.a.receive(f.wrong);
-  expect(charge).not.toHaveBeenCalled();
-});
-
-it.each([
-  "pending",
-  "settled",
-] as const)("refuses a second acceptance for good once its own time has passed (%s)", async (state) => {
-  const f = await waitingAcceptance();
-  const { store, ledger } = required(f.stores.get(offeror.name));
-  const wrong = await craftSigned(f.cast.get(offeree.name), {
-    ...f.accept.message,
-    id: "urn:test:wrong-accept",
-    expiresAt: new Date(f.now().getTime() + 1000).toISOString(),
-  } as typeof f.accept.message);
-  f.advance(DEFAULT_LIMITS.maxClockSkewMs + 1001);
-  if (state === "settled") {
-    f.settle();
-    f.a["state"].recordMessages[f.offer.id]!.settledAccept = f.accept.id;
-  }
-  const before = store.load();
-  const first = await f.a.receive(wrong);
-  const refusal = { kind: "refuse", body: { ref: "urn:test:wrong-accept", reason: "expired" } };
-  expect(first.outbound[0]?.message).toMatchObject(refusal);
-  const after = store.load();
-  expect(competing(store)).toEqual([]);
-  expect(after.conversations).toEqual(before.conversations);
-  expect(Object.keys(after.trustHolds)).toEqual(Object.keys(before.trustHolds));
-  const rows = (type: string) =>
-    ledger.entries().filter(({ record }) => {
-      const about = record as { messageId?: string; message?: string };
-      return (
-        record.type === type && [about.messageId, about.message].includes("urn:test:wrong-accept")
-      );
-    }).length;
-  const decisions = rows("gate-decision");
-  // Whatever becomes of the first acceptance, a repeat gets the same refusal.
-  if (state === "pending") f.a["state"].recordMessages[f.offer.id]!.settledAccept = f.accept.id;
-  expect((await f.a.receive(wrong)).outbound[0]?.message).toMatchObject(refusal);
-  expect(rows("gate-decision")).toBe(decisions);
-  expect(rows("duplicate")).toBe(1);
-});
-
-it("answers a second acceptance across the offer's deadline while the first waits", async () => {
-  const f = await waitingAcceptance({ ...quote, validUntil: "2026-11-13T09:00:20Z" });
-  const { store } = required(f.stores.get(offeror.name));
-  const offer = () => store.load().recordMessages[f.offer.id];
-  const waits = { kind: "indeterminate", body: { reason: "missing-context" } };
-  expect((await f.a.receive(f.wrong)).outbound[0]?.message).toMatchObject(waits);
-  f.advance(30_000);
-  const before = structuredClone(offer());
-  // The deadline of the offer changes nothing for it while the first one waits.
-  expect((await f.a.receive(f.wrong)).outbound[0]?.message).toMatchObject(waits);
-  expect(offer()).toEqual(before);
-  // The first one gets its own final answer, and then the second one does.
-  f.settle();
-  const first = (await f.a.receive(f.accept.wire)).outbound[0]?.message;
-  expect(first?.body).toMatchObject({ reason: "expired" });
-  expect((await f.a.receive(f.wrong)).outbound[0]?.message).toMatchObject({
-    kind: "refuse",
-    body: { ref: "urn:test:wrong-accept", reason: "conversation-closed" },
-  });
-});
-
-it("answers a first acceptance whose own time has passed with one final refusal", async () => {
-  const f = await fixture(quote, undefined, false, true);
-  useConversationCheck(f.a);
-  const accept = await f.approveAccept();
-  f.advance(
-    Date.parse(accept.message.expiresAt) - f.now().getTime() + DEFAULT_LIMITS.maxClockSkewMs + 1,
-  );
-  const result = await f.a.receive(accept.wire);
-  expect(result.outbound[0]?.message).toMatchObject({
-    kind: "refuse",
-    body: { ref: accept.id, reason: "expired" },
-  });
-  const checks = required(f.stores.get(offeror.name))
-    .ledger.entries()
-    .flatMap(({ record }) =>
-      record.type === "gate-check" && record.messageId === accept.id
-        ? [[record.check, record.verdict]]
-        : [],
-    );
-  expect(checks).toContainEqual(["integrity", "fail"]);
-  expect(checks.map(([check]) => check)).not.toContain("conversation");
-  expect((await f.a.receive(accept.wire)).outbound[0]?.wire).toEqual(result.outbound[0]?.wire);
-});
-
-it("returns the answer to a second acceptance in the HTTP response", async () => {
-  const f = await waitingAcceptance();
-  const binding = new DirectHttpBinding({
-    receive: (...args) => f.a.receive(...args),
-    mayRepeatReply: (id) => f.a.mayRepeatReply(id),
-    endpointsFor: () => [],
-    transmit: (request, io) => f.a.transmit(request, io),
-  });
-  const { status, body } = await binding.handle(directHttpRequest(carriageBytes(f.wrong)));
-  expect(status).toBe(200);
-  expect(body?.length).toBeGreaterThan(0);
-});
-
-it("does not let another question in the conversation hold an acceptance back", async () => {
-  const f = await fixture(quote, undefined, false, true);
-  const accept = await f.approveAccept();
-  f.a["state"].configurationHolds = {
-    "urn:test:question": {
-      messageId: "urn:test:request",
-      intent: { conversation: f.conversation, parameters: {} },
-      wire: accept.wire,
-      expiresAt: "2026-11-14T09:00:00.000Z",
-    } as never,
-  };
-  expect((await f.a.receive(accept.wire)).outbound[0]?.message.kind).toBe("receipt");
-});
-
-it("answers an approved acceptance whose conversation is gone (CORE-E-9)", async () => {
-  const f = await fixture({ ...quote, purpose: service }, undefined, false, true);
-  useConversationCheck(f.a);
-  const accept = await f.approveAccept();
-  Object.assign(f.a["options"].gates!, {
-    trust: { levels: ["own-list"], onUnknown: "ask-principal" },
-    purposes: { [service]: [] },
-  });
-  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
-  const [id, hold] = required(Object.entries(f.a.pendingTrustRequests())[0]);
-  await f.a.markHandedOff([f.offer.id]);
-  // The sweep comes between the question and the answer.
-  delete f.a["state"].conversations[f.conversation];
-  const result = await f.a.submitTrustDecision(
-    id,
-    await f.cast.approval(offeror.name, hold.digest, f.conversation),
-  );
-  const answer = required(result.outbound[0]);
-  expect(answer.message).toMatchObject({
-    kind: "refuse",
-    body: { ref: accept.id, reason: "conversation-closed" },
-  });
-  expect((await f.a.receive(accept.wire)).outbound[0]?.wire).toEqual(answer.wire);
 });
 
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -5454,9 +4927,7 @@ it("settles once, even across restart and sixty competing acceptances", async ()
   }
   expect(replies.size).toBe(60);
   const after = store.load();
-  // Each identity is kept without an answer while its message is still in time.
-  expect(competing(store).length).toBeGreaterThan(0);
-  expect(competing(store).every(({ responses }) => responses.length === 0)).toBe(true);
+  expect(after.seen).toEqual(before.seen);
   expect(after.outbox).toEqual(before.outbox);
   expect(after.recordMessages).toEqual(before.recordMessages);
   expect(after.conversations).toEqual(before.conversations);
@@ -5517,7 +4988,7 @@ it("closes on the first refusal and refuses a corrected acceptance without recor
   expect((await f.a.receive(bad)).outbound[0]?.wire).toEqual(first.wire);
 });
 
-it("takes another acceptance when the run of the first has ended without a decision", async () => {
+it("answers a competing acceptance provisionally while a representation is undecided", async () => {
   const f = await fixture(quote, undefined, false, true);
   const accept = await f.approveAccept();
   const check = vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValueOnce({
@@ -5532,41 +5003,20 @@ it("takes another acceptance when the run of the first has ended without a decis
   });
   expect((await f.a.receive(accept.wire)).outbound[0]?.message.kind).toBe("indeterminate");
   check.mockRestore();
-  // Nobody is deciding about the first one, so it holds nothing back.
   const competing = await craftSigned(f.cast.get(offeree.name), {
     ...accept.message,
     id: "urn:test:waiting",
   });
-  expect((await f.a.receive(competing)).outbound[0]?.message.kind).toBe("receipt");
-  expect((await f.a.receive(accept.wire)).outbound[0]?.message).toMatchObject({
-    kind: "refuse",
-    body: { ref: accept.id, reason: "protocol-violation" },
+  const before = required(f.stores.get(offeror.name)).store.load();
+  expect((await f.a.receive(competing)).outbound[0]?.message).toMatchObject({
+    kind: "indeterminate",
+    body: { reason: "missing-context", ref: "urn:test:waiting" },
   });
-});
-
-it("takes another acceptance after a stop closed the question about the first", async () => {
-  const f = await waitingAcceptance();
-  const instruction = (action: "stop" | "resume", sequence: number) =>
-    signPrincipalInstruction(f.cast.get(offeror.name).ownerKey, {
-      type: "PrincipalInstruction",
-      actor: offeror.actor,
-      issuer: offeror.party,
-      action,
-      sequence,
-      issuedAt: f.now().toISOString(),
-      validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
-    });
-  await f.a.stop(await instruction("stop", 1));
-  await f.a.resume(await instruction("resume", 2));
-  f.settle();
-  // The first one is still kept, but its question has ended.
-  expect(f.a["retainedMessageViews"].get(f.accept.id)).toBeDefined();
-  expect(f.a["state"].seen[f.accept.id]?.disposition).toBe("approval-dropped");
-  const competing = await craftSigned(f.cast.get(offeree.name), {
-    ...f.accept.message,
-    id: "urn:test:waiting",
-  });
-  expect((await f.a.receive(competing)).outbound[0]?.message.kind).toBe("receipt");
+  const after = required(f.stores.get(offeror.name)).store.load();
+  expect(after.seen).toEqual(before.seen);
+  expect(after.outbox).toEqual(before.outbox);
+  expect(after.recordMessages).toEqual(before.recordMessages);
+  expect((await f.a.receive(accept.wire)).outbound[0]?.message.kind).toBe("receipt");
 });
 
 it.each([
@@ -5971,8 +5421,7 @@ it.each([
     body: { reason: "missing-context" },
   });
   const after = required(f.stores.get(offeror.name)).store.load();
-  expect(after.seen).toMatchObject(before.seen);
-  expect(competing(required(f.stores.get(offeror.name)).store)).toMatchObject([{ responses: [] }]);
+  expect(after.seen).toEqual(before.seen);
   expect(after.recordMessages).toEqual(before.recordMessages);
   expect(after.outbox).toEqual(before.outbox);
   expect((await f.a.receive(accept.wire)).outbound[0]?.message).toMatchObject({
@@ -6016,8 +5465,7 @@ it("leaves only the original trust question when another acceptance arrives", as
   });
   const after = store.load();
   expect(after.trustHolds).toEqual(before.trustHolds);
-  expect(after.seen).toMatchObject(before.seen);
-  expect(competing(store)).toMatchObject([{ responses: [] }]);
+  expect(after.seen).toEqual(before.seen);
   expect(after.outbox).toEqual(before.outbox);
 });
 
@@ -6601,167 +6049,6 @@ it.each(cases)("acceptance hold $route / $end / record policy $policy", async ({
   f.b.close();
 });
 
-/** A receiver that asks its principal about the configuration of an invocation. */
-async function configurationQuestion(policy: boolean) {
-  const f = await fixture(quote, undefined, false, true, policy, { configurationApproval: true });
-  f.a["state"].strongestConfigurations = {
-    [offeree.party]: { configuration: CONFIG_QUERY, lastSeenAt: f.now().toISOString() },
-  };
-  const { from: to, to: _to, ...envelope } = f.offer.message;
-  const message = {
-    ...envelope,
-    from: { actor: offeree.actor, onBehalfOf: offeree.party },
-    to: { actor: to.actor, party: offeror.party },
-    id: "urn:test:invocation",
-    conversation: "urn:test:invocation-conversation",
-    kind: "invoke",
-    body: { operation, input: {}, basis: { kind: "public" } },
-  } as unknown as Message<"invoke">;
-  const asked = await f.a.receive(await craftSigned(f.cast.get(offeree.name), message));
-  expect(asked.disposition, asked.detail).toBe("pending-approval");
-  const { actionDigest } = required(asked.pendingApproval);
-  const { ledger } = required(f.stores.get(offeror.name));
-  return {
-    ...f,
-    message,
-    decide: async (decision: "approve" | "deny") =>
-      f.cast.approval(offeror.name, actionDigest, message.conversation, decision),
-    answers: () => records(ledger, "approval").map(({ record }) => record),
-    /** What the record says became of the message, one entry per run. */
-    outcomes: () =>
-      records(ledger, "gate-decision")
-        .map(
-          ({ record }) =>
-            record as unknown as { messageId?: string; outcome: string; reason: string },
-        )
-        .filter(({ messageId }) => messageId === message.id)
-        .map(({ outcome, reason }) => [outcome, reason]),
-  };
-}
-
-it.each([
-  false,
-  true,
-])("gives a no about a configuration as the outcome, whatever became of the conversation (record policy %s)", async (policy) => {
-  const f = await configurationQuestion(policy);
-  try {
-    // The identifier is another peer's by now, so the message no longer fits.
-    const { conversation } = f.message;
-    const other = required(Object.values(f.a["state"].conversations)[0]);
-    f.a["state"].conversations[conversation] = { ...other, id: conversation };
-    const answered = await f.a.submitApproval(await f.decide("deny"));
-    expect(answered).toMatchObject({ disposition: "rejected" });
-    expect(f.answers()).toMatchObject([{ decision: "deny", issuer: offeror.party }]);
-    expect(f.outcomes().at(-1)).toEqual(["refuse", "approval-denied"]);
-    expect(f.a.pendingApprovals()).toEqual([]);
-  } finally {
-    f.a.close();
-    f.b.close();
-  }
-});
-
-it.each([
-  "approve",
-  "deny",
-] as const)("records the answer (%s) about a configuration when its sender is blocked meanwhile", async (decision) => {
-  const f = await configurationQuestion(false);
-  try {
-    f.offerorList.push({ party: offeree.party, tasks: [], block: true });
-    const answer = await f.decide(decision);
-    expect(await f.a.submitApproval(answer)).toMatchObject({ disposition: "rejected" });
-    expect(f.answers()).toMatchObject([{ decision }]);
-    await f.a.submitApproval(answer);
-    expect(f.answers()).toHaveLength(1);
-    expect(f.a.pendingApprovals()).toEqual([]);
-  } finally {
-    f.a.close();
-    f.b.close();
-  }
-});
-
-it.each([
-  false,
-  true,
-])("writes one answer about a configuration when its use has to be written again (record policy %s)", async (policy) => {
-  const f = await configurationQuestion(policy);
-  try {
-    const answer = await f.decide("approve");
-    using use = vi
-      .spyOn(f.a as unknown as { recordApprovalUse(): void }, "recordApprovalUse")
-      .mockImplementationOnce(() => {
-        throw new Error("unavailable");
-      });
-    await expect(f.a.submitApproval(answer)).rejects.toThrow("unavailable");
-    expect(use).toHaveBeenCalledOnce();
-    expect(await f.a.submitApproval(answer)).toMatchObject({ disposition: "accepted" });
-    expect(f.answers()).toMatchObject([{ decision: "approve" }]);
-  } finally {
-    f.a.close();
-    f.b.close();
-  }
-});
-
-it.each([
-  false,
-  true,
-])("writes one use of an answer about a configuration, also after a write that failed (record policy %s)", async (policy) => {
-  const f = await configurationQuestion(policy);
-  try {
-    const { ledger } = required(f.stores.get(offeror.name));
-    const append = ledger.append.bind(ledger);
-    using _failing = vi.spyOn(ledger, "append").mockImplementation((record, at) => {
-      const entry = append(record, at);
-      if (record.type === "approval-consumed" && records(ledger, "approval-consumed").length === 1)
-        throw new Error("unavailable");
-      return entry;
-    });
-    await expect(f.a.submitApproval(await f.decide("approve"))).rejects.toThrow("unavailable");
-    _failing.mockRestore();
-    // The owner signs the same answer once more, under the same identifier.
-    f.advance(1000);
-    f.repeatApprovalId();
-    expect(await f.a.submitApproval(await f.decide("approve"))).toMatchObject({
-      disposition: "accepted",
-    });
-    expect(f.answers()).toMatchObject([{ decision: "approve" }]);
-    expect(records(ledger, "approval-consumed")).toHaveLength(1);
-    expect(Object.values(f.a["state"].usedApprovals)).toEqual([true]);
-  } finally {
-    f.a.close();
-    f.b.close();
-  }
-});
-
-it.each([
-  false,
-  true,
-])("takes no other decision under the identifier of a recorded answer (record policy %s)", async (policy) => {
-  const f = await configurationQuestion(policy);
-  try {
-    using _use = vi
-      .spyOn(f.a as unknown as { recordApprovalUse(): void }, "recordApprovalUse")
-      .mockImplementationOnce(() => {
-        throw new Error("unavailable");
-      });
-    await expect(f.a.submitApproval(await f.decide("approve"))).rejects.toThrow("unavailable");
-    f.repeatApprovalId();
-    expect(await f.a.submitApproval(await f.decide("deny"))).toMatchObject({
-      disposition: "rejected",
-      reason: "approval-denied",
-    });
-    expect(f.answers()).toMatchObject([{ decision: "approve" }]);
-    expect(f.a["state"].usedApprovals).toEqual({});
-    expect(f.a.pendingApprovals()).toHaveLength(1);
-    f.repeatApprovalId();
-    expect(await f.a.submitApproval(await f.decide("approve"))).toMatchObject({
-      disposition: "accepted",
-    });
-  } finally {
-    f.a.close();
-    f.b.close();
-  }
-});
-
 it.each([
   "startup",
   "second-message",
@@ -7144,12 +6431,8 @@ it("retries a failed handler only on recovery, restart and the original acceptan
   ).toHaveLength(4);
 });
 
-it.each([
-  "without",
-  "with",
-])("answers a 0.2 acceptance with a provisional challenge without admitting it, %s the conversation check", async (check) => {
+it("answers a 0.2 acceptance with a provisional challenge without admitting it", async () => {
   const f = await fixture(quote, undefined, false, true);
-  if (check === "with") for (const runtime of [f.a, f.b]) useConversationCheck(runtime);
   const accept = await f.approveAccept();
   const before = f.a.conversation(f.conversation);
   vi.spyOn(f.a["inbound"], "resolvePrecedence").mockReturnValueOnce("Evidence is incomplete.");

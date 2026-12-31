@@ -25,7 +25,7 @@ import { vocabularyLabel } from "../model/labels.js";
 import { alternativeWireId } from "../profile/configurations.js";
 import { type ContentVocabulary, identifiersIn } from "../profile/content.js";
 import type { LedgerEntry } from "../store/ledger.js";
-import { CHECKS_WITH_CONVERSATION, type Configuration, type LayerId } from "../suites/registry.js";
+import type { Configuration, LayerId } from "../suites/registry.js";
 import { trustLinks } from "../trace/linked.js";
 import type { Namer } from "../trace/packet.js";
 import type { TraceSink } from "../trace/recorder.js";
@@ -581,6 +581,9 @@ export class GateMemory {
 }
 
 export interface GateContext {
+  /** Local selection of the next inbound check list, pending versioned configuration support. */
+  readonly conversationCheck?: boolean;
+
   /** Opt in to check-time trust roots for this gate. */
   readonly trustRoots?: import("../trust/roots/inbound.js").InboundRoots;
   /** Current verified mandate for a peer, supplied by its authority resolver. */
@@ -1007,15 +1010,6 @@ export function activeConfiguration(
   wireId = ctx?.carriage?.(),
 ): Configuration | undefined {
   return (wireId && ctx?.configurations?.[wireId]) || ctx?.configuration;
-}
-
-/** Whether this configuration has the inbound check `conversation` (Decision Semantics 5.2). */
-export function hasConversationCheck(ctx: GateContext | undefined, wireId: string): boolean {
-  // The receiver's own configuration speaks only for messages that name it.
-  const own = ctx?.configuration;
-  const configuration =
-    ctx?.configurations?.[wireId] ?? (own?.pilotConfiguration === wireId ? own : undefined);
-  return configuration?.vocabularies?.includes(CHECKS_WITH_CONVERSATION) ?? false;
 }
 
 export function refsFor(

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { BASELINE, BASELINE_SUITES, baselineRegistry } from "../src/suites/baseline.js";
 import { LAYER_IDS, SuiteRegistry } from "../src/suites/registry.js";
 import { scenarioRegistry } from "../src/suites/scenario.js";
+import { fixingChecks } from "./helpers/checks-version.js";
 
 const model = JSON.parse(
   readFileSync(join(import.meta.dirname, "fixtures/model.json"), "utf8"),
@@ -67,52 +68,16 @@ describe("suite registry", () => {
     expect(() => r.configure(BASELINE)).toThrow(/already registered/);
     expect(() => r.register(BASELINE_SUITES.transport)).toThrow(/already registered/);
     expect(() => new SuiteRegistry().configure(BASELINE)).toThrow(/invalid/);
-    // The conversation check comes with its pass code (Decision Semantics 5.2).
-    const vocab = "https://answerableagents.org/ns/vocab";
-    const next = { ...BASELINE, id: "next", vocabularies: [`${vocab}/checks/0.2`] };
-    expect(() => r.configure(next)).toThrow(/needs .*reason-codes\/0\.2/);
+    // Published versions that this engine does not implement yet (Decision Semantics 5.2).
+    const next = { ...fixingChecks("0.2"), id: "next" };
+    expect(() => r.configure(next)).toThrow(/does not implement .*checks\/0\.2/);
     expect(r.check(next)).toMatchObject([{ layer: "vocabularies", problem: "constraint" }]);
-    next.vocabularies.push(`${vocab}/reason-codes/0.2`);
-    // `capacity` is in the list of codes that profiles add, so that one is fixed too.
-    expect(() => r.configure(next)).toThrow(/needs .*reason-codes\/reference\/0\.1/);
-    const reference = `${vocab}/reason-codes/reference/0.1`;
-    next.vocabularies.push(reference);
-    // A version that this engine does not have would leave the check off without a word.
-    for (const other of [
-      "checks/0.2",
-      "checks:0.2",
-      "checks/0.3",
-      `${vocab}/checks/0.3`,
-      `${vocab}/checks/0.1`,
-    ])
-      expect(
-        r.check({ ...next, vocabularies: [...next.vocabularies.slice(1), other] }),
-        other,
-      ).toHaveLength(other === `${vocab}/checks/0.1` ? 0 : 1);
-    expect(
-      r.check({ ...next, vocabularies: [...next.vocabularies, `${vocab}/checks/0.1`] }),
-    ).toHaveLength(1);
-    // The reason codes come in exactly one version too.
-    for (const other of ["0.1", "0.3"])
-      expect(
-        r.check({
-          ...next,
-          vocabularies: [...next.vocabularies, `${vocab}/reason-codes/${other}`],
-        }),
-      ).toHaveLength(1);
-    expect(r.check(next)).toEqual([]);
-    for (const other of [reference, `${vocab}/reason-codes/reference/0.2`])
-      expect(r.check({ ...next, vocabularies: [...next.vocabularies, other] })).toHaveLength(1);
-    // One version of the core codes under the first list of checks too.
-    const first = [`${vocab}/checks/0.1`, `${vocab}/reason-codes/0.1`, reference];
-    expect(r.check({ ...next, vocabularies: first })).toEqual([]);
-    expect(
-      r.check({ ...next, vocabularies: [...first, `${vocab}/reason-codes/0.2`] }),
-    ).toHaveLength(1);
-    // Another vocabulary may have the same last name.
-    const audit = "https://example.org/audit/checks/1.0";
-    expect(r.check({ ...next, vocabularies: [...next.vocabularies, audit] })).toEqual([]);
-    expect(r.configure(next).vocabularies).toEqual(next.vocabularies);
+    expect(r.check(fixingChecks("0.1"))).toEqual([]);
+    const reasons = "https://answerableagents.org/ns/vocab/reason-codes/0.2";
+    const versions = { ...BASELINE.versions, commitments: "0.2" };
+    expect(r.check({ ...BASELINE, versions, vocabularies: [reasons] })).toHaveLength(1);
+    expect(r.check({ ...BASELINE, versions })).toEqual([]);
+    expect(r.check({ ...BASELINE, vocabularies: [reasons] })).toEqual([]);
     expect(r.settle(["baseline"], ["other", "baseline"])?.id).toBe("baseline");
     expect(r.settle(["baseline"], ["other"])).toBeUndefined();
     expect(r.configurationOfMessage({ configuration: BASELINE.pilotConfiguration })?.id).toBe(

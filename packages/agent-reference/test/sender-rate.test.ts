@@ -32,21 +32,14 @@ import { ATTACHMENT_LIMITS } from "../src/wire/attachments.js";
 import { carriageBytes } from "../src/wire/carriage.js";
 import { decodeJws } from "../src/wire/inspect.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
-import { fixingChecks } from "./helpers/checks-version.js";
 import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
 
-it.each(
-  [
-    { limits: { maxOpenConversations: 1 }, reason: "capacity" },
-    { limits: { maxMessagesPerConversation: 1 }, reason: "protocol-violation" },
-  ].flatMap((row) => (["0.1", "0.2"] as const).map((checks) => ({ ...row, checks }))),
-)("records one gate refusal for $limits under checks $checks", async ({
-  limits,
-  reason,
-  checks,
-}) => {
+it.each([
+  { limits: { maxOpenConversations: 1 }, reason: "capacity" },
+  { limits: { maxMessagesPerConversation: 1 }, reason: "protocol-violation" },
+])("records one gate refusal for $limits", async ({ limits, reason }) => {
   const f = await controlsFixture();
-  const runtime = await f.make({ limits, gates: { configuration: fixingChecks(checks) } });
+  const runtime = await f.make({ limits });
   const opening = required((await f.start(runtime)).outbound[0]);
   const message = f.message(1);
   const wire =
@@ -64,10 +57,7 @@ it.each(
     .map(({ record }) => record)
     .filter((row) => row.messageId === message.id && row.reason === reason);
   expect(rows).toEqual([
-    // The first version of the list has no such check, so there is no verdict of it.
-    ...(checks === "0.2"
-      ? [expect.objectContaining({ type: "gate-check", check: "conversation", verdict: "fail" })]
-      : []),
+    expect.objectContaining({ type: "gate-check", check: "conversation", verdict: "fail" }),
     expect.objectContaining({ type: "gate-decision", outcome: "refuse" }),
   ]);
   runtime.close();

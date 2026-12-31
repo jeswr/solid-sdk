@@ -35,9 +35,9 @@ the applicable inbound checks.
 Revised 30 December 2026: `signed-offer-acceptance` 0.2 says how rounds are counted, when a
 competing `accept` gets a provisional reply, and that a `refuse` voids only the agreement of the
 `accept` it names. The final-answer rule also governs retries of a pending replacement or early
-end. For configuration versions first published after this revision, CM-4 requires a new
-`propose` for different terms. Previously published configuration versions keep their prior CM-4
-rule.
+end. For configurations that fix checks 0.2 or select `signed-offer-acceptance` 0.2 together
+with core reason codes 0.2, CM-4 requires a new `propose` for different terms. Other
+configurations follow the earlier CM-4 rule.
 
 **Question: what was agreed, and is it binding?**
 
