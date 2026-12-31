@@ -1,0 +1,16 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Captured from mashlib 3.1.2, chat-pane 4.1.0 and solid-ui 5.1.0 on CSS 7.
+<#this> a <http://www.w3.org/ns/pim/meeting#LongChat>;
+    <http://purl.org/dc/elements/1.1/title> "Plum trees";
+    <http://purl.org/dc/elements/1.1/author> <../../../profile/card#me>;
+    <http://purl.org/dc/elements/1.1/created> "2026-12-31T00:37:32.489Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://www.w3.org/ns/ui#sharedPreferences> <#SharedPreferences>;
+    <http://www.w3.org/2005/01/wf/flow#participation> <#id3534485a-57bc-4fce-af0e-251b6f5fa3d6>, <#id1798677465695>.
+<#SharedPreferences> <http://www.w3.org/ns/solid/terms#colorizeByAuthor> "1"^^<http://www.w3.org/2001/XMLSchema#boolean>;
+    <http://www.w3.org/ns/solid/terms#newestFirst> "1"^^<http://www.w3.org/2001/XMLSchema#boolean>.
+<#id3534485a-57bc-4fce-af0e-251b6f5fa3d6> <http://www.w3.org/2005/01/wf/flow#participant> <../../../profile/card#me>;
+    <http://www.w3.org/2002/12/cal/ical#dtstart> "2026-12-31T00:37:32.489Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://www.w3.org/ns/ui#backgroundColor> "#ece8dc".
+<#id1798677465695> <http://www.w3.org/2005/01/wf/flow#participant> <../../../../bob/profile/card#me>;
+    <http://www.w3.org/2002/12/cal/ical#dtstart> "2026-12-31T00:37:45Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://www.w3.org/ns/ui#backgroundColor> "#cbc7d1".

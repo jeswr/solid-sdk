@@ -8,6 +8,7 @@ import { DataFactory, Store } from "n3";
 import { addParticipation, type Participation, participants } from "./participation";
 import { roomContainer, roomIndex } from "./paths";
 import { ChatNode, NS, RDF_TYPE, readDate, readRefs, readText } from "./rdf";
+import { SHARED, type SharedSettings, sharedSettings } from "./solid-os-settings";
 import { ChatModelError, httpIri, isoDate, text } from "./validation";
 
 export interface RoomInput {
@@ -34,6 +35,7 @@ export interface ChatRoom {
    */
   solidOs?: true;
   participants?: Participation[];
+  sharedSettings?: SharedSettings;
   id: string;
   name: string;
   /** What the room is about, in its creator's words. */
@@ -80,7 +82,7 @@ export function buildSolidOsRoom(room: string, input: RoomInput): Store {
   channel.setText(`${NS.DC}title`, text(input.name));
   channel.setIri(`${NS.DC}author`, httpIri(input.creator));
   channel.setDate(`${NS.DC}created`, input.created);
-  channel.setIri("http://www.w3.org/ns/ui#sharedPreferences", `${index}#SharedPreferences`);
+  channel.setIri(SHARED, `${index}#SharedPreferences`);
   addParticipation(index, dataset, input.creator, input.created);
   return dataset;
 }
@@ -112,6 +114,7 @@ function readSolidOsChat(room: string, dataset: DatasetCore): ChatRoom | undefin
   const creator =
     readRefs(dataset, id, `${NS.DC}author`)[0] ?? readRefs(dataset, id, `${NS.DCT}creator`)[0];
   const visits = participants(roomIndex(room), dataset);
+  const settings = sharedSettings(dataset, id);
   return {
     id,
     name: readText(dataset, id, `${NS.DC}title`) ?? readText(dataset, id, `${NS.DCT}title`) ?? "",
@@ -119,6 +122,7 @@ function readSolidOsChat(room: string, dataset: DatasetCore): ChatRoom | undefin
     created: readDate(dataset, id, `${NS.DCT}created`) ?? readDate(dataset, id, `${NS.DC}created`),
     members: creator ? [creator] : [],
     ...(visits.length && { participants: visits }),
+    ...(settings && { sharedSettings: settings }),
     solidOs: true,
   };
 }

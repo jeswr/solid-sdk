@@ -75,6 +75,7 @@ import {
   type RoomInput,
   readJoinedRooms,
 } from "./rooms";
+import { changeSolidOsDetails, type SolidOsChanges } from "./solid-os-settings";
 import { ChatModelError, httpIri, segment, strongEtag } from "./validation";
 import { closePoll, prepareVote, readVotes, type VoteInput } from "./votes";
 
@@ -594,8 +595,29 @@ export async function reactToSolidOsMessage(
       : await patchDay(fetch, room, url, delta, condition, remove);
   return { url, dataset, etag: next };
 }
+/** Change only the shared fields the room's creator chose in their own pod. */
+export async function saveSolidOsDetails(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  room: string,
+  actor: string,
+  changes: SolidOsChanges,
+  demo: boolean,
+): Promise<void> {
+  const { url, dataset, etag } = await loadChat(fetch, storage, roomIndex(room));
+  const channel = await readRoomLayout(room, dataset);
+  if (!channel?.solidOs || channel.creator !== actor) throw new ChatModelError("not-author");
+  const { delta, remove } = changeSolidOsDetails(dataset, channel.id, actor, changes);
+  if (!delta.size && !remove.size) return;
+  const condition = { ifMatch: strongEtag(etag) };
+  if (demo && remove.size) {
+    for (const quad of remove) dataset.delete(quad);
+    dataset.addQuads([...delta]);
+    await saveChat(fetch, room, url, dataset, condition);
+  } else await patchDay(fetch, room, url, delta, condition, remove);
+}
 /**
- * Append under a strong If-Match. Only taking back a SolidOS reaction removes a link.
+ * Patch a chat document under a strong If-Match.
  * Moving this onto StorageClient.patch is bead sst-c4xg.
  */
 async function patchDay(

@@ -79,6 +79,7 @@ import {
   saveMessageEdit,
   saveMessageTask,
   saveRoomAbout,
+  saveSolidOsDetails,
   saveStarred,
   sendMessage,
   sharesReceipts,
@@ -92,6 +93,7 @@ import {
 import { copyMessageTask, loadProfile, loadRoomFiles, type PersonProfile } from "../model/extras";
 import { addSolidOsReactions, solidOsResource } from "../model/long-chat";
 import type { Participation } from "../model/participation";
+import type { SharedSettings, SolidOsChanges } from "../model/solid-os-settings";
 import {
   evaluateQuery,
   MAX_MESSAGE_FIELD_LENGTH,
@@ -156,6 +158,7 @@ export interface Room {
   solidOs?: true;
   /** Recorded visits, independent of membership or access. */
   participants?: Participation[];
+  sharedSettings?: SharedSettings;
   /** Kept in somebody else's pod, which serves whatever it likes: its owner controls never show. */
   remote?: true;
   isDirect: boolean;
@@ -290,6 +293,7 @@ function roomResult(url: string, room: NonNullable<ReturnType<typeof readRoom>>)
     ...(room.formerContainers !== undefined ? { formerContainers: room.formerContainers } : {}),
     ...(room.solidOs ? { solidOs: true as const } : {}),
     ...(room.participants && { participants: room.participants }),
+    ...(room.sharedSettings && { sharedSettings: room.sharedSettings }),
     isDirect: room.members.length === 2 && (room.name === "" || room.name.startsWith("dm:")),
   };
 }
@@ -1583,6 +1587,20 @@ export class ChatClient {
       url,
       (await readRoomLayout(url, document.dataset)) as NonNullable<ReturnType<typeof readRoom>>,
     );
+  }
+  async setSolidOsDetails(url: string, changes: SolidOsChanges): Promise<void> {
+    if (!this.canOpen(url)) throw new ChatModelError("not-author");
+    await this.confirmJoined(url);
+    await saveSolidOsDetails(
+      this.fetch,
+      this.storageUrl,
+      url,
+      this.webId,
+      changes,
+      this.mode === "demo",
+    );
+    this.joinedCache = undefined;
+    this.ownRooms.delete(roomContainer(url));
   }
   /** Changes the name or description of a room this account created, for everyone in it. */
   async describeRoom(url: string, about: RoomAboutInput): Promise<Room> {
