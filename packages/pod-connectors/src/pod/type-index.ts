@@ -27,6 +27,7 @@ import { canonicalJeswrIri } from "../core/canonical-vocab.js";
 import { freshRdf } from "./rdf-read.js";
 
 const SOLID = "http://www.w3.org/ns/solid/terms#";
+export const ADDRESS_BOOK = "http://www.w3.org/2006/vcard/ns#AddressBook";
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
 /** One `solid:TypeRegistration` entry in a type-index document. */
@@ -83,9 +84,14 @@ export interface RegisteredLocation {
 
 /** A type-index document, wrapped whole. */
 export class TypeIndexDataset extends DatasetWrapper {
-  /** Every `solid:TypeRegistration` subject in the document. */
+  /** SolidOS also writes address book links without an explicit registration type. */
   get registrations(): Iterable<TypeRegistration> {
-    return this.instancesOf(`${SOLID}TypeRegistration`, TypeRegistration);
+    return [
+      ...this.instancesOf(`${SOLID}TypeRegistration`, TypeRegistration),
+      ...[...this.subjectsOf(`${SOLID}forClass`, TypeRegistration)].filter(
+        (reg) => reg.forClass === ADDRESS_BOOK && !reg.types.has(`${SOLID}TypeRegistration`),
+      ),
+    ];
   }
 
   /** All registered locations across every class. */
@@ -130,6 +136,21 @@ export function typeIndexLinks(
  * link; the app never takes blanket write access to profile documents.
  */
 export class ProfileTypeIndexAnchor extends TermWrapper {
+  get preferencesFile(): string | undefined {
+    return OptionalFrom.subjectPredicate(
+      this,
+      "http://www.w3.org/ns/pim/space#preferencesFile",
+      NamedNodeAs.string,
+    );
+  }
+  get publicIndexes(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      `${SOLID}publicTypeIndex`,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
   get publicIndex(): string | undefined {
     return OptionalFrom.subjectPredicate(this, `${SOLID}publicTypeIndex`, NamedNodeAs.string);
   }

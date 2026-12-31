@@ -220,6 +220,7 @@ export function createStoragePodWriter(options: StoragePodWriterOptions): PodWri
           podRoot: typeIndex.podRoot ?? storage.root,
           registrations: [...registrations],
           storageFor: typeIndex.storageFor ?? (() => storage),
+          verifyPrivateDestination: options.verifyPrivateDestination,
           signal,
           finishMutations: privateWrites,
           guard,

@@ -22,11 +22,13 @@ import type { DatasetCore } from "@rdfjs/types";
 import { Agent } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { canonicalJeswrIri } from "../core/canonical-vocab.js";
-import type { MutationGuard } from "../core/types.js";
+import { requirePrivateDestination } from "../core/pod-writer-policy.js";
+import type { MutationGuard, PodWriter } from "../core/types.js";
 import { freshRdf } from "./rdf-read.js";
 import { ResourceWriteError, writeResource } from "./resource.js";
 import { writeStorageRdf } from "./storage-resource.js";
 import {
+  ADDRESS_BOOK,
   ProfileTypeIndexAnchor,
   TypeIndexDataset,
   TypeIndexDocument,
@@ -57,6 +59,7 @@ interface EnsureRegistrationsOptions {
   podRoot: string;
   registrations: DesiredRegistration[];
   fetchImpl?: typeof fetch;
+  verifyPrivateDestination?: PodWriter["verifyPrivateDestination"];
   /** Storage-backed registration reuses the same document selection and validation. */
   storageFor?: (url: string) => StorageClient;
   signal?: AbortSignal;
@@ -78,10 +81,11 @@ const PREFIXES = { solid: "http://www.w3.org/ns/solid/terms#" };
  */
 export function validatedTypeIndexTarget(webId: string, profile: DatasetCore, podRoot: string) {
   const links = typeIndexLinks(webId, profile);
-  const target =
-    links.privateIndex ??
-    links.publicIndex ??
-    new URL("settings/privateTypeIndex.ttl", podRoot).href;
+  return scopedIndex(webId, profile, podRoot, links.privateIndex ?? links.publicIndex);
+}
+
+function scopedIndex(webId: string, profile: DatasetCore, podRoot: string, linked?: string) {
+  const target = linked ?? new URL("settings/privateTypeIndex.ttl", podRoot).href;
   const named = [...new Agent(webId, profile, DataFactory).storageUrls];
   // Community Solid Server 8 makes profiles that name no storage. The host has opened this pod.
   const storageRoot = (named.length ? named : [podRoot]).find((root) =>
@@ -100,6 +104,7 @@ export function validatedTypeIndexTarget(webId: string, profile: DatasetCore, po
  * Prefers the private index (imported account data is private by default);
  * falls back to the public one; bootstraps `settings/privateTypeIndex.ttl`
  * under the pod root — and links it from the profile — when neither exists.
+ * Address books use only the private index, including the one linked from SolidOS preferences.
  *
  * Connector hosts supply the Pod transport explicitly. Only the profile document and
  * its selected index within an advertised storage (or `podRoot`, when the profile advertises
@@ -161,57 +166,88 @@ async function registerOnce(opts: EnsureRegistrationsOptions): Promise<EnsureReg
 
   // Read-modify-write: both reads MUST revalidate — a heuristically cached
   // copy would carry a stale ETag into If-Match (spurious 412 on the write).
-  const { dataset: profileDs, etag: profileEtag } = await readRdf(profileDocument, profileFetch);
-  const links = typeIndexLinks(webId, profileDs);
-  // Public Type Index fallback is existing behavior tracked separately from private import confirmation.
-  let indexUrl = links.privateIndex ?? links.publicIndex;
-  let bootstrapped = false;
+  const profile = await readRdf(profileDocument, profileFetch);
+  const privateOnly = registrations.some((r) => r.forClass === ADDRESS_BOOK);
+  const profileAnchor = new ProfileTypeIndexAnchor(webId, profile.dataset, DataFactory);
+  const prefs = privateOnly && profileAnchor.preferencesFile;
+  let anchorDocument = profileDocument;
+  let anchorFetch = profileFetch;
+  let source = profile;
+  if (prefs && !profileAnchor.privateIndex) {
+    anchorDocument = documentUrl(assertWithinPodScope(podRoot, prefs, { allowRoot: false }));
+    anchorFetch = documentFetch(anchorDocument, authenticatedFetch);
+    source = await readRdf(anchorDocument, anchorFetch);
+  }
+  const anchor = new ProfileTypeIndexAnchor(webId, source.dataset, DataFactory);
+  const linked = privateOnly ? anchor.privateIndex : (anchor.privateIndex ?? anchor.publicIndex);
   // The profile's trusted storage roots are independent of the import destination.
-  const { indexUrl: selectedIndex, storageRoot: indexStorage } = validatedTypeIndexTarget(
+  const { indexUrl, storageRoot: indexStorage } = scopedIndex(
     webId,
-    profileDs,
+    profile.dataset,
     podRoot,
+    linked,
   );
+  if (privateOnly) {
+    const publicLinks = [...profileAnchor.publicIndexes, ...anchor.publicIndexes];
+    if (
+      indexUrl === profileDocument ||
+      (prefs && indexUrl === documentUrl(prefs)) ||
+      publicLinks.some((url) => documentUrl(url) === indexUrl)
+    )
+      throw new PodScopeError("Choose a private type index for contacts.");
+    if (opts.verifyPrivateDestination)
+      await requirePrivateDestination("contacts", opts, indexUrl, opts.guard);
+  }
   // Bind index access to the one profile-linked document (or bootstrap target).
   // A valid Pod URL alone does not grant access to unrelated Pod documents.
-  const indexFetch = documentFetch(selectedIndex, authenticatedFetch);
+  const indexFetch = documentFetch(indexUrl, authenticatedFetch);
   const fetchImpl: typeof fetch = (input, init) => {
     const snapshot = snapshotFetchInput(input, init, { forward: true, initSemantics: "direct" });
     assertWithinPodScope(indexStorage, snapshot.url, { allowRoot: false });
     return indexFetch(snapshot.input, snapshot.init);
   };
 
-  if (!indexUrl) {
-    indexUrl = selectedIndex;
-    await createIndexDocument(indexUrl, fetchImpl, writeRdf);
-    // Link it from the profile (read-modify-write, ETag-guarded).
-    const anchor = new ProfileTypeIndexAnchor(webId, profileDs, DataFactory);
+  if (!linked) await createIndexDocument(indexUrl, fetchImpl, writeRdf);
+  const { dataset: indexDs, etag: indexEtag } = await readRdf(indexUrl, fetchImpl);
+  if (
+    privateOnly &&
+    new TypeIndexDocument(indexUrl, indexDs, DataFactory).types.has(
+      `${PREFIXES.solid}ListedDocument`,
+    )
+  )
+    throw new PodScopeError("Choose a private type index for contacts.");
+  if (!linked) {
     anchor.privateIndex = indexUrl;
-    await writeRdf(profileDocument, profileDs, {
-      etag: profileEtag,
-      fetchImpl: profileFetch,
+    await writeRdf(anchorDocument, source.dataset, {
+      etag: source.etag,
+      fetchImpl: anchorFetch,
     });
-    bootstrapped = true;
   }
 
-  indexUrl = selectedIndex;
-  const { dataset: indexDs, etag: indexEtag } = await readRdf(indexUrl, fetchImpl);
   const index = new TypeIndexDataset(indexDs, DataFactory);
 
   let added = 0;
   for (const registration of registrations) {
     const desired = { ...registration, forClass: canonicalJeswrIri(registration.forClass) };
-    const exists = index.locate(desired.forClass).some((l) => l.container === desired.container);
-    if (exists) continue;
-    const reg = new TypeRegistration(
-      `${indexUrl}#reg-${fragmentFor(desired)}`,
-      indexDs,
-      DataFactory,
-    );
-    reg.markRegistration();
-    reg.forClass = desired.forClass;
-    reg.instanceContainer = desired.container;
-    added += 1;
+    const locations = index.locate(desired.forClass);
+    const add = (suffix: string) => {
+      const base = `${indexUrl}#reg-${fragmentFor(desired)}${suffix}`;
+      let id = base;
+      let n = 0;
+      while (indexDs.match(DataFactory.namedNode(id)).size) id = `${base}-${++n}`;
+      const reg = new TypeRegistration(id, indexDs, DataFactory);
+      reg.markRegistration();
+      reg.forClass = desired.forClass;
+      added++;
+      return reg;
+    };
+    if (!locations.some((l) => l.container === desired.container))
+      add("").instanceContainer = desired.container;
+    if (desired.forClass === ADDRESS_BOOK) {
+      // SolidOS returns the container itself. Its contact directory opens the book subject.
+      const book = new URL("index.ttl#this", desired.container).href;
+      if (!locations.some((l) => l.instance === book)) add("-book").instance = book;
+    }
   }
 
   if (added > 0) {
@@ -221,7 +257,7 @@ async function registerOnce(opts: EnsureRegistrationsOptions): Promise<EnsureReg
       prefixes: PREFIXES,
     });
   }
-  return { indexUrl, added, bootstrapped };
+  return { indexUrl, added, bootstrapped: !linked };
 }
 
 /** Pin authenticated access to exactly one document, independently of its RDF subjects. */

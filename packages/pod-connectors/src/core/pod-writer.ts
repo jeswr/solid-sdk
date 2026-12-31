@@ -161,6 +161,7 @@ export function createFetchPodWriter(
         podRoot,
         registrations: [...registrations],
         fetchImpl: transport.rechecking(() => guard?.()),
+        verifyPrivateDestination: options.verifyPrivateDestination,
         guard,
       }),
   };
