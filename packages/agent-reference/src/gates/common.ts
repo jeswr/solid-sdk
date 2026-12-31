@@ -22,10 +22,16 @@ import type { Iri } from "../core/types.js";
 import type { LoadedMandate, MandateRule } from "../mechanisms/mandate.js";
 import { copyData } from "../model/copy.js";
 import { vocabularyLabel } from "../model/labels.js";
-import { alternativeWireId } from "../profile/configurations.js";
+import { alternativeWireId, configurationById } from "../profile/configurations.js";
 import { type ContentVocabulary, identifiersIn } from "../profile/content.js";
+import { localConfiguration } from "../profile/local-configurations.js";
 import type { LedgerEntry } from "../store/ledger.js";
-import type { Configuration, LayerId } from "../suites/registry.js";
+import {
+  type Configuration,
+  implementsVersion,
+  type LayerId,
+  profileVersion,
+} from "../suites/registry.js";
 import { trustLinks } from "../trace/linked.js";
 import type { Namer } from "../trace/packet.js";
 import type { TraceSink } from "../trace/recorder.js";
@@ -949,7 +955,17 @@ export function alternativeInstalled(ctx: GateContext, id: string): boolean {
   if (id === alternativeWireId("authority-mandate-credential")) return !!ctx.mandateCredential;
   if (id === alternativeWireId("authority-authorization-server")) return !!ctx.authorizationGrant;
   if (id === alternativeWireId("authority-agent-registry")) return !!ctx.agentRegistry;
-  return true;
+  // One that the host registered under an id of its own needs what each of its suites needs, in
+  // the version that it names.
+  const own = configurationById(id) ? undefined : localConfiguration(id, ctx);
+  return Object.entries(own?.layers ?? {}).every(([layer, suite]) => {
+    const version = profileVersion(own, layer as LayerId);
+    const answers = layer === "authority" && suite === "mandate-signed" && version === "0.2";
+    if (answers ? !ctx.mandateStatusAnswers : !implementsVersion(layer, suite, version))
+      return false;
+    const listed = alternativeWireId(`${layer}-${suite}`);
+    return !configurationById(listed) || alternativeInstalled(ctx, listed);
+  });
 }
 
 /** The shape of a specification clause identifier, such as CORE-IN-1 or CM-6. */
