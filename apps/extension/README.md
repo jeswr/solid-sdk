@@ -831,7 +831,8 @@ pending "New sign-in from browser" entry.
 
 Use the extension and native host from the same revision. **New sign-ins for my agent** shows
 up to 100 pending notices across configured sites and personas, newest first. The list is
-available regardless of the active site's Chrome access.
+available regardless of the active site's Chrome access. If the vault cannot read every
+account, the popup marks the list as incomplete and shows the notices it could read.
 **This was me** removes the notice. **Refuse** also removes the saved session if it came from
 that notice, for that site and persona. Another persona may still have the same sign-in, and a
 running task may keep using a copy it already holds. Sign out on the site too if you don't know

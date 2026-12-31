@@ -64,6 +64,34 @@ describe("notices of new sign-ins", () => {
     expect(JSON.stringify(notices)).not.toContain(COOKIE);
   });
 
+  it("returns readable notices and flags a partial list until every account is readable", async () => {
+    const v = await vault();
+    await account(v.profiles, "a");
+    await v.share();
+    const expected = await v.notices();
+    expect(expected).toHaveLength(1);
+    const read = v.sessions.listPendingBrowserSignIns.bind(v.sessions);
+    const spy = vi
+      .spyOn(v.sessions, "listPendingBrowserSignIns")
+      .mockImplementation(async (site, persona) => {
+        if (persona === "a") throw new Error("fixture-detail");
+        return read(site, persona);
+      });
+    const partial = await v.ask({ type: "notices" });
+    expect(partial).toMatchObject({
+      ok: true,
+      result: { type: "notices", incomplete: true, notices: expected },
+    });
+    expect(JSON.stringify(partial)).not.toContain("fixture-detail");
+    spy.mockRestore();
+    const complete = await v.ask({ type: "notices" });
+    expect(complete).toMatchObject({
+      ok: true,
+      result: { type: "notices", notices: expected },
+    });
+    expect(complete).not.toHaveProperty("result.incomplete");
+  });
+
   it("approving removes the notice and leaves a run that uses the session alone", async () => {
     const v = await vault();
     await v.share();

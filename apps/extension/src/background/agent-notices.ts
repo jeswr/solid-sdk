@@ -37,7 +37,11 @@ export function installAgentNotices(
         if (ask !== asked) return;
         if (result.type !== 'notices') throw new Error('Unexpected answer.');
         notices = result.notices;
-        show(decisionMessage);
+        show(
+          result.incomplete
+            ? `${decisionMessage} Some accounts could not be read. This list is incomplete.`.trim()
+            : decisionMessage,
+        );
       } catch (error) {
         if (ask !== asked) return;
         // An old list could offer a decision that was made already.

@@ -144,6 +144,28 @@ it('shows each notice with its site, persona and current status', async () => {
   expect(f.buttons()[1].getAttribute('aria-label')).toContain('Refuse: the sign-in to');
 });
 
+it('marks partial lists, including an empty page after a decision, until a complete refresh', async () => {
+  const f = fixture([notice(1)]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(1));
+  const usual = f.h.native.getMockImplementation()!;
+  f.h.native.mockImplementation(async (request) => {
+    const result = await usual(request);
+    return result.type === 'notices' ? { ...result, incomplete: true } : result;
+  });
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() => expect(f.status()).toContain('Some accounts could not be read.'));
+  expect(f.items()).toHaveLength(1);
+  f.press('This was me');
+  await vi.waitFor(() =>
+    expect(f.status()).toContain('Approved. Some accounts could not be read.'),
+  );
+  expect(f.root.hidden).toBe(false);
+  expect(f.items()).toEqual([]);
+  f.h.native.mockImplementation(usual);
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() => expect(f.status()).toBe('Approved.'));
+});
+
 it('approves one and keeps the others', async () => {
   const f = fixture([notice(2), notice(1)]);
   await vi.waitFor(() => expect(f.items()).toHaveLength(2));

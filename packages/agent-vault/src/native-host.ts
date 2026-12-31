@@ -98,18 +98,28 @@ export class NativeVault {
       }
       if (request.type === "notices") {
         const found = [];
-        for (const account of profiles.accounts())
-          for (const entry of await sessions.listPendingBrowserSignIns(account.site, account.id))
-            found.push({
-              entry: entry.id,
-              site: account.site,
-              persona: account.id,
-              label: account.label,
-              capturedAt: entry.capturedAt,
-              current: entry.current,
-            });
+        let incomplete = false;
+        for (const account of profiles.accounts()) {
+          try {
+            for (const entry of await sessions.listPendingBrowserSignIns(account.site, account.id))
+              found.push({
+                entry: entry.id,
+                site: account.site,
+                persona: account.id,
+                label: account.label,
+                capturedAt: entry.capturedAt,
+                current: entry.current,
+              });
+          } catch {
+            incomplete = true;
+          }
+        }
         const notices = found.sort((a, b) => b.capturedAt - a.capturedAt).slice(0, MAX_NOTICES);
-        return parse(nativeResponseSchema, { id, ok: true, result: { type: "notices", notices } });
+        return parse(nativeResponseSchema, {
+          id,
+          ok: true,
+          result: { type: "notices", notices, ...(incomplete && { incomplete }) },
+        });
       }
       if (request.type === "decide") {
         const site = origin(request.site);

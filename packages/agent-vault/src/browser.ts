@@ -95,6 +95,7 @@ export const nativeResultSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("notices"),
     notices: z.array(noticeSchema).max(MAX_NOTICES),
+    incomplete: z.literal(true).optional(),
   }),
   z.strictObject({ type: z.literal("decide"), ended: z.boolean() }),
 ]);

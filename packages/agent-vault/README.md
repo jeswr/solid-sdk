@@ -345,7 +345,7 @@ cookies/tokens. Request ids are positive integers:
 | `list` | `id`, `site` | display-only `profiles`, site `personas`, vetted `cookieDomains` |
 | `beginLogin` | `id`, `site`, `profile`, `persona` | opaque generation `token` |
 | `capture` | `id`, `token`, `message` (exact `captureSchema`) | acknowledgement only |
-| `notices` | `id` | up to 100 newest pending browser sign-ins across configured accounts, with entry ID, site, persona, label, time and whether the non-stale session for that site and persona came from this entry |
+| `notices` | `id` | up to 100 newest pending browser sign-ins across configured accounts, with entry ID, site, persona, label, time and whether the non-stale session for that site and persona came from this entry. The host sets `incomplete` to true if it could read only some accounts or none of them. |
 | `decide` | `id`, `site`, `persona`, `entry`, `approve` | `ended` is true when refusal removes a non-stale session for that site and persona |
 
 The extension first sends `list` with an empty `site` to ask about notice support on that
