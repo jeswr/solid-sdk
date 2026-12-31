@@ -17,10 +17,11 @@ import {
   TEST_WEBID,
 } from "../core/testing.js";
 import type { ConnectorState, FixtureRoute } from "../core/types.js";
+import { adapterById } from "../registry.js";
 import { googleContactsAdapter } from "./adapter.js";
 import { CONNECTIONS, PEOPLE, PEOPLE_API } from "./fixtures.js";
 import { personSlug } from "./mapping.js";
-import { AddressBook, Contact, ImportedFile, VCARD } from "./vocab-map.js";
+import { AddressBook, Contact, Group, ImportedFile, VCARD } from "./vocab-map.js";
 
 const ROOT = `${TEST_POD_ROOT}integrations/google-contacts/`;
 const INDEX = `${ROOT}contacts/people.ttl`;
@@ -55,7 +56,7 @@ async function listing(url: string, children: Term[]): Promise<string> {
   );
 }
 
-function setup() {
+function setup(adapter = googleContactsAdapter) {
   const pod = createMemoryPod();
   const podFetch = vi.fn(pod.fetch);
   const podWriter = createFetchPodWriter({
@@ -71,7 +72,7 @@ function setup() {
     return {
       api,
       result: runImport({
-        adapter: googleContactsAdapter,
+        adapter,
         mode: "live",
         sourceAuth: { fetch: api },
         podWriter,
@@ -87,6 +88,177 @@ function setup() {
     ).fn;
   return { pod, podFetch, podWriter, run, fn };
 }
+
+describe("SolidOS lists in the registered Google Contacts importer", () => {
+  const adapter = adapterById("google-contacts");
+  const book = `${ROOT}contacts/index.ttl`;
+  const id = `${book}#this`;
+  const groups = `${ROOT}contacts/groups.ttl`;
+  const group = `${ROOT}contacts/Group/Google-contacts.ttl`;
+  const groupId = `${group}#this`;
+  const alex = `${ROOT}${personSlug("c101")}#this`;
+  const sam = `${ROOT}${personSlug("c102")}#this`;
+
+  it("lists and updates incoming cards in the group itself and both indexes", async () => {
+    const { pod, run, fn } = setup(adapter);
+    const initial = await run([route(CONNECTIONS)]).result;
+    const main = new AddressBook(id, pod.dataset(book), DataFactory);
+    expect(main.groupIndex).toBe(groups);
+    expect(main.label).toBe("Google Contacts");
+    for (const url of [groups, group]) {
+      const graph = pod.dataset(url);
+      expect(new AddressBook(id, graph, DataFactory).includesGroup.has(groupId)).toBe(true);
+      const list = new Group(groupId, graph, DataFactory);
+      expect(list.types.has(`${VCARD}Group`)).toBe(true);
+      expect(list.fn).toBe("Google contacts");
+    }
+    const card = pod.dataset(ROOT + personSlug("c101"));
+    expect(new Contact(alex, card, DataFactory).books.has(id)).toBe(true);
+    const stored = pod.dataset(group);
+    const list = new Group(groupId, stored, DataFactory);
+    expect([...list.members].sort()).toEqual([alex, sam]);
+    expect(new Contact(sam, stored, DataFactory).fn).toBe(fn("c102"));
+    list.fn = "My imported contacts";
+    list.description = "Keep this note";
+    await pod.fetch(group, { method: "PUT", body: await serialize([...stored]) });
+    await run(
+      [
+        route({
+          connections: [
+            { resourceName: "people/c101", names: [{ displayName: "Alex Lee" }] },
+            { resourceName: "people/c102", metadata: { deleted: true } },
+          ],
+          nextSyncToken: "updated",
+        }),
+      ],
+      initial.state,
+    ).result;
+    const data = pod.dataset(group);
+    const after = new Group(groupId, data, DataFactory);
+    expect([...after.members]).toEqual([alex]);
+    expect(after.description).toBe("Keep this note");
+    expect(new Group(groupId, pod.dataset(groups), DataFactory).fn).toBe("My imported contacts");
+    expect(new Contact(sam, data, DataFactory).fn).toBeUndefined();
+    expect(new Contact(alex, data, DataFactory).fn).toBe("Alex Lee");
+    expect(fn("c101", true)).toBe("Alex Lee");
+    expect(fn("c101")).toBe("Alex Lee");
+  });
+
+  it("keeps a WebID member and its sameAs link, without adding a second member", async () => {
+    const { pod, run } = setup(adapter);
+    const initial = await run([route(CONNECTIONS)]).result;
+    const data = pod.dataset(group);
+    const list = new Group(groupId, data, DataFactory);
+    const webId = "https://person.test/card#me";
+    list.members.delete(alex);
+    list.members.add(webId);
+    new Contact(webId, data, DataFactory).sameAs.add(alex);
+    await pod.fetch(group, { method: "PUT", body: await serialize([...data]) });
+    const before = pod.get(ROOT + personSlug("c101"));
+    await run(
+      [
+        route({
+          connections: [{ resourceName: "people/c101", metadata: { deleted: true } }],
+          nextSyncToken: "updated",
+        }),
+      ],
+      initial.state,
+    ).result;
+    const after = pod.dataset(group);
+    expect([...new Group(groupId, after, DataFactory).members].sort()).toEqual([sam, webId].sort());
+    expect(new Contact(webId, after, DataFactory).sameAs.has(alex)).toBe(true);
+    expect(pod.get(ROOT + personSlug("c101"))).toBe(before);
+  });
+
+  it.each([
+    "member",
+    "missing",
+    "external",
+    "invalid",
+  ])("preserves contacts linked from another group (%s)", async (kind) => {
+    const { pod, run, podFetch } = setup(adapter);
+    const initial = await run([route(CONNECTIONS)]).result;
+    const data = pod.dataset(groups);
+    const url =
+      kind === "external"
+        ? "https://other.test/Group/Band.ttl"
+        : `${ROOT}contacts/${kind === "invalid" ? "Person/c101/index" : "Group/Band"}.ttl`;
+    const link = `${url}#this`;
+    new AddressBook(id, data, DataFactory).includesGroup.add(link);
+    await pod.fetch(groups, { method: "PUT", body: await serialize([...data]) });
+    const other = new Store();
+    const list = new Group(link, other, DataFactory);
+    list.members.add(alex);
+    list.members.add(TEST_WEBID);
+    new Contact(TEST_WEBID, other, DataFactory).sameAs.add(sam);
+    if (kind === "member")
+      await pod.fetch(url, { method: "PUT", body: await serialize([...other]) });
+    const first = pod.get(ROOT + personSlug("c101"));
+    const second = pod.get(ROOT + personSlug("c102"));
+    podFetch.mockClear();
+    await run(
+      [
+        route({
+          connections: ["c101", "c102"].map((value) => ({
+            resourceName: `people/${value}`,
+            metadata: { deleted: true },
+          })),
+          nextSyncToken: "fresh",
+        }),
+      ],
+      initial.state,
+    ).result;
+    expect(pod.get(ROOT + personSlug("c101"))).toBe(first);
+    expect(pod.get(ROOT + personSlug("c102"))).toBe(second);
+    if (kind === "external")
+      expect(podFetch.mock.calls.some(([input]) => String(input) === url)).toBe(false);
+  });
+
+  it("keeps contacts that were taken out of the group out of it", async () => {
+    const { pod, run } = setup(adapter);
+    const initial = await run([route(CONNECTIONS)]).result;
+    const graph = pod.dataset(group);
+    new Group(groupId, graph, DataFactory).members.clear();
+    await pod.fetch(group, { method: "PUT", body: await serialize([...graph]) });
+    await run(
+      [
+        route({
+          connections: [PEOPLE[0], { resourceName: "people/c102", metadata: { deleted: true } }],
+          nextSyncToken: "fresh",
+        }),
+      ],
+      initial.state,
+    ).result;
+    expect([...new Group(groupId, pod.dataset(group), DataFactory).members]).toEqual([]);
+  });
+
+  it("leaves the book alone when it links to a separate group index", async () => {
+    const { pod, run } = setup(adapter);
+    const data = new Store();
+    new AddressBook(id, data, DataFactory).groupIndex = "https://other.test/group-index.ttl";
+    const body = await serialize([...data]);
+    await pod.fetch(book, { method: "PUT", body });
+    await expect(run([route(CONNECTIONS)]).result).rejects.toThrow("different list of groups");
+    expect(pod.get(book)).toBe(body);
+    expect(pod.get(group)).toBeUndefined();
+  });
+
+  it("refuses to add contacts to an existing group made by someone else", async () => {
+    const { pod, run } = setup(adapter);
+    const body = readFileSync(
+      new URL(
+        "../../../solid-task-model/test/fixtures/contacts-pane-4.1.0/group.ttl",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    await pod.fetch(group, { method: "PUT", body });
+    await expect(run([route(CONNECTIONS)]).result).rejects.toThrow("different group");
+    expect(pod.get(group)).toBe(body);
+    expect(pod.get(INDEX)).toBeUndefined();
+    expect(pod.get(ROOT + personSlug("c101"))).toBeUndefined();
+  });
+});
 
 describe("Google Contacts synchronization", () => {
   it.each([

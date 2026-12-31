@@ -24,6 +24,31 @@ export function text(value: unknown): string | undefined {
 }
 
 export class AddressBook extends PodThing {
+  /** contacts-pane 4.1.0 uses Dublin Core Elements for the book name. */
+  get label(): string | undefined {
+    return OptionalFrom.subjectPredicate(
+      this,
+      "http://purl.org/dc/elements/1.1/title",
+      LiteralAs.string,
+    );
+  }
+  set label(value: string) {
+    OptionalAs.object(this, "http://purl.org/dc/elements/1.1/title", value, LiteralFrom.string);
+  }
+  get groupIndex(): string | undefined {
+    return OptionalFrom.subjectPredicate(this, `${VCARD}groupIndex`, NamedNodeAs.string);
+  }
+  set groupIndex(value: string) {
+    OptionalAs.object(this, `${VCARD}groupIndex`, value, NamedNodeFrom.string);
+  }
+  get includesGroup(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      `${VCARD}includesGroup`,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
   get title(): string | undefined {
     return OptionalFrom.subjectPredicate(this, "http://purl.org/dc/terms/title", LiteralAs.string);
   }
@@ -40,6 +65,14 @@ export class AddressBook extends PodThing {
 
 /** The same named subject appears in people.ttl and its own person document. */
 export class Contact extends PodThing {
+  get sameAs(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      "http://www.w3.org/2002/07/owl#sameAs",
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
   get books(): Set<string> {
     return SetFrom.subjectPredicate(
       this,
@@ -109,6 +142,25 @@ export class Contact extends PodThing {
         date,
         factory.namedNode(`${XSD}${date.startsWith("--") ? "gMonthDay" : "date"}`),
       ),
+    );
+  }
+}
+
+export class Group extends Contact {
+  get creators(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      "http://purl.org/dc/terms/creator",
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
+  get members(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      `${VCARD}hasMember`,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
     );
   }
 }

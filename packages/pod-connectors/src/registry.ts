@@ -25,7 +25,7 @@ import { garminAdapter } from "./garmin/adapter.js";
 import { githubAdapter } from "./github/adapter.js";
 import { gmailAdapter } from "./gmail/adapter.js";
 import { googleCalendarAdapter } from "./google-calendar/adapter.js";
-import { googleContactsAdapter } from "./google-contacts/adapter.js";
+import { googleContactsAddressBookAdapter } from "./google-contacts/adapter.js";
 import { googleDriveAdapter } from "./google-drive/adapter.js";
 import { googleHealthAdapter } from "./google-health/adapter.js";
 import { googlePhotosAdapter } from "./google-photos/adapter.js";
@@ -114,7 +114,7 @@ export const ADAPTERS: readonly IntegrationAdapter[] = [
  */
 export const TIER_B_ADAPTERS: readonly IntegrationAdapter[] = [
   googleCalendarAdapter,
-  googleContactsAdapter,
+  googleContactsAddressBookAdapter,
   googleDriveAdapter,
   googlePhotosAdapter,
   gmailAdapter,

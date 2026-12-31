@@ -1900,6 +1900,11 @@ Each person document derives from its Google Contacts page. The Type Index regis
 only `vcard:AddressBook` for `contacts/`. No contacts sector constant exists in the current
 federation bridge, so its `vocabMap` preserves vCard without adding an alignment type.
 
+The registry uses `googleContactsAddressBookAdapter`. It adds the group index and a
+`Group/Google-contacts.ttl` group so SolidOS can list the cards. New members use card
+addresses only. Existing WebID members and their links are kept. Clients that manage
+their own groups can still use `googleContactsAdapter`.
+
 Full and incremental syncs check a card's Google source and a digest of its imported RDF before
 replacing or deleting it, including on a change of Google resource name. This also covers
 unindexed cards left by a failed run. A card made in SolidOS, edited locally or listed in a

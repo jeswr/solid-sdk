@@ -16,6 +16,7 @@ import {
   type GooglePerson,
   PEOPLE_API,
 } from "./fixtures.js";
+import { changesTo, GROUPS, prepareListing } from "./listing.js";
 import { personDocument, personId, personSlug } from "./mapping.js";
 import { AddressBook, Contact, ImportedFile, VCARD, vocabMap } from "./vocab-map.js";
 
@@ -28,7 +29,7 @@ const PERSON_FIELDS =
 class ExpiredSyncToken extends IntegrationSyncError {}
 
 /** People API → SolidOS vCard address book. Source pages are buffered before Pod mutations. */
-export const googleContactsAdapter: IntegrationAdapter = {
+const source = {
   vocabMap,
   metadata: {
     id: ID,
@@ -47,7 +48,7 @@ export const googleContactsAdapter: IntegrationAdapter = {
   },
   oauth: createGoogleOAuthConfig("contacts"),
   fixtures: () => GOOGLE_CONTACTS_FIXTURES,
-  async import(ctx: ImportContext): Promise<ImportOutcome> {
+  async import(ctx: ImportContext, listCards = false): Promise<ImportOutcome> {
     ctx.progress({ label: "Fetching your contacts…", done: 0 });
     const existing = await ctx.read(PEOPLE);
     const bookIri = `${ctx.resolve(INDEX)}#this`;
@@ -56,7 +57,8 @@ export const googleContactsAdapter: IntegrationAdapter = {
     if (linked && linked !== ctx.resolve(PEOPLE))
       throw new IntegrationSyncError(ID, "This address book uses a different list of contacts.");
     const previous = members(ctx, existing, bookIri);
-    let syncToken = existing ? ctx.cursor : undefined;
+    const listing = listCards ? await prepareListing(ctx, bookIri, index) : undefined;
+    let syncToken = existing && !listing?.needsSnapshot ? ctx.cursor : undefined;
     let batch: Awaited<ReturnType<typeof connections>>;
     try {
       batch = await connections(ctx, syncToken);
@@ -123,7 +125,12 @@ export const googleContactsAdapter: IntegrationAdapter = {
       const url = ctx.resolve(slug);
       if (!stored) return !incoming;
       const shared = existing && new Contact(`${url}#this`, existing, DataFactory).books.size > 1;
-      if (!shared && (await unedited(stored, url, slug, incoming))) return false;
+      if (
+        !shared &&
+        !listing?.holds(`${url}#this`) &&
+        (await unedited(stored, url, slug, incoming))
+      )
+        return false;
       ctx.releaseRead?.(slug);
       const old = previous.get(slug);
       if (old !== undefined)
@@ -135,18 +142,25 @@ export const googleContactsAdapter: IntegrationAdapter = {
     for (const slug of removed) {
       if (!(await protect(slug))) await ctx.remove(slug);
     }
+    const added = new Set<string>();
     for (const doc of docs) {
-      const digest = await fingerprint(doc.dataset);
-      if (await protect(doc.slug, digest)) continue;
+      const url = ctx.resolve(doc.slug);
+      const original = await fingerprint(doc.dataset);
+      if (await protect(doc.slug, original)) continue;
+      if (listing) {
+        if (!previous.has(doc.slug) || listing.needsSnapshot) added.add(doc.slug);
+        new Contact(`${url}#this`, doc.dataset, DataFactory).books.add(bookIri);
+      }
       const versioned = {
         ...doc,
         requirePrecondition: true,
-        contactVersion: { url: ctx.resolve(doc.slug), digest },
+        contactVersion: { url, digest: listing ? await fingerprint(doc.dataset) : original },
       };
       await ctx.write(versioned);
     }
 
-    await writeContactIndex(ctx, current, { index, people: existing });
+    await listing?.save(current, added, removed);
+    await writeContactIndex(ctx, current, { index, people: existing, listCards });
     ctx.progress({ label: "Done", done: current.size, total: current.size });
     return {
       cursor: batch.cursor,
@@ -154,6 +168,15 @@ export const googleContactsAdapter: IntegrationAdapter = {
       warnings: kept ? ["Kept contacts added or edited on your pod."] : undefined,
     };
   },
+} satisfies IntegrationAdapter;
+
+/** Standalone mapping for clients that maintain their own group files. */
+export const googleContactsAdapter: IntegrationAdapter = source;
+
+/** App imports also maintain a group that contacts-pane can list and edit. */
+export const googleContactsAddressBookAdapter: IntegrationAdapter = {
+  ...source,
+  import: (ctx) => source.import(ctx, true),
 };
 
 function fingerprint(data: DatasetCore) {
@@ -184,33 +207,21 @@ async function unedited(stored: DatasetCore, url: string, slug: string, incoming
   return (await fingerprint(body)) === expected;
 }
 
-/** Pass only changed descriptions to the runner so it leaves the origins of local entries alone. */
-function changesTo(previous: DatasetCore | undefined, next: Store) {
-  if (!previous) return { dataset: next };
-  const changed = new Set<string>();
-  for (const q of previous) if (!next.has(q)) changed.add(q.subject.value);
-  for (const q of next) if (!previous.has(q)) changed.add(q.subject.value);
-  const dataset = new Store();
-  const removed = new Set(changed);
-  for (const q of next)
-    if (changed.has(q.subject.value)) {
-      dataset.add(q);
-      removed.delete(q.subject.value);
-    }
-  return { dataset, writeMode: "merge" as const, superseded: [...removed] };
-}
-
 /** Shared SolidOS address book/index snapshot writer for API and Takeout. */
 export async function writeContactIndex(
   ctx: Pick<ImportContext, "resolve" | "write">,
   current: ReadonlyMap<string, string>,
-  prior?: { index: DatasetCore | undefined; people: DatasetCore | undefined },
+  prior?: { index: DatasetCore | undefined; people: DatasetCore | undefined; listCards: boolean },
 ): Promise<void> {
   const bookIri = `${ctx.resolve(INDEX)}#this`;
   const index = new Store([...(prior?.index ?? [])]);
   const book = new AddressBook(bookIri, index, DataFactory);
   book.types.add(`${VCARD}AddressBook`);
   book.title ??= "Google Contacts";
+  if (prior?.listCards) {
+    book.label ??= book.title;
+    book.groupIndex ??= ctx.resolve(GROUPS);
+  }
   book.nameEmailIndex ??= ctx.resolve(PEOPLE);
   await ctx.write({
     slug: INDEX,
@@ -232,7 +243,12 @@ export async function writeContactIndex(
       subject.value.endsWith("#this") &&
       managedPersonSlug(ctx, subject.value.slice(0, -"#this".length));
     // Keep other books, local names and unrelated data. Discard bare invalid index entries.
-    if (slug ? current.has(slug) : people.countQuads(subject, null, null, null) !== 1) continue;
+    if (
+      slug
+        ? current.has(slug)
+        : prior?.listCards || people.countQuads(subject, null, null, null) !== 1
+    )
+      continue;
     contact.books.delete(bookIri);
     contact.fn = undefined;
   }
