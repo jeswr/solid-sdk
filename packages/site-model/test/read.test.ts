@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { readFileSync } from "node:fs";
-import { Parser, Writer } from "n3";
+import { DataFactory, Parser, Writer } from "n3";
 import { describe, expect, it } from "vitest";
 import {
   readSiteModel,
@@ -120,6 +120,20 @@ describe("readSiteModel inputs", () => {
     expect(readSiteModel(ttl, { baseIRI: "https://a.test/model" }).id).toBe(
       "https://a.test/model#it",
     );
+  });
+
+  it("reads a value that two graphs state once, and leaves out a translated description", () => {
+    const quads = new Parser().parse(
+      `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; schema:description "Beschreibung"@de')}`,
+    );
+    const name = quads.filter((quad) => quad.predicate.value === `${S}name`);
+    expect(name.length).toBeGreaterThan(0);
+    const copy = name.map((q) =>
+      DataFactory.quad(q.subject, q.predicate, q.object, DataFactory.namedNode("urn:other")),
+    );
+    const [operation] = readSiteModel([...quads, ...copy]).operations;
+    expect(operation?.label).toBeTruthy();
+    expect(operation).not.toHaveProperty("description");
   });
 
   it("normalises http schema.org IRIs", () => {

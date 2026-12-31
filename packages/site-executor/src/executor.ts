@@ -1077,15 +1077,11 @@ export function createExecutor(options: ExecutorOptions): Executor {
   ) {
     ctx.baselineUnverified = false;
     const declaration = writeResponses[operation.id]?.verification;
-    const read = declaration && operations.get(declaration.operation);
-    if (
-      !declaration ||
-      read?.effect !== "read" ||
-      read.request.method !== "GET" ||
-      !read.extraction
-    )
-      return;
+    if (!declaration) return;
+    // From here on the write goes out only after the declared read has shown the state before it.
     ctx.baselineUnverified = true;
+    const read = operations.get(declaration.operation);
+    if (read?.effect !== "read" || read.request.method !== "GET" || !read.extraction) return;
     const materialize = (pattern: string) =>
       pattern.replace(/\{([A-Za-z][\w]*)\}/g, (slot, name: string) => {
         if (name === "id") return slot;

@@ -6,7 +6,7 @@ import { addFilterInputs } from "../src/filters.js";
 import { parseForms } from "../src/forms.js";
 import { heuristicLabeller } from "../src/labeller.js";
 import { loginFallbackUrl } from "../src/login.js";
-import { buildOperation, distinguishIds, toParameter } from "../src/operations.js";
+import { buildOperation, toParameter } from "../src/operations.js";
 import { analyseScript, analyseScripts, SCRIPT_SIZE_LIMIT } from "../src/scripts.js";
 import { discoverSessionTokens, redactTrace } from "../src/session-tokens.js";
 import { clusterRequests, mergeCandidates } from "../src/templates.js";
@@ -45,45 +45,6 @@ describe("generic application discovery", () => {
       ["/items", "Items"],
       ["/row/1", "Row"],
     ]);
-  });
-  it("gives operations with the same label an ID of their endpoint, in any order", () => {
-    const build = (paths: string[]) => {
-      const usedIds = new Set<string>();
-      const operations = clusterRequests(
-        paths.map((path) => request(path)),
-        origin,
-      )
-        .sort(
-          (a, b) =>
-            paths.findIndex((p) => a.urlTemplate.includes(p)) -
-            paths.findIndex((p) => b.urlTemplate.includes(p)),
-        )
-        .map((c) =>
-          buildOperation(c, path(c.urlTemplate) === "/help" ? { ...label, label: "Help" } : label, {
-            modelId: "urn:m",
-            learnedAt: "2026-12-31T00:00:00Z",
-            derivedFrom: [],
-            method: "crawl",
-            usedIds,
-            sessionCookies: [],
-          }),
-        );
-      const renamed = distinguishIds("urn:m", operations, usedIds);
-      return {
-        ids: Object.fromEntries(operations.map((op) => [path(op.request.urlTemplate), op.id])),
-        renamed,
-      };
-    };
-    const path = (url: string) => new URL(url).pathname;
-    const one = build(["/z/items", "/a/items", "/help"]);
-    const other = build(["/a/items", "/help", "/z/items"]);
-    expect(other.ids).toEqual(one.ids);
-    expect(one.ids["/help"]).toBe("urn:m#help");
-    expect(one.ids["/a/items"]).toMatch(/^urn:m#view-items-[0-9a-f]{8}$/);
-    expect(one.ids["/z/items"]).not.toBe(one.ids["/a/items"]);
-    // The ID that one of them had before belongs to neither now.
-    expect(one.renamed.has("urn:m#view-items")).toBe(true);
-    expect(Object.values(one.ids)).not.toContain("urn:m#view-items");
   });
   it("keeps a path base for login fallbacks, removing old query and fragment", () => {
     expect(loginFallbackUrl(`${origin}/portal`)).toBe(`${origin}/portal/login`);

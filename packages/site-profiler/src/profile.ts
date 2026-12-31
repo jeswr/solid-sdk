@@ -29,7 +29,7 @@ import { learnIdentityLinks } from "./identity-links.js";
 import { heuristicLabeller, isLoginCandidate } from "./labeller.js";
 import { type LoginObservation, performLogin, probeCandidates, refreshInfo } from "./login.js";
 import { addNavigationInputs } from "./navigation-inputs.js";
-import { buildOperation, distinguishIds } from "./operations.js";
+import { buildOperation } from "./operations.js";
 import { Recorder } from "./recorder.js";
 import { analyseScripts } from "./scripts.js";
 import { learnFilterSelections } from "./selection.js";
@@ -180,9 +180,6 @@ function storePolicies(model: SiteModel, policies: ProfileResult["writeResponses
       delete op.writeResponse;
   }
 }
-
-/** By code unit, so the order doesn't depend on the computer's language. */
-const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 export async function profileSite(options: ProfileOptions): Promise<ProfileResult> {
   const now = options.now ?? (() => new Date());
@@ -445,10 +442,7 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
     const candidates = mergeCandidates([...clusters, ...formCandidates, ...scriptCandidates])
       .map((c) => addFilterInputs(c, formPages))
       .map((c) => addNavigationInputs(c, formPages))
-      .map((c) => learnDemonstratedForm(c, formPages))
-      // Parallel requests go out in the order in which earlier answers arrive. Names, positions
-      // and warnings follow this order instead, so an unchanged site gives an unchanged model.
-      .sort((a, b) => compareText(a.urlTemplate, b.urlTemplate) || compareText(a.key, b.key));
+      .map((c) => learnDemonstratedForm(c, formPages));
 
     // 5 + 6. Extraction proposals and labels; decide what enters the model.
     const usedIds = new Set<string>();
@@ -580,12 +574,6 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
           }
         }
       }
-    }
-
-    for (const [old, id] of distinguishIds(modelId, operations, usedIds)) {
-      const candidate = opCandidate.get(old);
-      opCandidate.delete(old);
-      if (candidate) opCandidate.set(id, candidate);
     }
 
     learnIdentityLinks(operations, recorder.trace, origin);
