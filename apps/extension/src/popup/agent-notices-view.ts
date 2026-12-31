@@ -32,7 +32,7 @@ export function mountAgentNotices(root: HTMLElement, browser = chrome): void {
     const focused = root.contains(document.activeElement) ? document.activeElement : undefined;
     const key = focused instanceof HTMLElement ? focused.dataset.key : undefined;
     list.replaceChildren(
-      ...notices.map((notice) => {
+      ...notices.map((notice, index) => {
         const { entry, site, persona, capturedAt, current } = notice;
         // Two rows that would read the same also show the persona's ID and the seconds.
         const alike = notices.filter((other) => row(other) === row(notice)).length > 1;
@@ -40,12 +40,12 @@ export function mountAgentNotices(root: HTMLElement, browser = chrome): void {
         const item = document.createElement('li');
         const text = document.createElement('p');
         const when = (alike ? exact : time).format(capturedAt);
-        text.textContent = `${site} with ${label}, ${when}. ${
-          current
-            ? 'This is the current saved sign-in for this persona.'
-            : 'This sign-in is no longer current for this persona.'
-        }`;
-        const about = `the sign-in to ${site} with ${label} of ${when}`;
+        const state = current
+          ? 'This is the current saved sign-in for this persona.'
+          : 'This sign-in is no longer current for this persona.';
+        const position = alike ? ` Notice ${index + 1} of ${notices.length}.` : '';
+        text.textContent = `${site} with ${label}, ${when}. ${state}${position}`;
+        const about = `the sign-in to ${site} with ${label} of ${when}. ${state}${position}`;
         const decide = (approve: boolean) => () => send({ type: 'decide', entry, approve });
         const wait = deciding !== undefined;
         item.append(

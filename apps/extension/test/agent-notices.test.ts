@@ -182,6 +182,23 @@ it('keeps two alike rows apart, also for the keyboard', async () => {
   expect(document.activeElement).toBe(f.buttons()[3]);
 });
 
+it('names every action distinctly for sign-ins displayed in the same second', async () => {
+  const capturedAt = notice(1).capturedAt;
+  const f = fixture([
+    notice(3, { capturedAt, current: true }),
+    notice(2, { capturedAt }),
+    notice(1),
+  ]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(3));
+  const labels = f.buttons().map((button) => button.getAttribute('aria-label'));
+  expect(new Set(labels).size).toBe(6);
+  expect(labels[0]).toContain('current saved sign-in');
+  expect(labels[3]).toContain('no longer current');
+  expect(new Set(f.items()).size).toBe(3);
+  f.press('Refuse', 2);
+  await vi.waitFor(() => expect(f.decisions()).toEqual([[notice(1).entry, false]]));
+});
+
 it('takes one decision at a time', async () => {
   const f = fixture([notice(2), notice(1)]);
   const answer = deferred<NativeResult>();
