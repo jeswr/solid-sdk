@@ -275,3 +275,52 @@ it("after losing access, requires a new public check before offering another acc
   expect(ui.host.textContent).not.toContain("request.ttl");
   expect(connect).toHaveBeenCalledTimes(1);
 });
+
+it("compares a stale edit with the current place and resubmits only the reviewed field", async () => {
+  const input = { operation: "edit", detailField: "location", actionText: "South pier" } as const;
+  const stale: CoHostView = {
+    ...active,
+    request: { ...open.turn, baseVersion: "f".repeat(32), ...input },
+  };
+  const ui = await mount(page(stale));
+  const request = ui.host.querySelector('[aria-label="Last request"]');
+  expect(request?.textContent).toContain("NowNorth pier");
+  expect(request?.textContent).toContain("Your requestSouth pier");
+  expect(send).not.toHaveBeenCalled();
+  send.mockResolvedValue({ ...stale, waiting: true });
+  await click(button("Send again"));
+  expect(send).toHaveBeenCalledWith(stale, input, false);
+  await ui.render(page({ ...stale, event: { ...event, location: "South pier" } }));
+  expect(request?.textContent).toContain("This change is already in the event");
+  expect(request?.textContent).not.toContain("Send again");
+});
+
+it("requires a fresh confirmation to resubmit a stale cancellation and never sends an obsolete skipped date", async () => {
+  const stale: CoHostView = {
+    ...active,
+    duties: ["skip", "cancel"],
+    request: { ...open.turn, baseVersion: "f".repeat(32), operation: "cancel" },
+  };
+  const ui = await mount(page(stale));
+  send.mockResolvedValue({ ...stale, waiting: true });
+  await click(button("Send again"));
+  expect(send).not.toHaveBeenCalled();
+  const confirm = document.querySelector('[role="alertdialog"]');
+  expect(confirm?.textContent).toContain("whole event");
+  await click(button("Send to host"));
+  expect(send).toHaveBeenCalledWith(stale, { operation: "cancel" }, false);
+  await ui.render(
+    page({
+      ...stale,
+      request: {
+        ...open.turn,
+        baseVersion: "f".repeat(32),
+        operation: "skip",
+        actionDay: new Date("2020-04-14T00:00Z"),
+      },
+    }),
+  );
+  expect(ui.host.textContent).toContain("This request no longer fits the event");
+  expect(ui.host.textContent).not.toContain("Send again");
+  expect(send).toHaveBeenCalledTimes(1);
+});

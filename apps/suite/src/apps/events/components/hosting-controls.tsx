@@ -348,20 +348,24 @@ export function ActionValue({ data }: { data: HostingActionData }) {
 export function Difference({
   before,
   after,
+  beforeLabel = "Before",
+  afterLabel = "After",
 }: {
   before: HostingActionData;
   after: HostingActionData;
+  beforeLabel?: string;
+  afterLabel?: string;
 }) {
   return (
     <dl className="ev-host-diff">
       <div>
-        <dt>Before</dt>
+        <dt>{beforeLabel}</dt>
         <dd>
           <ActionValue data={before} />
         </dd>
       </div>
       <div>
-        <dt>After</dt>
+        <dt>{afterLabel}</dt>
         <dd>
           <ActionValue data={after} />
         </dd>

@@ -45,6 +45,8 @@ export const actionNames: Record<string, string> = {
   leave: "Remove co-host",
   decline: "Close invitation",
 };
+export const cancelRequest =
+  "Ask the host to cancel the whole event? If approved, replies close and all co-hosts lose access.";
 
 /** One visible change at a time. Only store fields the person changes.
  * No private event, guest directory or incoming proposal goes into a draft. */
@@ -176,7 +178,7 @@ export function Proposals({
               </p>
             </>
           ) : (
-            "Ask the host to cancel the whole event? If approved, replies close and all co-hosts lose access."
+            cancelRequest
           ),
         });
       } else void submit(input);

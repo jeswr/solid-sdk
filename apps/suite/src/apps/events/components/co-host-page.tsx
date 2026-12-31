@@ -2,6 +2,7 @@
 "use client";
 import {
   type CoHostView,
+  changeForReview,
   dayKey,
   HostingConflict,
   type Proposal,
@@ -21,6 +22,7 @@ import {
   accountLabel,
   Confirmation,
   CopyButton,
+  Difference,
   detailName,
   dutyName,
   EventFacts,
@@ -29,7 +31,7 @@ import {
   useWriting,
 } from "./hosting-controls";
 import type { HostingWorkspace } from "./hosting-workspace";
-import { Proposals } from "./proposals";
+import { cancelRequest, Proposals } from "./proposals";
 
 const result = { applied: "Applied", reviewed: "Reviewed", rejected: "Rejected" };
 const action: Record<string, string> = {
@@ -68,6 +70,25 @@ function AnswerList({ view }: { view: CoHostView }) {
   );
 }
 
+function compare(view: CoHostView) {
+  const { request, event } = view;
+  if (!request || view.waiting || !event || request.operation === "accept") return;
+  try {
+    const { before, after } = changeForReview(
+      event,
+      payload(request),
+      view.contact.webId,
+      new Date(),
+    );
+    if (request.operation === "edit") {
+      if (JSON.stringify(before) === JSON.stringify(after))
+        return { reason: "This change is already in the event." };
+      return { before, after };
+    }
+  } catch {
+    return { reason: "This request no longer fits the event. You can make a new one." };
+  }
+}
 function Latest({
   view,
   resubmit,
@@ -79,6 +100,7 @@ function Latest({
 }) {
   const { request, last } = view;
   const reviewed = last && request?.requestId === last.requestId;
+  const change = !reviewed ? compare(view) : undefined;
   return (
     <>
       {last && (
@@ -95,14 +117,26 @@ function Latest({
             {action[request.operation]}
             {"detailField" in request && ` · ${detailName[request.detailField]}`}
           </p>
-          {("startDate" in request ||
-            "actionDay" in request ||
-            "actionText" in request ||
-            "suggestedGuest" in request) && <ActionValue data={payload(request)} />}
+          {change?.before ? (
+            <Difference
+              before={change.before}
+              after={change.after}
+              beforeLabel="Now"
+              afterLabel="Your request"
+            />
+          ) : (
+            ("startDate" in request ||
+              "actionDay" in request ||
+              "actionText" in request ||
+              "suggestedGuest" in request) && <ActionValue data={payload(request)} />
+          )}
           {!view.waiting && (
             <>
-              <p>Your request is out of date. Check the latest details before sending again.</p>
-              {request.operation !== "accept" && (
+              <p>
+                {change?.reason ??
+                  "Your request is out of date. Check the latest details before sending again."}
+              </p>
+              {!change?.reason && view.event && request.operation !== "accept" && (
                 <Button
                   variant="outline"
                   disabled={blocked}
@@ -378,7 +412,20 @@ export function CoHostPage({
           <div className="ev-detail-grid ev-host-grid">
             <div className="ev-column">
               {view.event ? <EventFacts event={view.event} /> : <p>{moment(view.startDate)}</p>}
-              <Latest view={view} blocked={blocked} resubmit={(input) => void submit(input)} />
+              <Latest
+                view={view}
+                blocked={blocked}
+                resubmit={(input) => {
+                  if (input.operation === "cancel")
+                    setAsk({
+                      title: "Send to host",
+                      body: cancelRequest,
+                      danger: true,
+                      confirm: () => void submit(input),
+                    });
+                  else void submit(input);
+                }}
+              />
               {canWrite && view.event && (
                 <Proposals
                   event={view.event}
