@@ -104,10 +104,11 @@ it("sends no invitation without notifyAgents, and the invite step says to share 
 it("offers a SolidOS room and a direct link even when the private index is unavailable", async () => {
   const pod = createDemoPod({ root: ROOT });
   await mount(h(ChatProvider, { session: demo(pod), children: h(NewRoomPage) }));
-  const toggle = document.querySelector<HTMLInputElement>('[role="dialog"] input[type=checkbox]');
-  expect(toggle?.checked).toBe(false);
+  const toggle = document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-pressed]');
+  expect(toggle?.textContent).toBe("Use SolidOS chat");
+  expect(toggle?.getAttribute("aria-pressed")).toBe("false");
   await click(toggle as HTMLElement);
-  expect(toggle?.checked).toBe(true);
+  expect(toggle?.getAttribute("aria-pressed")).toBe("true");
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("unsigned");
   await fill(
     document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement,

@@ -871,3 +871,36 @@ it("finds days left unread between a thread's weeks and the loaded history", () 
     ),
   ).toBe(false);
 });
+
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+it("opens an old SolidOS thread from a recent reply and posts from the thread pane", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Orchard", members: [], solidOs: true });
+  const parent = await client.send(room.url, "An old tree", { at: new Date("2024-03-02") });
+  const reply = await client.send(room.url, "Blossom", { inReplyTo: parent.id });
+  const tree = (id: string) =>
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(RoomRoute, { reference: encodeRef(room.url), thread: encodeIdentifierRef(id) }),
+    });
+  const view = await mount(tree(reply.id));
+  await settle();
+  const pane = view.host.querySelector("aside.chat-thread") as HTMLElement;
+  expect(articles(pane)).toEqual([parent.id, reply.id]);
+  const field = pane.querySelector("textarea") as HTMLTextAreaElement;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field,
+      "Pears",
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await key(field, "Enter");
+  await settle();
+  const { messages } = await client.messages(room.url);
+  expect(messages.find((message) => message.content === "Pears")?.inReplyTo).toBe(parent.id);
+  await view.render(tree(parent.id.replace(room.url, ROOM)));
+  await settle();
+  expect(view.host.querySelector("aside")?.textContent).toContain("This thread link isn't valid.");
+});

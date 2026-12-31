@@ -20,6 +20,7 @@ import {
   toast,
   validatePersonEntry,
 } from "@jeswr/suite-ui";
+import { Square, SquareCheck } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { nameList } from "@/apps/events/lib/format";
@@ -407,16 +408,17 @@ function NewConversation({
                 </Button>
               )}
               <div>
-                <label className="chat-choice">
-                  <input
-                    type="checkbox"
-                    aria-describedby={`${id}-solidos-hint`}
-                    checked={solidOs}
-                    disabled={busy}
-                    onChange={(event) => setSolidOs(event.target.checked)}
-                  />
+                <Button
+                  type="button"
+                  variant="outline"
+                  aria-pressed={solidOs}
+                  aria-describedby={`${id}-solidos-hint`}
+                  disabled={busy}
+                  onClick={() => setSolidOs(!solidOs)}
+                >
+                  {solidOs ? <SquareCheck aria-hidden="true" /> : <Square aria-hidden="true" />}
                   Use SolidOS chat
-                </label>
+                </Button>
                 <p id={`${id}-solidos-hint`} className="chat-hint">
                   {solidOs
                     ? "Share the link yourself. People you add can read and post. Posts from Chat are unsigned."

@@ -51,7 +51,8 @@ import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { RequiresOnline } from "@/shell/sync/requires-online";
 import { classifyChatError, type Message, remoteRoom, roomTitle } from "../lib/client";
-import { messageResource, roomContainer } from "../lib/model";
+import { messageDay, messageResource, roomContainer } from "../lib/model";
+import { solidOsResource } from "../lib/model/long-chat";
 import { messagePreview, personLabel } from "../lib/text";
 import { threadRoots } from "../lib/timeline";
 import {
@@ -440,9 +441,8 @@ export function RoomView({
       // Opened from a reply, the message it answers names the day to read next (bounded).
       let target = thread;
       for (let hop = 0; hop < THREAD_HISTORY_HOPS; hop++) {
-        const day = /\/(\d{4})\/(\d{2})\/(\d{2})\.ttl#/.exec(target);
-        if (!day) break;
-        const since = new Date(Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3])));
+        const since = messageDay(target);
+        if (!since) break;
         try {
           const page = await client.messages(url, {
             since,
@@ -1062,7 +1062,8 @@ function RoomRouteContent({
   if (threadReference !== undefined) {
     try {
       thread = decodeIdentifierRef(threadReference);
-      messageResource(url, thread);
+      if (thread.includes("/chat.ttl#")) solidOsResource(url, thread);
+      else messageResource(url, thread);
     } catch {
       thread = null;
     }
