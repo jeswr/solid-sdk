@@ -41,21 +41,16 @@ The part `citations` checks that every clause named in any document exists, for 
 - The table of added requirements names the reliance layer beside three clauses. Only the clauses are
   linked.
 
-## Where the text and the recorded runs differ
+## Reading the evidence in document 50
 
-These need an editor's decision. The text is unchanged. The numbers are those of the traces now
-committed.
-
-- **ASI09, the approver's prompt.** The row says that events 154 and 222 of `mortgage-main` hold no
-  action digest. Both hold one now. The digest at 154 is also in the reply at 162 and in the balance
-  request sent at 173. The digest at 222 is also in the reply at 223 and in the acceptance sent at 232.
-  The row calls 223 and 232 the sharing, but the evidence is delivered at 246, with another digest. What
-  the row says about the prompt's text still holds.
-- **ASI07, the time window.** The row says that no cited event shows a refusal for a time window.
-  `mortgage-envelope-refusals--expired` and `mortgage-envelope-refusals--not-yet-valid` each show one, at
-  events 12 to 13, and could be cited.
-- **ASI08, spend.** The row says that no committed baseline trace holds a refusal for a spend limit.
-  That is still so. `pay-an-invoice--branch-2`, events 89 to 95, shows a payment over its limit that is
-  held while a person is asked, and could be cited.
-- **ASI10, who allowed what.** The row says "Partly" and names no event, although the section defines
-  that word by an event.
+- **ASI09, approval.** Follow `ans:sameActionAs` in `mortgage-main` from the prompt to the
+  reply to the message sent. Events 154, 162 and 173 cover the balance request. Events 222,
+  223 and 232 cover acceptance of the offer. Delivery at 246 carries a different digest.
+  The trace shows the prompts but cannot establish how the gate built them.
+- **ASI07, the time window.** Events 12 and 13 of `mortgage-envelope-refusals--expired` and
+  `mortgage-envelope-refusals--not-yet-valid` show the check and refusal on either side of the window.
+- **ASI08, spend.** In `pay-an-invoice--branch-2`, events 94 to 96 show the payment held for
+  approval when the amount exceeds a limit.
+- **ASI10, the decision record.** Events 222 and 223 of `mortgage-main` show who was asked
+  and who replied. Events 229 to 232 show the approval check, decision and acceptance sent.
+  Reproducing a verdict also takes the original inputs and rules.

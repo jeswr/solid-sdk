@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { describe, expect, it } from "vitest";
 import { openContext } from "../src/context.ts";
-import { FORMAL, SPECS } from "../src/names.ts";
+import { ANS, FORMAL, NS, SPECS } from "../src/names.ts";
 import citations from "../src/parts/citations.ts";
 import requirements from "../src/parts/requirements.ts";
 import { compareTraces, hasTraces } from "../src/requirements/check.ts";
@@ -35,10 +36,55 @@ describe("the tables of the requirements document", () => {
     expect(findings).toEqual([]);
   });
 
+  it("names at least one event for each claim marked Partly", () => {
+    const { data } = openContext();
+    const partial = data.getSubjects(`${ANS}evidenceStatus`, `${ANS}PartlyShown`, null);
+    expect(partial.length).toBeGreaterThan(0);
+    for (const claim of partial) {
+      expect(
+        data.getObjects(claim, `${ANS}evidenceEvent`, null).length,
+        claim.value,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it("links both approval prompts to their replies and the actions sent", () => {
+    const { data } = openContext();
+    const events = data.getObjects(`${NS}risk-claim/ASI09-1`, `${ANS}evidenceEvent`, null);
+    const ofKind = (kind: string) =>
+      events
+        .filter((event) => data.getObjects(event.value, `${ANS}eventKind`, null)[0]?.value === kind)
+        .map(({ value }) => value);
+    const targets = (ids: string[]) =>
+      ids
+        .map((id) => {
+          const links = data.getObjects(id, `${ANS}sameActionAs`, null);
+          expect(links, id).toHaveLength(1);
+          return links[0]?.value;
+        })
+        .sort();
+    const prompts = ofKind("ask-principal");
+    const replies = ofKind("principal-reply");
+    const messages = ofKind("message-out");
+    expect(prompts).toHaveLength(2);
+    expect(replies).toHaveLength(2);
+    expect(targets(prompts)).toEqual(replies.sort());
+    expect(messages).toHaveLength(3);
+    const actions = targets(replies);
+    expect(new Set(actions).size).toBe(2);
+    expect(messages).toEqual(expect.arrayContaining(actions));
+  });
+
   it.each([
     ["a clause in the text", TEXT, "CORE-D-6, CORE-IN-16", "CORE-IN-16", "clauses"],
     ["a clause in the RDF", RDF, "c:CORE-D-6, ", "", "clauses"],
-    ["a claim", TEXT, "The core holds no keys |", "The core holds few keys |", "no row prints"],
+    [
+      "a claim",
+      TEXT,
+      "The reference architecture keeps keys out of the core |",
+      "The reference architecture keeps a key in the core |",
+      "no row prints",
+    ],
     ["the name of a risk", TEXT, "| ASI10 Rogue agents", "| ASI10 Rogue", "no row prints"],
     [
       "the evidence word",
