@@ -295,7 +295,10 @@ function typeSet(node: TermWrapper): Set<string> {
  */
 export function newBlankNode({ dataset, factory }: TermWrapper): BlankNode {
   for (;;) {
-    const node = factory.blankNode();
+    // SolidOS uses the label verbatim as a SPARQL variable when editing a field.
+    // N3's default "n3-0" would be parsed as a subtraction.
+    const label = factory.blankNode().value.replace(/\W/g, "_");
+    const node = factory.blankNode(label);
     if (!dataset.match(node).size && !dataset.match(null, null, node).size) return node;
   }
 }

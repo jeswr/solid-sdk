@@ -29,6 +29,27 @@ const captured = (name: string, baseIRI: string) =>
   );
 
 describe("contacts-pane 4.1.0", () => {
+  it("uses blank node labels that rdflib can use as SPARQL variables on edit", async () => {
+    const card = {
+      name: "Robin Reed",
+      emails: ["robin@example.test"],
+      phones: ["+441132220002"],
+      addresses: [{ locality: "York" }],
+      webId: bob,
+    };
+    const turtle = await serializePerson(person, card, { solidOS: true });
+    // rdflib.js/src/update-manager.ts:242–247 adds a question mark to the label verbatim.
+    // CSS 7 rejected a locality change with "?n3-2" in the DELETE clause (HTTP 400).
+    const graph = await parseRdf(turtle, "text/turtle", { baseIRI: person });
+    const labels = new Set(
+      [...graph].flatMap(({ subject }) =>
+        subject.termType === "BlankNode" ? [subject.value] : [],
+      ),
+    );
+    expect(labels.size).toBe(4);
+    for (const label of labels) expect(label).toMatch(/^\w+$/);
+  });
+
   it("reads a named address, typed points, photo, WebID and document creation date", async () => {
     const graph = await captured("person", person);
     const card = new Contact(personSubject(person), graph, DataFactory);
