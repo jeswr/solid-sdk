@@ -260,6 +260,8 @@ the live grid.
   words. Someone replacing a previously saved cell does not turn its old value into a draft.
   Each tab keeps its own refused values in the workbook's device database. Two unsent
   values at one address can both appear. A copy only clears the records it includes.
+  If the owner restores a version, **View earlier copy** still shows both values,
+  separately from the restored workbook.
   A cell still being typed is finished locally after uploads stop. On reconnect, Sheets
   checks an offline edit before accepting another device's value at the same address.
 - A tab that never reached the file can appear as **Recovered sheet 1**. A log alone has
@@ -290,9 +292,9 @@ again. Once Write returns, **Keep a copy and edit here** saves the private work 
 reopening the shared file for fresh edits. Opening a shared workbook never gives permission
 to publish a refused edit. Each shared editor feeds its device mirror in one direction, so
 compaction cannot send another tab's edits. Copy cleanup checks the instance, the edits and
-the saved contents.
-Web Locks coordinate it with open editors and sign-out. A newer edit in another tab stays
-on the device. The owner's own workbook keeps its existing queue and retry behaviour.
+the saved contents. Web Locks coordinate it with open editors and sign-out. A newer edit in
+another tab stays on the device. The owner's workbook keeps its existing queue and retry
+behaviour.
 
 Anonymous views follow public revisions without consuming any account's pending edits.
 The demo session cannot grant access to another person's storage. A workbook without an

@@ -251,12 +251,25 @@ export async function earlierCopy(webId: string, workbook: string, instanceId: s
           await registry.get("activeMirror"),
         ];
       }));
-    const { deviceRows } = await import("./recovery");
-    const copies: string[] = [];
-    for (const name of new Set(listed.filter(earlier))) {
+    const { localCells } = await import("./recovery");
+    const stores = new Set(listed.filter(earlier));
+    // Retirement archives the Yjs document. The per-tab records stay in
+    // the original instance, even when only its archive is in the registry.
+    if (!names) {
+      for (const name of stores) {
+        if (!name.endsWith(suffix)) continue;
+        const source = name.slice(0, -suffix.length);
+        if (earlier(source)) stores.add(source);
+      }
+    }
+    const instances = new Map<string, Map<string, string>>();
+    for (const name of stores) {
+      const archived = name.endsWith(suffix);
+      const source = archived ? name.slice(0, -suffix.length) : name;
       // An unreadable copy must not hide the other ones.
-      const rows = await inspect(name, async (mirror) => {
-        if (!name.endsWith(suffix)) {
+      const entries = await inspect(name, async (mirror) => {
+        const { cells } = await cellCopies(mirror);
+        if (!archived) {
           // A viewer never prepares a new mirror. The old tab may have
           // stopped before archiving, leaving only its deltas and their base.
           const { coversUpdates, hasUnconfirmedLocalState } = await import("@jeswr/y-solid/local");
@@ -264,17 +277,26 @@ export async function earlierCopy(webId: string, workbook: string, instanceId: s
           if (base) {
             const { applyUpdate, encodeStateAsUpdate } = await import("yjs");
             const state = new Uint8Array(base);
-            if (coversUpdates(state, [encodeStateAsUpdate(mirror.doc)])) return [];
+            if (coversUpdates(state, [encodeStateAsUpdate(mirror.doc)])) return cells;
             applyUpdate(mirror.doc, state, mirror);
-          } else if (!(await hasUnconfirmedLocalState(mirror))) return [];
+          } else if (!(await hasUnconfirmedLocalState(mirror))) return cells;
         }
-        return deviceRows(mirror.doc);
+        return localCells(mirror.doc).concat(cells);
       }).catch(() => []);
-      if (rows.length)
-        copies.push(
-          rows.map(([sheet, cell, value]) => `${sheet} · ${cell}\n${value}`).join("\n\n"),
-        );
+      if (!entries.length) continue;
+      const rows = instances.get(source) ?? new Map<string, string>();
+      for (const {
+        client,
+        clock,
+        row: [sheet, cell, value],
+      } of entries) {
+        const id = `${client}:${clock}`;
+        // Prefer the original address over a generic name from the archive.
+        if (!archived || !rows.has(id)) rows.set(id, `${sheet} · ${cell}\n${value}`);
+      }
+      instances.set(source, rows);
     }
+    const copies = Array.from(instances.values(), (rows) => [...rows.values()].join("\n\n"));
     if (copies.length) {
       const text = copies
         .map((copy, index) => (copies.length === 1 ? copy : `Copy ${index + 1}\n\n${copy}`))

@@ -1434,7 +1434,11 @@ export function SheetEditor({ container }: { container: string }) {
           {viewOnly !== "own" && (
             <div className="sht-access-actions">
               {(viewOnly === "maybe-editor" || viewOnly === "unsent") && (
-                <Button size="sm" onClick={() => setDialog("account")}>
+                <Button
+                  size="sm"
+                  variant={keeping ? "outline" : "default"}
+                  onClick={() => setDialog("account")}
+                >
                   Open with your account
                 </Button>
               )}

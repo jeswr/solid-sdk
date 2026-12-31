@@ -147,6 +147,7 @@ it("says why a shared spreadsheet can't be edited, and what to do about it", () 
   // Work at risk interrupts: it is announced at once.
   view.rerender(notice("unsent"));
   expect(view.getByRole("alert").textContent).toContain("never received");
+  expect(view.getByRole("alert").textContent).toContain("stay on this device and won't be sent");
   view.rerender(notice("lost"));
   expect(screen.getByRole("alert").textContent).toContain("your latest changes aren't saved");
   view.rerender(notice("returning"));

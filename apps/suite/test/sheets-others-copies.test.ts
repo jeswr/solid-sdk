@@ -1167,6 +1167,52 @@ it.each([
   expect(here.writes).toEqual([]);
 });
 
+it.each([
+  true,
+  false,
+])("keeps both refused words at one address after a restore with database listing %s", async (enumerate) => {
+  const here = await shared();
+  const open = async () => {
+    const { service, opened } = await here.visit();
+    const log = await service.collaborate?.(opened.container, opened.snapshot, false, true);
+    if (!log) throw new Error("Expected an edit log");
+    return log;
+  };
+  const first = await open();
+  const second = await open();
+  here.access.writes = false;
+  for (const [writer, value] of [
+    [first, "Earlier words"],
+    [second, "Later words"],
+  ] as const) {
+    write(writer, value);
+    await expect(writer.flush()).rejects.toMatchObject({ status: 403 });
+    await writer.destroy().catch(() => {});
+  }
+  await here.alice.pod.fetch(here.layout, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...here.book.snapshot, id: crypto.randomUUID() }),
+  });
+  here.access.writes = true;
+  here.writes.length = 0;
+  if (!enumerate) vi.stubGlobal("indexedDB", { open: indexedDB.open.bind(indexedDB) });
+  const restored = await open();
+  try {
+    expect(restored.earlierCopy?.text.match(/(?:Earlier|Later) words/g)?.sort()).toEqual([
+      "Earlier words",
+      "Later words",
+    ]);
+    expect(restored.earlierCopy?.text).toContain("Data · A2\nEarlier words");
+    expect(restored.earlierCopy?.text).toContain("Data · A2\nLater words");
+    expect(shown(restored)).not.toContain("words");
+    expect(restored.unsent).toBe(false);
+  } finally {
+    await restored.destroy();
+  }
+  expect(here.writes.some((path) => path.includes(here.book.snapshot.id as string))).toBe(false);
+});
+
 it("keeps a marked refusal separate on every later opening of the same workbook", async () => {
   const here = await shared();
   const { service, opened } = await here.visit();

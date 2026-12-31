@@ -41,14 +41,15 @@ const plain = (value: unknown): value is Plain =>
 const numbered = (value: unknown) =>
   Object.entries(plain(value) ? value : {}).filter(([key]) => /^\d+$/.test(key));
 
-/** JSON with sorted keys; a field that is null, undefined or absent reads the same. */
-function canonical(value: unknown): string {
+/** A sparse grid treats a null cell as absent. In a resource or a setting
+ * from another version, null can itself be the saved value. */
+function canonical(value: unknown, keepNull = false): string {
   return (
     JSON.stringify(value, (_key, item) =>
       plain(item)
         ? Object.fromEntries(
             Object.keys(item)
-              .filter((key) => item[key] !== null && item[key] !== undefined)
+              .filter((key) => keepNull || item[key] !== null)
               .sort()
               .map((key) => [key, item[key]]),
           )
@@ -58,6 +59,7 @@ function canonical(value: unknown): string {
 }
 const same = (a: unknown, b: unknown) =>
   a === b || canonical(a ?? undefined) === canonical(b ?? undefined);
+const sameField = (a: unknown, b: unknown) => a === b || canonical(a, true) === canonical(b, true);
 
 /** The field that identifies the entries of a list such as rules or charts, if they have one. */
 function identityKey(...lists: unknown[][]): string | undefined {
@@ -95,8 +97,8 @@ class Merge {
 
   /** Whoever changed a value wins; when both did, this screen's value stays. */
   private three(base: unknown, mine: unknown, theirs: unknown): unknown {
-    if (same(mine, theirs) || same(theirs, base)) return mine;
-    if (same(mine, base)) return this.adopt(theirs);
+    if (sameField(mine, theirs) || sameField(theirs, base)) return mine;
+    if (sameField(mine, base)) return this.adopt(theirs);
     if (plain(mine) && plain(theirs)) return this.fields(plain(base) ? base : {}, mine, theirs);
     if (Array.isArray(mine) && Array.isArray(theirs)) {
       const before = Array.isArray(base) ? base : [];
@@ -172,7 +174,7 @@ class Merge {
       if (value === undefined) return [];
       // A scalar always comes from one side intact. Only a new object or
       // list needs encoding. Preserve the original spelling of anything else.
-      const untouched = [local, remote].find((entry) => same(value, parse(entry?.data)))?.data;
+      const untouched = [local, remote].find((entry) => sameField(value, parse(entry?.data)))?.data;
       return [{ ...extra, name, data: untouched ?? JSON.stringify(value) }];
     });
   }

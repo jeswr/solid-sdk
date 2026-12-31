@@ -401,3 +401,18 @@ it("keeps resource metadata and original text while merging independent edits", 
   expect(result.snapshot.resources).toEqual([{ ...fresh, data: edited.data }, imported, opaque]);
   expect(result.adopted).toBe(true);
 });
+
+it("retains explicit nulls from a newer file through an unrelated edit", () => {
+  const original = { name: "SETTINGS", data: '{"scale":1}' };
+  const changed = { ...original, data: '{ "scale": 1, "limit": null }', config: null };
+  const base = book({ resources: [original], options: { mode: "auto" } });
+  const newer = {
+    ...base,
+    resources: [changed, { name: "OTHER", data: "null" }],
+    options: { mode: "auto", limit: null },
+    emptySetting: null,
+  };
+  const result = merged(base, { ...base, ...withSheet({ name: "Notes" }) }, newer);
+  expect(result.snapshot).toEqual({ ...newer, ...withSheet({ name: "Notes" }) });
+  expect(result.adopted).toBe(true);
+});
