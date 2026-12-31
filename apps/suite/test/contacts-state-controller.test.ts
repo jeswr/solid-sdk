@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3 Astra
 import { DataFactory, Store } from "n3";
@@ -888,4 +889,22 @@ describe("Contacts people index names", () => {
     await controller.refresh();
     await vi.waitFor(() => expect(index(pod)).toContain("Renamed"));
   });
+});
+
+it("keeps using a private index on the card when preferences only name the public one", async () => {
+  const { controller, pod } = await controllerSetup();
+  const custom = `${ROOT}settings/custom.ttl`;
+  const prefs = `${ROOT}settings/prefs.ttl`;
+  pod.seed(
+    `${ROOT}profile/card`,
+    `<#me> <http://www.w3.org/ns/pim/space#preferencesFile> <${prefs}>;
+      <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${custom}#local>.`,
+  );
+  pod.seed(prefs, `<${WEBID}> <http://www.w3.org/ns/solid/terms#publicTypeIndex> <public.ttl>.`);
+  pod.seed(custom, pod.files.get(INDEX)?.body as string);
+  pod.files.delete(INDEX);
+  await controller.refresh();
+  expect(controller.getSnapshot().data.flat).toHaveLength(1);
+  expect(pod.requests.some(({ url }) => url === custom)).toBe(true);
+  expect(pod.writes).toEqual([]);
 });

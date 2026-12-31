@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
@@ -103,7 +104,7 @@ import {
   withMember,
 } from "./outbox";
 import { ContactPhotos, readPicture } from "./photos";
-import { ensureBook, listBook, optionalDocument, pointer } from "./recovery";
+import { ensureBook, listBook, optionalDocument, pointer, privateIndexFor } from "./recovery";
 
 /**
  * A delete queued on this device (offline, or behind other queued changes): `undo` takes it out
@@ -585,9 +586,8 @@ export class ContactsController {
       this.webId,
       "http://www.w3.org/ns/pim/space#preferencesFile",
     );
-    const linking = preferences ? await optionalDocument(() => read(preferences)) : profile;
-    const index =
-      linking && pointer(linking, this.webId, "http://www.w3.org/ns/solid/terms#privateTypeIndex");
+    const linking = preferences ? await optionalDocument(() => read(preferences)) : undefined;
+    const index = privateIndexFor(this.webId, profile, linking);
     this.indexUrl = this.model.transport.url(index ?? this.indexUrl);
     // The first book found opens while discovery looks for the rest.
     let opening: Opening | undefined;

@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { solidOsInstances } from "@jeswr/pod-type-index";
 import {
   DatasetWrapper,
   NamedNodeAs,
@@ -61,6 +63,16 @@ export class TypeIndexDataset extends DatasetWrapper {
   get registrations(): Iterable<TypeRegistration> {
     return this.instancesOf(`${SOLID}TypeRegistration`, TypeRegistration);
   }
+
+  /** Include the untyped link made by the address book's Sharing checkbox. */
+  entries(url: string): TypeRegistration[] {
+    return [
+      ...this.registrations,
+      ...solidOsInstances(this, url).map(
+        ({ subject }) => new TypeRegistration(subject, this, DataFactory),
+      ),
+    ];
+  }
 }
 
 /** Register into an existing, caller-selected index, preserving every other registration. */
@@ -69,10 +81,19 @@ export async function registerAddressBook(
   indexUrl: string,
   confirmed?: (url: string) => void,
   bookUrl = model.bookUrl,
+  folderExists?: (url: string) => Promise<boolean>,
 ): Promise<void> {
   const snapshot = await model.transport.read(indexUrl, (dataset) => dataset);
   const dataset = new Store([...snapshot.dataset]);
-  const registrations = [...new TypeIndexDataset(dataset, DataFactory).registrations];
+  const types = SetFrom.subjectPredicate(
+    new TermWrapper(snapshot.url, dataset, DataFactory),
+    RDF_TYPE,
+    NamedNodeAs.string,
+    NamedNodeFrom.string,
+  );
+  if (types.has(`${SOLID}ListedDocument`))
+    throw new Error("Contacts cannot add a private address book to a public index.");
+  const registrations = new TypeIndexDataset(dataset, DataFactory).entries(snapshot.url);
   const locations = [
     { classIri: BOOK_CLASS, instance: `${bookUrl}#this`, container: undefined },
     {
@@ -96,6 +117,7 @@ export async function registerAddressBook(
       )
     )
       continue;
+    if (location.container && folderExists && !(await folderExists(location.container))) continue;
     const entry = new TypeRegistration(
       `${snapshot.url}#contacts-${crypto.randomUUID()}-${i}`,
       dataset,
@@ -205,7 +227,7 @@ export async function discoverContacts(
       flat.set(contact.id, { id: contact.id, data: contactData(contact) });
     }
   };
-  const listed = [...index.data.registrations];
+  const listed = index.data.entries(index.url);
   const forBooks = listed.filter(({ classes }) => classes.has(BOOK_CLASS));
   // Address books first: a folder of many contacts must not use up the limit before they are found.
   const registrations = [

@@ -1,16 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { buildAddressBook } from "@jeswr/solid-task-model/contacts";
-import {
-  NamedNodeAs,
-  NamedNodeFrom,
-  OptionalAs,
-  OptionalFrom,
-  SetFrom,
-  TermWrapper,
-} from "@rdfjs/wrapper";
+import { isAuxiliaryResource } from "@jeswr/storage-client";
+import { NamedNodeAs, NamedNodeFrom, OptionalAs, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import type { ContactsModel } from "../lib/model/book";
+import { documentUrl } from "../lib/model/data";
 import { registerAddressBook } from "../lib/model/discovery";
 import { absentOr as optionalDocument } from "../lib/model/intent";
 import { replacement, retryConflicts, type Snapshot } from "../lib/model/transport";
@@ -19,6 +15,7 @@ export { absentOr as optionalDocument } from "../lib/model/intent";
 
 const PREFERENCES = "http://www.w3.org/ns/pim/space#preferencesFile";
 const PRIVATE_INDEX = "http://www.w3.org/ns/solid/terms#privateTypeIndex";
+const PUBLIC_INDEX = "http://www.w3.org/ns/solid/terms#publicTypeIndex";
 
 /**
  * Make the address book unless there is one, without replacing any existing data. Its lists come
@@ -60,17 +57,45 @@ export function ensureBook(
 export function listBook(model: ContactsModel, webId: string, bookUrl: string): Promise<string> {
   return retryConflicts(async () => {
     const index = await ensurePrivateIndex(model, webId);
-    await registerAddressBook(model, index, undefined, bookUrl);
+    // A new book has people.ttl and groups.ttl before it has the folders. SolidOS
+    // loads every advertised folder before showing any of the owner's links.
+    await registerAddressBook(model, index, undefined, bookUrl, async (folder) => {
+      const response = await model.transport.fetch(model.transport.url(folder), {
+        redirect: "error",
+      });
+      void response.body?.cancel();
+      return response.ok;
+    });
     return index;
   });
 }
 
-export function pointer(snapshot: Snapshot<unknown>, webId: string, predicate: string) {
-  return OptionalFrom.subjectPredicate(
+function pointers(snapshot: Snapshot<unknown>, webId: string, predicate: string) {
+  const values = SetFrom.subjectPredicate(
     new TermWrapper(webId, snapshot.dataset, DataFactory),
     predicate,
     NamedNodeAs.string,
+    NamedNodeFrom.string,
   );
+  return [...new Set([...values].map(documentUrl))];
+}
+
+export function pointer(snapshot: Snapshot<unknown>, webId: string, predicate: string) {
+  const links = pointers(snapshot, webId, predicate);
+  if (links.length > 1) throw new Error("Your profile lists conflicting settings.");
+  return links[0];
+}
+
+export function privateIndexFor(
+  webId: string,
+  profile: Snapshot<unknown>,
+  preferences: Snapshot<unknown> | undefined,
+) {
+  const direct = pointer(profile, webId, PRIVATE_INDEX);
+  const linked = preferences && pointer(preferences, webId, PRIVATE_INDEX);
+  if (linked && direct && linked !== direct)
+    throw new Error("Your profile lists two private indexes.");
+  return linked ?? direct;
 }
 
 /** Bootstrap and link a private index through preferences, retaining legacy profile pointers. */
@@ -79,12 +104,24 @@ export async function ensurePrivateIndex(model: ContactsModel, webId: string): P
   const profile = await read(webId);
   const preferences = pointer(profile, webId, PREFERENCES);
   const prefsUrl = model.transport.url(preferences ?? "settings/prefs.ttl");
+  if (prefsUrl === profile.url || isAuxiliaryResource(prefsUrl))
+    throw new Error("Contacts cannot use this preferences file.");
   const prefs = await optionalDocument(() => read(prefsUrl));
   const indexUrl = model.transport.url(
-    (prefs && pointer(prefs, webId, PRIVATE_INDEX)) ??
-      pointer(profile, webId, PRIVATE_INDEX) ??
-      "settings/privateTypeIndex.ttl",
+    privateIndexFor(webId, profile, prefs) ?? "settings/privateTypeIndex.ttl",
   );
+  const listed = new Set([
+    ...pointers(profile, webId, PUBLIC_INDEX),
+    ...(prefs ? pointers(prefs, webId, PUBLIC_INDEX) : []),
+  ]);
+  if (
+    listed.has(indexUrl) ||
+    listed.has(prefsUrl) ||
+    indexUrl === prefsUrl ||
+    indexUrl === profile.url ||
+    isAuxiliaryResource(indexUrl)
+  )
+    throw new Error("Contacts cannot use this private index.");
   if (!(await optionalDocument(() => read(indexUrl)))) {
     const dataset = new Store();
     const types = SetFrom.subjectPredicate(

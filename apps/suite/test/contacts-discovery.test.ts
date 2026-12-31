@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { DataFactory } from "n3";
 import { describe, expect, test, vi } from "vitest";
@@ -385,4 +386,31 @@ test("deduplicates subjects repeated in distinct source documents", async () => 
     flat: [{ id: `${PM}#it` }],
     incomplete: false,
   });
+});
+
+// mashlib 3.1.2, contacts-pane 4.1.0, Sharing > private link.
+test("opens a SolidOS address book and leaves its untyped registration in place", async () => {
+  const { model, pod } = await setup();
+  const checkbox = `${INDEX}#id1798673286181`;
+  pod.seed(
+    INDEX,
+    `${prefixes} <> a solid:TypeIndex, solid:UnlistedDocument.
+     <${checkbox}> solid:forClass vcard:AddressBook; solid:instance <${BOOK}#this>.`,
+  );
+  const before = await model.transport.read(INDEX, (dataset) => dataset);
+  expect((await discoverContacts(model, INDEX)).books).toEqual([`${BOOK}#this`]);
+  await registerAddressBook(model, INDEX);
+  const after = await model.transport.read(INDEX, (dataset) => dataset);
+  for (const quad of before.dataset) expect(after.dataset.has(quad)).toBe(true);
+  expect(after.dataset.match(DataFactory.namedNode(checkbox)).size).toBe(2);
+  expect(after.dataset.match(null, null, DataFactory.namedNode(BOOK_CLASS)).size).toBe(1);
+  await registerAddressBook(model, INDEX);
+  expect(pod.writes).toHaveLength(1);
+});
+
+test("never registers the address book in a listed document", async () => {
+  const { model, pod } = await setup();
+  pod.seed(INDEX, `${prefixes} <> a solid:TypeIndex, solid:ListedDocument.`);
+  await expect(registerAddressBook(model, INDEX)).rejects.toThrow();
+  expect(pod.writes).toHaveLength(0);
 });

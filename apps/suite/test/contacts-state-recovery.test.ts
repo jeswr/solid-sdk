@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import { ContactsModel } from "../src/apps/contacts/lib/model";
@@ -166,4 +167,68 @@ describe("Contacts private Type Index bootstrap", () => {
     expect(pod.requests.some((r) => r.url.includes("evil.example"))).toBe(false);
     expect(pod.writes).toEqual([]);
   });
+});
+
+it.each([
+  ["a public fallback", `<#me> solid:publicTypeIndex <${INDEX}#public>.`, ""],
+  ["public preferences", `<#me> solid:publicTypeIndex <${PREFS}>.`, ""],
+  ["one file for both indexes", "", `<${WEBID}> solid:publicTypeIndex <${INDEX}>.`],
+  [
+    "two private indexes",
+    `<#me> solid:privateTypeIndex <${ROOT}old.ttl>.`,
+    `<${WEBID}> solid:privateTypeIndex <${INDEX}>.`,
+  ],
+  ["the card as private index", `<#me> solid:privateTypeIndex <${WEBID}>.`, ""],
+  ["preferences as private index", `<#me> solid:privateTypeIndex <${PREFS}>.`, ""],
+  ["an access rule as private index", `<#me> solid:privateTypeIndex <${INDEX}.acl>.`, ""],
+])("refuses to register contacts with %s", async (_, card, settings) => {
+  const pod = new MemoryPod();
+  const model = new ContactsModel(pod.fetch, ROOT);
+  pod.seed(PROFILE, `${PIM} ${SOLID} <#me> pim:preferencesFile <${PREFS}>. ${card}`);
+  pod.seed(PREFS, `${SOLID} ${settings}`);
+  await expect(listBook(model, WEBID, BOOK)).rejects.toThrow();
+  expect(pod.writes).toEqual([]);
+});
+
+it.each([
+  [`<${WEBID}>`],
+  [`<${PREFS}>, <${ROOT}other.ttl>`],
+  [`<${PREFS}.acl>`],
+])("does not put a private index pointer in %s", async (files) => {
+  const pod = new MemoryPod();
+  const model = new ContactsModel(pod.fetch, ROOT);
+  pod.seed(PROFILE, `${PIM} <#me> pim:preferencesFile ${files}.`);
+  await expect(ensurePrivateIndex(model, WEBID)).rejects.toThrow();
+  expect(pod.writes).toEqual([]);
+});
+
+it("leaves both forms of the same private link and their fragments intact", async () => {
+  const pod = new MemoryPod();
+  const model = new ContactsModel(pod.fetch, ROOT);
+  pod.seed(
+    PROFILE,
+    `${PIM} ${SOLID} <#me> pim:preferencesFile <${PREFS}#prefs>; solid:privateTypeIndex <${INDEX}>.`,
+  );
+  pod.seed(PREFS, `${SOLID} <${WEBID}> solid:privateTypeIndex <${INDEX}#private>, <${INDEX}>.`);
+  pod.seed(INDEX, `${SOLID} <> a solid:TypeIndex.`);
+  expect(await ensurePrivateIndex(model, WEBID)).toBe(INDEX);
+  expect(pod.writes).toEqual([]);
+});
+
+it.each([
+  false,
+  true,
+])("lists only folders that exist when people is present: %s", async (people) => {
+  const pod = new MemoryPod();
+  const model = new ContactsModel(pod.fetch, ROOT);
+  pod.seed(PROFILE, "");
+  await ensureBook(model, WEBID);
+  const folder = `${ROOT}contacts/people/`;
+  if (people) pod.seed(folder, "<> a <http://www.w3.org/ns/ldp#BasicContainer>.");
+  await listBook(model, WEBID, BOOK);
+  const body = pod.files.get(INDEX)?.body;
+  expect(body).toContain(`${BOOK}#this`);
+  // Solid-logic 6.2.0 tries every instanceContainer. A single 404 hides the entire list.
+  expect(body).not.toContain(`${ROOT}contacts/groups/`);
+  expect(body?.includes(folder)).toBe(people);
 });
