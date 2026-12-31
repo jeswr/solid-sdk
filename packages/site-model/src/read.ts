@@ -77,7 +77,11 @@ class Reader {
     const entity = siteModel.manifest.entities.find((e) => e.name === name);
     const fields = entity && "fields" in entity ? (entity.fields ?? []) : [];
     for (const { name: field, predicate } of fields) {
-      const stated = this.dataset.countQuads(subject, DataFactory.namedNode(predicate), null, null);
+      // The same value in two graphs is one value.
+      const stated = this.dataset
+        .getObjects(subject, DataFactory.namedNode(predicate), null)
+        // A description in another form is only a text for people, so it is left out.
+        .filter((o) => !(field === "description" && o.termType === "Literal" && o.language)).length;
       const value = (data as Record<string, unknown>)[field];
       const used = Array.isArray(value) ? value.length : value === undefined ? 0 : 1;
       if (used < stated)

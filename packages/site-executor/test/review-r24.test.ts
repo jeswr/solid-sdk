@@ -2,7 +2,7 @@
 // Regression tests for the rule that says which session a request is sent in, and for the
 // evidence that an answer can give. Unclear cases are refused.
 import type { Extraction, Operation, Parameter, SiteModel } from "@jeswr/site-model";
-import { parseActionRequest } from "@jeswr/site-model";
+import { parseActionRequest, readSiteModel, writeSiteModel } from "@jeswr/site-model";
 import { describe, expect, it, vi } from "vitest";
 import {
   type Cookie,
@@ -349,16 +349,22 @@ describe("a checked update", () => {
       changes: [{ input: "name", property: `${S}name` }],
     },
   };
-  const run = async (answer: () => Response, set?: string) => {
+  const run = async (
+    answer: () => Response,
+    set?: string,
+    options: Pick<ExecutorOptions, "model" | "writeResponses"> = {
+      model: model([update, read, login]),
+      writeResponses: { [update.id]: policy },
+    },
+  ) => {
     let saved = false;
     let posts = 0;
     const sessions = new InMemorySessions();
     sessions.set(O, undefined, { cookies: [cookie("sid", "one")] });
     const executor = createExecutor({
-      model: model([update, read, login]),
+      ...options,
       sessions,
       gate: allow,
-      writeResponses: { [update.id]: policy },
       fetch: async (url, init) => {
         const { pathname } = new URL(String(url));
         if (init?.method === "POST") {
@@ -385,6 +391,28 @@ describe("a checked update", () => {
 
   it("is not sent when the check itself changes the session", async () => {
     expect((await run(saved, "sid=two; Path=/; Secure")).posts).toBe(0);
+  });
+
+  it.each<[string, Operation[]]>([
+    ["is missing", []],
+    ["is a write", [{ ...read, effect: "reversible-write" }]],
+    ["learned no fields", [{ ...read, extraction: undefined }]],
+  ])("is not sent when the declared check %s", async (_name, reads) => {
+    const usable = await run(saved);
+    expect(usable.posts).toBe(1);
+    // The policy comes from the host, or from the stored model.
+    const stored = readSiteModel(
+      await writeSiteModel(model([{ ...update, writeResponse: policy }, read, login])),
+    );
+    stored.operations = [...stored.operations.filter((op) => op.id !== read.id), ...reads];
+    for (const options of [
+      { model: model([update, ...reads, login]), writeResponses: { [update.id]: policy } },
+      { model: stored },
+    ]) {
+      const result = await run(saved, undefined, options);
+      expect(result.posts).toBe(0);
+      expect(result.status).not.toBe("completed");
+    }
   });
 
   it.each<[string, () => Response, string]>([
