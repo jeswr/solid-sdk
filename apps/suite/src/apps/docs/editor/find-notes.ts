@@ -1,9 +1,11 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import type { Node } from "@tiptap/pm/model";
 import { Transform } from "@tiptap/pm/transform";
 import type { Editor } from "@tiptap/react";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { noteDocument, noteSchema, readNote, writeNote } from "../lib/editor/footnotes";
+import { suggestionKey } from "../lib/editor/suggestions";
 import { type FindMatch, findMatches } from "../lib/find";
 import { footnoteKey, footnoteStorage } from "./footnotes";
 
@@ -17,17 +19,44 @@ const noteNode = (editor: Editor, id: string): Node | undefined => {
   return content ? noteSchema.nodeFromJSON(noteDocument(content)) : undefined;
 };
 
+/** A short passage to identify a result while the focus stays in the search controls. */
+export function matchContext(editor: Editor, match: FindMatch & { note?: string }) {
+  const { from, to, note } = match;
+  const doc = note ? noteNode(editor, note) : editor.state.doc;
+  if (!doc || to > doc.content.size) return "";
+  if (match.linked) return `Linked item. ${doc.nodeAt(from)?.attrs.label ?? ""}`;
+  const { parent, parentOffset } = doc.resolve(from);
+  const start = Math.max(0, parentOffset - 45);
+  const end = Math.min(parent.content.size, parentOffset + to - from + 45);
+  const words = parent.textBetween(start, end, " ", " ").trim();
+  if (note) {
+    const labels = footnoteKey.getState(editor.state)?.labels;
+    const number = [...(labels?.keys() ?? [])].indexOf(note) + 1;
+    return `Footnote ${number}. ${words}`;
+  }
+  return match.suggested ? `Suggestion. ${words}` : words;
+}
+
 /** The matches in the footnotes, in the order of their signs. */
-export function findInNotes(editor: Editor, query: string, matchCase: boolean): NoteMatch[] {
+export function findInNotes(
+  editor: Editor,
+  query: string,
+  matchCase: boolean,
+  wholeWords = false,
+): NoteMatch[] {
   const signs = footnoteKey.getState(editor.state)?.signs ?? [];
   return [...new Set(signs.map(({ id }) => id))].flatMap((note) => {
     const node = query && noteNode(editor, note);
-    return node ? findMatches(node, query, matchCase).map((match) => ({ ...match, note })) : [];
+    return node
+      ? findMatches(node, query, matchCase, wholeWords).map((match) => ({ ...match, note }))
+      : [];
   });
 }
 
 /** Undone with the text, as one step. */
 export function replaceInNotes(editor: Editor, matches: readonly NoteMatch[], words: string) {
+  // Note fragments cannot represent proposed changes.
+  if (!editor.isEditable || suggestionKey.getState(editor.state)?.enabled) return;
   const { document } = footnoteStorage(editor);
   document?.transact(() => {
     for (const id of new Set(matches.map(({ note }) => note))) {
@@ -45,6 +74,10 @@ export function replaceInNotes(editor: Editor, matches: readonly NoteMatch[], wo
 
 const ALL = "docs-find-note";
 const ACTIVE = "docs-find-note-active";
+export function activeNoteRange(): Range | undefined {
+  const range = globalThis.CSS?.highlights?.get(ACTIVE)?.values().next().value;
+  return range instanceof Range ? range : undefined;
+}
 /** Marks the matches where the notes are shown, in browsers that can mark text from outside. */
 export function showInNotes(
   editor: Editor,

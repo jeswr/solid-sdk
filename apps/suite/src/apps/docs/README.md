@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 
 # Docs
 
@@ -28,6 +29,21 @@ On WAC storage with a comments folder, the owner can give a person the Commenter
 role. This grants read access and lets them add comments. It gives them no write
 access to the document or its update log. See the
 [sharing rules](../drive/lib/sharing/README.md) for how existing grants are checked.
+
+## Finding and replacing words
+
+Press Ctrl+F or Ctrl+H to search the document and then its footnotes. On a
+Mac use Command+F. Selected words fill in the search. Enter goes to the next
+match, Shift+Enter goes back and Escape returns to the text. The controls
+stay in view. Match case and Whole words work together. Whole words uses
+the browser's word boundaries where available, including across formatting.
+
+In the Replace box, Enter changes one match. Replace all makes one change
+to undo, including any footnotes. Linked item names and text awaiting review
+are searchable and stay as written. In Suggesting mode, replacements become
+suggestions in the body. Footnotes cannot record suggestions, so they stay
+as written. If the text or notes change during a search, use Check matches
+or move to a match to check the new results before replacing anything.
 
 ## Pages and footnotes
 

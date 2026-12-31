@@ -1191,7 +1191,12 @@ function HydratedEditor({
         <div className="docs-editing-controls" inert={moving}>
           {!runtime.readOnly && !history && toolbar}
           {find && editor && !history && (
-            <FindBar editor={editor} close={() => setFind(false)} inputRef={findRef} />
+            <FindBar
+              editor={editor}
+              documentSearch
+              close={() => setFind(false)}
+              inputRef={findRef}
+            />
           )}
         </div>
         <div className="docs-writing-area" inert={moving}>

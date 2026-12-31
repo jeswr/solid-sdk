@@ -492,7 +492,7 @@
 }
 .docs-outline-show {
   position: sticky;
-  top: 88px;
+  top: calc(88px + var(--docs-find-height, 0px));
   align-self: flex-start;
   flex: none;
   width: 0;
@@ -504,9 +504,9 @@
   width: 240px;
   flex: none;
   position: sticky;
-  top: 80px;
+  top: calc(80px + var(--docs-find-height, 0px));
   align-self: flex-start;
-  max-height: calc(100dvh - var(--music-bar-h, 0px) - 150px);
+  max-height: calc(100dvh - var(--music-bar-h, 0px) - 150px - var(--docs-find-height, 0px));
   overflow-y: auto;
 }
 .docs-account {
@@ -1629,23 +1629,124 @@
 .docs-find-bar input[data-slot] {
   width: 140px;
 }
+/* Keep the controls with the text as the reader moves through the document. */
+.docs-editor-shell .docs-find-bar {
+  position: sticky;
+  top: 32px;
+  z-index: 9;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 20px;
+  padding: 8px 16px;
+  box-shadow: var(--shadow-1);
+}
+.docs-editor-shell .docs-toolbar ~ .docs-find-bar {
+  top: 76px;
+}
+.docs-find-row,
+.docs-find-options {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.docs-find-row input[data-slot] {
+  min-width: 0;
+  width: 100%;
+  flex: 1;
+  margin-inline-end: 6px;
+}
+.docs-find-row button[data-slot] {
+  flex: none;
+}
+.docs-find-options {
+  gap: 16px;
+}
+.docs-find-options label {
+  cursor: pointer;
+}
+.docs-editor-shell .docs-find-bar > button:last-child {
+  grid-column: -2;
+  grid-row: 1;
+}
+.docs-editor-shell .docs-find-note {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+}
+.docs-editor-shell .docs-find-note button {
+  color: var(--primary);
+}
+.docs-editor-shell .docs-find-row button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+@media (max-width: 1023px) {
+  .docs-editor-shell .docs-find-bar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px 12px;
+    padding: 8px 12px;
+  }
+  .docs-find-row + .docs-find-options + .docs-find-row {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 767px) {
+  .docs-editor-shell .docs-find-bar,
+  .docs-editor-shell .docs-toolbar ~ .docs-find-bar {
+    top: 0;
+  }
+}
+@media (max-width: 639px) {
+  .docs-editor-shell .docs-find-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 4px;
+    padding: 6px 10px 8px;
+  }
+  .docs-find-options {
+    grid-column: 1 / -1;
+  }
+  .docs-find-row {
+    gap: 4px;
+  }
+  .docs-find-row input[data-slot] {
+    font-size: 16px;
+    padding-inline: 8px;
+  }
+  .docs-find-row button[data-slot] {
+    padding-inline: 8px;
+  }
+  .docs-editor-shell .docs-find-bar :is(input[data-slot], button[data-slot]) {
+    min-height: 40px;
+  }
+  .docs-editor-shell .docs-find-bar button[aria-label] {
+    min-width: 40px;
+  }
+}
 .docs-find-count {
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .docs-find-match {
   background: var(--primary-soft);
 }
 .docs-find-active {
-  background: var(--primary-soft);
-  outline: 2px solid var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-radius: 2px;
+  outline: 1px solid var(--primary);
 }
 ::highlight(docs-find-note) {
   background-color: var(--primary-soft);
 }
 ::highlight(docs-find-note-active) {
-  background-color: var(--primary-soft);
-  text-decoration: underline 2px var(--primary);
+  background-color: var(--primary);
+  color: var(--primary-foreground);
 }
 .docs-find-note {
   color: var(--foreground-muted);
@@ -2076,6 +2177,20 @@
   .docs-view-only {
     display: none;
   }
+  .docs-editor-shell .docs-find-bar {
+    display: none;
+  }
+  .docs-page :is(.docs-find-match, .docs-find-active) {
+    background: transparent;
+    color: inherit;
+    outline: 0;
+  }
+  ::highlight(docs-find-note),
+  ::highlight(docs-find-note-active) {
+    background-color: transparent;
+    color: inherit;
+    text-decoration: none;
+  }
   .docs-page-wrap {
     container-type: normal;
     display: block;
@@ -2463,9 +2578,9 @@
   flex: none;
   padding: 16px;
   position: sticky;
-  top: 84px;
+  top: calc(84px + var(--docs-find-height, 0px));
   align-self: flex-start;
-  height: calc(100dvh - var(--music-bar-h, 0px) - 140px);
+  height: calc(100dvh - var(--music-bar-h, 0px) - 140px - var(--docs-find-height, 0px));
   overflow-y: auto;
   background: var(--surface);
   border-inline-start: 1px solid var(--border);
