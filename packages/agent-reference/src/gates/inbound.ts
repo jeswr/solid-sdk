@@ -92,11 +92,11 @@ import {
   declaredSender,
   documentConfiguration,
   isMessagePacket,
-  messageJwsVersion,
   messageProofOptions,
   messageProofReplayDigest,
   nativeDocumentLimits,
   packetDocumentDigest,
+  sealsAsCompactJws,
   verifyMessagePacket,
 } from "../wire/message-packet.js";
 import {
@@ -1262,7 +1262,7 @@ export class InboundGate {
     if (unsupported && (!signedBy || sender.actor !== signedBy.subject))
       return fail("unsupported-configuration", unsupported);
     if (signedBy) {
-      if (!graphMessage && messageJwsVersion(msg.configuration, this.deps.gate) !== "0.1")
+      if (!graphMessage && !sealsAsCompactJws(msg.configuration, this.deps.gate))
         return fail("configuration-mismatch", "configuration requires a signed JSON-LD document");
       if (sender.actor !== signedBy.subject) {
         return fail(
