@@ -310,8 +310,18 @@ describe("both worlds treat the same steps the same way", () => {
   it("counts no record that a closed listener never got", async () => {
     const world = await GatedWorld.open("none");
     try {
-      await world["party"]("north-bank").listener?.close();
+      const binding = bindingOf(world, "sam");
+      const real = binding.send.bind(binding);
+      let withRecords = 0;
+      vi.spyOn(binding, "send").mockImplementation(async (out) => {
+        if (out.message.evidence?.length) {
+          withRecords++;
+          await world["party"]("north-bank").listener?.close();
+        }
+        return real(out);
+      });
       expect((await world.share("north-bank", ["payroll", "deposit"])).status).not.toBe("sent");
+      expect(withRecords).toBe(1);
       expect(world.outcome().records).toEqual([]);
       expect(world.problems()).not.toEqual([]);
     } finally {
