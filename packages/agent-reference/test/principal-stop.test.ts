@@ -865,3 +865,48 @@ it("applies a stop when its turn comes, also to a question that ends meanwhile",
     { action: "stop", at: f.now().toISOString() },
   ]);
 });
+
+it.each([
+  ["stop", false],
+  ["stop", true],
+  ["resume", false],
+  ["resume", true],
+] as const)("dates a stop that a later %s finishes from that instruction (saved time: %s)", async (by, saved) => {
+  const f = await controlsFixture(true, false);
+  const make = () => f.make({ recordPolicy: { period: "P30D" } });
+  const runtime = await make();
+  expect((await f.start(runtime)).pendingApproval).toBeDefined();
+  f.advance(30 * 86_400_000 - 60_000);
+  const arrived = f.now().toISOString();
+  const stop = await f.instruction("stop", 1);
+  // Only the save before the stop is finished is kept.
+  vi.spyOn(
+    runtime as unknown as { cancelApprovals(): void },
+    "cancelApprovals",
+  ).mockImplementationOnce(() => {
+    throw new Error("Fictional failure");
+  });
+  await expect(runtime.stop(stop)).rejects.toThrow("Fictional failure");
+  vi.restoreAllMocks();
+  if (saved) {
+    // An earlier version saved the time also without trust roots.
+    const state = f.store.load();
+    const key = "_unfinishedStop";
+    state.domain[key] = { ...(state.domain[key] as object), at: arrived };
+    f.store.save(state);
+  }
+  f.advance(60_000);
+  const reopened = await make();
+  const result =
+    by === "stop"
+      ? await reopened.stop(stop)
+      : await reopened.resume(await f.instruction("resume", 2));
+  expect(result).toMatchObject({ disposition: "local" });
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter(({ type }) => type === "question-dropped")).toMatchObject([
+    { reason: "expired" },
+  ]);
+  expect(
+    rows.filter(({ type, action }) => type === "principal-instruction" && action === "stop"),
+  ).toMatchObject([{ at: f.now().toISOString() }]);
+});

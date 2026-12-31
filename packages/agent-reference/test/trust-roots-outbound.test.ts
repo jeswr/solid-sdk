@@ -540,18 +540,33 @@ describe("outbound trust roots", () => {
     expect((await f.approve()).outbound).toHaveLength(1);
   });
 
-  const stop = (f: Awaited<ReturnType<typeof fixture>>) =>
+  const stop = (
+    f: Awaited<ReturnType<typeof fixture>>,
+    action: "stop" | "resume" = "stop",
+    sequence = 1,
+  ) =>
     signPrincipalInstruction(f.receiver.ownerKey, {
       type: "PrincipalInstruction",
-      action: "stop",
-      sequence: 1,
+      action,
+      sequence,
       issuer: principal.party,
       actor: principal.actor,
       issuedAt: f.world.at,
       validUntil: later(f.world.at, 7200),
     });
-  /** The first document of the next lookup waits. */
-  const pauseLookup = ({ web }: TrustWorld) => {
+  /** A stop saves itself first and its completion second. */
+  const failSecondSave = (store: StateStore) => {
+    const save = store.save.bind(store);
+    let saves = 0;
+    vi.spyOn(store, "save").mockImplementation((state) => {
+      saves += 1;
+      if (saves === 2) throw new Error("Fictional failure");
+      return save(state);
+    });
+  };
+  /** The first document of the next lookup waits, or the one at this address, or its
+   * replies, before they are read. */
+  const pauseLookup = ({ web }: TrustWorld, before?: string) => {
     const begin = web.begin.bind(web);
     const lookup = pausePoint();
     vi.spyOn(web, "begin").mockImplementationOnce((sender) => {
@@ -559,9 +574,14 @@ describe("outbound trust roots", () => {
       return {
         ...made,
         async document(address) {
+          if (before?.startsWith(address)) await lookup.here();
           const result = await made.document(address);
-          await lookup.here();
+          if (!before) await lookup.here();
           return result;
+        },
+        async replies(issuer, party) {
+          if (issuer === before) await lookup.here();
+          return made.replies(issuer, party);
         },
       };
     });
@@ -593,6 +613,8 @@ describe("outbound trust roots", () => {
     ["message", "during the lookup"],
     ["effect", "before the lookup"],
     ["effect", "during the lookup"],
+    ["message", "during the last fetch, which finds a change"],
+    ["effect", "during the last fetch, which finds a change"],
   ])("records a signed yes about a %s when a stop is verified %s", async (about, when) => {
     const f = await fixture(true);
     const execute = vi.fn();
@@ -603,8 +625,18 @@ describe("outbound trust roots", () => {
     const requests = f.world.web.requests.length;
     const instruction = await stop(f);
     let pause: ReturnType<typeof pausePoint>;
+    const last = about === "effect" ? WEB.register : WEB.bankAgent;
+    const lastFetch = when.startsWith("during the last fetch");
     if (when === "during the lookup") pause = pauseLookup(f.world);
-    else {
+    else if (lastFetch) {
+      // An effect is bound to its recipient without a key, so there the register is gone.
+      if (about === "effect") f.world.web.outage(WEB.register, "down");
+      else
+        await f.world.web.publish(WEB.bankAgent, [
+          { key: f.world.key("new"), for: "authentication" },
+        ]);
+      pause = pauseLookup(f.world, last);
+    } else {
       pause = pausePoint();
       const verify = mandates.verifyApproval;
       let calls = 0;
@@ -617,12 +649,23 @@ describe("outbound trust roots", () => {
         return verify(...args);
       });
     }
+    const shown = f.trace.events().length;
     const answered = f.approve(agent);
     const stopped = await pause.during(() => agent.stop(instruction));
     expect(await answered).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
     expect(await stopped()).toMatchObject({ disposition: "local" });
-    expect(f.world.web.requests).toHaveLength(requests + (when === "during the lookup" ? 1 : 0));
+    if (lastFetch) expect(last).toContain(required(f.world.web.requests.at(-1)).at);
+    else
+      expect(f.world.web.requests).toHaveLength(requests + (when === "during the lookup" ? 1 : 0));
     const rows = f.ledger.entries().map(({ record }) => record);
+    const refused = rows.findIndex(({ type }) => type === "approval-refused");
+    expect(rows[refused - 1]).toMatchObject({ outcome: "valid" });
+    expect(
+      f.trace
+        .events()
+        .slice(shown)
+        .filter(({ part, outcome }) => part === "principal" && outcome === "refuse"),
+    ).toMatchObject([{ kind: "record", reason: "stopped-by-principal" }]);
     expect(rows.filter(({ type }) => type === "approval-refused")).toMatchObject([
       { decision: "approve", reason: "stopped-by-principal" },
     ]);
@@ -640,7 +683,7 @@ describe("outbound trust roots", () => {
     const lookup = pauseLookup(f.world);
     const run = agent.runTask(task(adapter.id));
     const stopped = await lookup.during(() => agent.stop(instruction));
-    expect((await run).effect?.status).not.toBe("completed");
+    expect((await run).effect).not.toMatchObject({ conclusion: "executed" });
     await stopped();
     expect(execute).not.toHaveBeenCalled();
     expect(f.world.web.requests).toHaveLength(1);
@@ -687,6 +730,106 @@ describe("outbound trust roots", () => {
     await stopped();
     expect(f.world.web.requests).toHaveLength(first + 1);
     expect(f.store.load().outbox).toEqual({});
+  });
+
+  it.each([
+    "submitted",
+    "refused by the host",
+  ])("lets a stop end a question whose time ends before its answer is %s", async (way) => {
+    const f = await fixture(true);
+    const ledger = new MemoryLedger();
+    const store = new MemoryStateStore();
+    const runtime = await f.make({ ledger, store, recordPolicy: { period: "P30D" } });
+    const { pendingApproval } = await runtime.startInvocation({
+      peer: bank,
+      operation,
+      input: {},
+      basis: { kind: "public" },
+      purpose: PURPOSE,
+      models: [],
+      configuration: CONFIG_ED25519,
+      discover: false,
+    });
+    expect(pendingApproval).toBeDefined();
+    f.world.pass(30 * 86_400 - 60);
+    const instruction = await stop(f);
+    const pause = pausePoint();
+    const verify = mandates.verifyApproval;
+    let calls = 0;
+    const spy = vi.spyOn(mandates, "verifyApproval");
+    onTestFinished(() => spy.mockRestore());
+    // The preflight and the submission before the recipient is looked up go first.
+    spy.mockImplementation(async (...args) => {
+      const result = await verify(...args);
+      calls += 1;
+      if (calls === (way === "submitted" ? 2 : 1)) await pause.here();
+      return result;
+    });
+    if (way !== "submitted")
+      vi.spyOn(runtime, "submitApproval").mockImplementation((jws) => runtime.refuseApproval(jws));
+    const answered = f.approve(runtime);
+    const stopped = await pause.during(async () => {
+      const result = runtime.stop(instruction);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(runtime["waitingStops"].size).toBe(1);
+      f.world.pass(60);
+      return result;
+    });
+    expect(await answered).toMatchObject({ disposition: "rejected", outbound: [] });
+    expect(await stopped()).toMatchObject({ disposition: "local" });
+    const rows = ledger.entries().map(({ record }) => record);
+    expect(rows.filter(({ type }) => type === "question-dropped")).toMatchObject([
+      { reason: "stopped-by-principal" },
+    ]);
+    expect(rows.filter(({ type }) => type === "approval-refused")).toMatchObject([
+      { reason: way === "submitted" ? "stopped-by-principal" : "approval-mismatch" },
+    ]);
+  });
+
+  it.each([
+    "stop",
+    "resume",
+  ] as const)("keeps the arrival of a stop that a later %s finishes after a restart", async (by) => {
+    const f = await fixture(true);
+    const ledger = new MemoryLedger();
+    const store = new MemoryStateStore();
+    const make = () => f.make({ ledger, store, recordPolicy: { period: "P30D" } });
+    const runtime = await make();
+    const { pendingApproval } = await runtime.startInvocation({
+      peer: bank,
+      operation,
+      input: {},
+      basis: { kind: "public" },
+      purpose: PURPOSE,
+      models: [],
+      configuration: CONFIG_ED25519,
+      discover: false,
+    });
+    expect(pendingApproval).toBeDefined();
+    f.world.pass(30 * 86_400 - 60);
+    const stoppedAt = f.world.at;
+    const instruction = await stop(f);
+    failSecondSave(store);
+    await expect(runtime.stop(instruction)).rejects.toThrow("Fictional failure");
+    vi.restoreAllMocks();
+    f.world.pass(60);
+    const reopened = await make();
+    const result =
+      by === "stop"
+        ? await reopened.stop(instruction)
+        : await reopened.resume(await stop(f, "resume", 2));
+    // Opening the agent again finishes the stop, so its copy has nothing left to do.
+    expect(result).toMatchObject({ disposition: by === "stop" ? "rejected" : "local" });
+    const rows = ledger.entries().map(({ record }) => record);
+    expect(rows.filter(({ type }) => type === "question-dropped")).toMatchObject([
+      { reason: "stopped-by-principal" },
+    ]);
+    expect(
+      rows.filter(
+        ({ type, action, outcome }) =>
+          type === "principal-instruction" && action === "stop" && outcome === "applied",
+      ),
+    ).toMatchObject([{ at: stoppedAt }]);
   });
 
   it("dates a stop from its arrival, also for a question that ends meanwhile", async () => {

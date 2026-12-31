@@ -722,7 +722,7 @@ interface UnfinishedStop {
   readonly issuer: Iri;
   readonly digest: string;
   readonly verification: Awaited<ReturnType<typeof verifyStatement>>["verification"];
-  /** When the stop took effect. State saved by an earlier version lacks it. */
+  /** When the stop arrived. Only trust roots use it, and state of an earlier version lacks it. */
   readonly at?: string;
 }
 
@@ -3216,15 +3216,25 @@ export class AgentRuntime {
       .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
   }
 
+  /**
+   * The time by which it is decided whether a question had ended. With trust roots, a stop that
+   * waits ends every question that was open when the stop arrived.
+   */
+  private questionTime(): string {
+    return (this.inbound.roots && this.stopArrivedAt()) ?? this.now();
+  }
+
   /** Whether the lookup under way is for a recipient or for the proof of an answer, not for a message
    * that comes in. */
   private ownLookup = false;
 
-  /** Look something up that this agent needs itself. A stop ends it before the next fetch. */
+  /** Look something up that this agent needs itself. A stop ends it before the next fetch, and
+   * goes before what the last fetch found. */
   private async lookUpOwn<T>(run: () => Promise<T>): Promise<T | "stopped-by-principal"> {
     this.ownLookup = true;
     try {
-      return await run();
+      const found = await run();
+      return this.stopped ? "stopped-by-principal" : found;
     } catch (error) {
       if (error instanceof StoppedLookup) return "stopped-by-principal";
       throw error;
@@ -3398,8 +3408,11 @@ export class AgentRuntime {
     at: string,
   ): void {
     this.state.principalControl = control;
-    const arrived = this.inbound.roots && this.stopArrivedAt();
-    const pending: UnfinishedStop = { ...applied, verification, at: arrived ?? at };
+    const pending: UnfinishedStop = {
+      ...applied,
+      verification,
+      ...(this.inbound.roots && { at: this.stopArrivedAt() ?? at }),
+    };
     this.setDomain(UNFINISHED_STOP_KEY, pending as unknown as Json);
     for (const stop of stops) this.waitingStops.delete(stop);
     this.saveState();
@@ -3419,12 +3432,14 @@ export class AgentRuntime {
     return this.state.domain[UNFINISHED_STOP_KEY] as unknown as UnfinishedStop | undefined;
   }
 
-  /** Cancel the approvals of a saved stop and record it, as of the time when it took effect. */
+  /** Cancel the approvals of a saved stop and record it. With trust roots it counts from its arrival,
+   * without them from the instruction that finishes it. */
   private finishStop(): UnfinishedStop | undefined {
     const stop = this.unfinishedStop();
     if (!stop) return undefined;
     this.settleRecord();
-    const { verification, at = verification.at, ...applied } = stop;
+    const { verification, at: arrived = verification.at, ...applied } = stop;
+    const at = this.inbound.roots ? arrived : this.now();
     this.cancelApprovals(at);
     this.recordInstruction(applied, verification, at);
     delete this.state.domain[UNFINISHED_STOP_KEY];
@@ -7047,7 +7062,7 @@ export class AgentRuntime {
     this.settleRecord();
     // A stop that could not finish came first.
     this.finishStop();
-    this.endRootQuestions(this.stopArrivedAt() ?? this.now());
+    this.endRootQuestions(this.questionTime());
   }
 
   /** The questions of an earlier version, which did not save what they were about. */
@@ -8938,7 +8953,7 @@ export class AgentRuntime {
     expiredOnly = false,
     digest?: string,
     closesWithoutAnswer = false,
-    at = this.now(),
+    at = expiredOnly && !digest ? this.questionTime() : this.now(),
   ): void {
     if (!expiredOnly && !digest && this.hasCommitments02()) {
       // A question dropped for a non-final reason can be asked afresh.
@@ -18340,7 +18355,7 @@ export class AgentRuntime {
       payment?.release("source-not-authoritative");
       return refused(authorityRefusal ?? "source-not-authoritative");
     }
-    await this.refreshRecipient();
+    if (this.outboundRoots) await this.refreshRecipient();
     let checked: ReturnType<AgentRuntime["finalEffectCheck"]>;
     try {
       checked = this.finalEffectCheck(plan, planned, authorization, recordContent);
@@ -22264,7 +22279,8 @@ export class AgentRuntime {
     }
     if (pending?.conversation === conversation) {
       const { end } = this.questionEnd(pending);
-      if (end && !instantBefore(this.now(), end)) return { kind: "ended", reason: "expired" };
+      if (end && !instantBefore(this.questionTime(), end))
+        return { kind: "ended", reason: "expired" };
       return { kind: "action" };
     }
     if (configuring) return { kind: "configuration" };
@@ -22298,7 +22314,7 @@ export class AgentRuntime {
       end.type === "question-dropped" &&
       end.reason === "expired" &&
       typeof end.expiresAt === "string" &&
-      !instantBefore(this.now(), end.expiresAt);
+      !instantBefore(this.questionTime(), end.expiresAt);
     return {
       kind: "ended",
       reason: expired ? "expired" : this.approvalRefusal(approval.issuedAt),
@@ -22646,7 +22662,7 @@ export class AgentRuntime {
       approval.conversation === waiting?.conversation &&
       conv &&
       challenge &&
-      !instantBefore(this.now(), challenge.expiresAt)
+      !instantBefore(this.questionTime(), challenge.expiresAt)
     )
       return { ok: false, reason: "expired", approval, conv };
     if (!v.ok) return { ok: false, reason: "approval-denied", detail: v.reason };
@@ -25223,7 +25239,7 @@ export class AgentRuntime {
       const reason = stopped ? "stopped-by-principal" : "record-unavailable";
       throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     }
-    await this.refreshRecipient();
+    if (this.outboundRoots) await this.refreshRecipient();
     const waitFailure = recheckBindings(message);
     if (waitFailure) refuseBinding(waitFailure.reason, waitFailure.path);
     const signing = cfg.integrity;
@@ -26016,7 +26032,7 @@ export class AgentRuntime {
           }
           throw new MessageReleaseError(this.result("rejected", { ...failure, outbound: [] }));
         }
-        await this.refreshRecipient();
+        if (this.outboundRoots) await this.refreshRecipient();
         if (withdrawal) await refuseStagedRelease(releaseRefusal(entry));
       }
       if (pointers) refuseRelease(releaseRefusal(entry));
