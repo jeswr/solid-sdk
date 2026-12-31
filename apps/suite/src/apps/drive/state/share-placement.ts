@@ -8,8 +8,10 @@ import {
   SAVE_WRITE_TIMEOUT_MS,
 } from "../../../shell/share/bounded";
 import { createSolidDriveClient, nameOf } from "../lib/client/client";
+import { changeKey } from "../lib/documents/audience";
 import {
   applyToDocuments,
+  checkAudienceDocuments,
   type DocumentBatch,
   sharingSession,
 } from "../lib/documents/folder-sharing";
@@ -24,10 +26,10 @@ export async function sharePlacement(
   notify: boolean,
 ) {
   if (offer.busy || !offer.audience) return;
-  const batches =
+  const batches: DocumentBatch[] =
     offer.retry ??
-    offer.audience.people
-      .filter((person) => selected.has(person.webId))
+    [...offer.audience.people, ...offer.audience.choices]
+      .filter((change) => selected.has(changeKey(change)))
       .map((change) => ({ change, documents: offer.documents }));
   const client = createSolidDriveClient({
     storageUrl: session.storageUrl,
@@ -39,7 +41,32 @@ export async function sharePlacement(
   const inviting = new Map(offer.inviting);
   const told = new Set(offer.told);
   const missed = [...offer.missed];
-  updatePlacement(offer, { busy: true, notify });
+  const remaining = new Set(offer.remaining);
+  updatePlacement(offer, { busy: true, notify, preflightError: undefined });
+  if (!offer.retry) {
+    try {
+      for (const [index, { change, documents }] of batches.entries()) {
+        if (!change.kind) continue;
+        const checked = await bounded(
+          (signal) =>
+            checkAudienceDocuments(session, client, offer.folder, change, documents, signal),
+          SAVE_WRITE_TIMEOUT_MS,
+          "Document access check",
+        );
+        for (const message of checked.remaining) remaining.add(message);
+        batches[index] = { change, documents: checked.documents };
+      }
+    } catch (error) {
+      updatePlacement(offer, {
+        busy: false,
+        preflightError:
+          error instanceof Error
+            ? `Couldn't verify document access. ${error.message}`
+            : "Couldn't verify document access. Nothing was changed.",
+      });
+      return;
+    }
+  }
   // The dialog works through one person at a time. Before moving on, store
   // only the unfinished pairs. Reserve the single notice before sending it:
   // a lost response must not make retry send it twice.
@@ -52,12 +79,20 @@ export async function sharePlacement(
             folder: offer.folder,
             entries,
             notify,
-            told: entries.filter(({ webId }) => told.has(webId)).map(({ webId }) => webId),
+            told: entries.flatMap(({ webId }) => (webId && told.has(webId) ? [webId] : [])),
             inviting: Object.fromEntries(
-              entries.map(({ webId, files }) => [
-                webId,
-                files.flatMap(([, url]) => (url && inviting.get(webId)?.has(url) ? [url] : [])),
-              ]),
+              entries.flatMap(({ webId, files }) =>
+                webId
+                  ? [
+                      [
+                        webId,
+                        files.flatMap(([, url]) =>
+                          url && inviting.get(webId)?.has(url) ? [url] : [],
+                        ),
+                      ],
+                    ]
+                  : [],
+              ),
             ),
           }
         : undefined,
@@ -68,10 +103,14 @@ export async function sharePlacement(
     const {
       change: { webId, role },
     } = batch;
-    const asked = new Set(inviting.get(webId));
-    inviting.set(webId, asked);
+    const asked = new Set(webId ? inviting.get(webId) : undefined);
+    if (webId) inviting.set(webId, asked);
     const result = await bounded(
-      (signal) => applyToDocuments(session, client, offer.folder, batch, signal, asked),
+      (signal) =>
+        applyToDocuments(session, client, offer.folder, batch, signal, asked, {
+          placement: true,
+          retry: !!offer.retry,
+        }),
       SAVE_WRITE_TIMEOUT_MS,
       "Document sharing",
     ).catch(() => undefined);
@@ -81,6 +120,11 @@ export async function sharePlacement(
       continue;
     }
     if (result.failed.length) retry.push({ change: batch.change, documents: result.failed });
+    for (const message of result.remaining) remaining.add(message);
+    if (!webId) {
+      remember(index + 1);
+      continue;
+    }
     const send = role && result.added.length && notify && canTell(session) && !told.has(webId);
     if (send) told.add(webId);
     remember(index + 1);
@@ -99,5 +143,5 @@ export async function sharePlacement(
     ).catch(() => [webId]);
     missed.push(...failures);
   }
-  updatePlacement(offer, { busy: false, retry, inviting, told, missed });
+  updatePlacement(offer, { busy: false, retry, inviting, told, missed, remaining: [...remaining] });
 }

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // The shared "file plus dependent resources" adapter (sst-5236): grants reach dependents before
 // the target, revocations narrow the target first, and unconfirmed dependents are reported.
@@ -578,4 +579,85 @@ describe("DependentSharingAdapter write signals (sst-5a2f)", () => {
     ).rejects.toBeDefined();
     expect(access.writes()).toEqual([]);
   });
+});
+
+describe("symbolic group edits", () => {
+  const id = `${POD}groups/team.ttl#this`;
+  async function groupAccess(options?: Parameters<typeof setup>[0]) {
+    const { access, adapter } = await loaded(options);
+    const writes: [string, string, string | null][] = [];
+    const setGroup: NonNullable<SharingAdapter["setGroup"]> = async (url, id, role) => {
+      writes.push([url, id, role]);
+      const state = access.state(url);
+      state.groups = role ? [id] : [];
+      state.groupRoles = role ? new Map([[id, role]]) : new Map();
+    };
+    Object.assign(access, { setGroup });
+    for (const url of [TARGET, IMAGE, DRAWING]) access.state(url).groupRoles = new Map();
+    return { access, adapter, writes };
+  }
+
+  it("refuses an unverified group, an unsupported file adapter or a widening during removal", async () => {
+    const unsupported = await loaded();
+    await expect(unsupported.adapter.setGroup(TARGET, id, null)).rejects.toMatchObject({
+      code: "unsupported",
+    });
+    const { adapter, access, writes } = await groupAccess();
+    await expect(
+      adapter.setGroup(TARGET, id, "editor", { narrowOnly: true }),
+    ).rejects.toMatchObject({ code: "would-grant" });
+    access.state(DRAWING).groups = [id];
+    await expect(adapter.setGroup(TARGET, id, "viewer")).rejects.toMatchObject({
+      code: "unsupported",
+    });
+    delete access.state(DRAWING).groupRoles;
+    await expect(adapter.setGroup(TARGET, id, "viewer")).rejects.toMatchObject({
+      code: "unsupported",
+    });
+    expect(writes).toEqual([]);
+  });
+
+  it("keeps the app's picture restrictions and never expands a group or an unrelated link", async () => {
+    const { adapter, access, writes } = await groupAccess({ mayWiden: (url) => url === IMAGE });
+    access.state(TARGET).general = { mode: "link", role: "editor" };
+    access.state(TARGET).people.push({ webId: BOB, role: "viewer" });
+    await adapter.setGroup(TARGET, id, "viewer");
+    await adapter.setGroup(TARGET, id, "editor");
+    expect(writes).toEqual([
+      [IMAGE, id, "viewer"],
+      [TARGET, id, "viewer"],
+      [TARGET, id, "editor"],
+    ]);
+    await adapter.setGroup(TARGET, id, "viewer", { narrowOnly: true });
+    await adapter.setGroup(TARGET, id, null);
+    expect(writes.slice(3)).toEqual([
+      [TARGET, id, "viewer"],
+      [TARGET, id, null],
+      [IMAGE, id, null],
+    ]);
+    expect(access.calls.every(([kind]) => kind === "load")).toBe(true);
+  });
+
+  it("never promotes a Viewer picture on an Editor retry, and can still lower an older grant", async () => {
+    const { adapter, access, writes } = await groupAccess();
+    await adapter.setGroup(TARGET, id, "editor");
+    writes.length = 0;
+    await adapter.setGroup(TARGET, id, "editor");
+    expect(writes).toEqual([[TARGET, id, "editor"]]);
+    expect(access.state(IMAGE).groupRoles?.get(id)).toBe("viewer");
+    access.state(IMAGE).groupRoles = new Map([[id, "editor"]]);
+    writes.length = 0;
+    await adapter.setGroup(TARGET, id, "viewer", { narrowOnly: true });
+    expect(writes).toEqual([
+      [TARGET, id, "viewer"],
+      [IMAGE, id, "viewer"],
+    ]);
+  });
+});
+
+it("checks the app's own rule for every linked file before widening", async () => {
+  const { adapter, access } = await loaded({ mayWiden: (url) => url === IMAGE });
+  await adapter.setGeneral(TARGET, { mode: "link", role: "viewer" });
+  expect(access.state(IMAGE).general.mode).toBe("link");
+  expect(access.state(DRAWING).general.mode).toBe("restricted");
 });

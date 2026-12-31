@@ -3,6 +3,7 @@ import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { isDirectChild } from "@jeswr/suite-sdk/shared";
 import type { PodSession } from "@/lib/session/pod-session";
 import { isOwnStorage } from "../lib/client/ownership";
+import { audienceChange, changeKey, type DocumentChange } from "../lib/documents/audience";
 import type { FolderDocument } from "../lib/documents/document-access";
 import type { DocumentBatch } from "../lib/documents/folder-sharing";
 import { mayAddTo } from "../lib/documents/rules";
@@ -33,17 +34,42 @@ function read(session: PodSession, folder: string, attempts?: unknown): Reports 
     if (!Array.isArray(stored)) return reports;
     for (const entry of stored) {
       if (!entry || typeof entry !== "object") continue;
-      const { webId, role, narrowOnly, files } = entry;
+      const { webId, role, narrowOnly, files, kind, id, before } = entry;
       if (
-        typeof webId !== "string" ||
-        webId === session.webId ||
-        safeHttpIri(webId) !== webId ||
         (role !== "viewer" && role !== "editor" && role !== null) ||
         typeof narrowOnly !== "boolean" ||
         (!role && !narrowOnly) ||
         !Array.isArray(files)
       )
         continue;
+      let change: DocumentChange;
+      if (kind === "group" || kind === "public") {
+        if (
+          webId !== undefined ||
+          (before !== "viewer" && before !== "editor" && before !== null) ||
+          before === role
+        )
+          continue;
+        if (kind === "group") {
+          if (typeof id !== "string" || id === session.webId || safeHttpIri(id) !== id) continue;
+          change = audienceChange({ kind, id }, before, role);
+        } else {
+          if (id !== undefined) continue;
+          change = audienceChange({ kind }, before, role);
+        }
+        if (narrowOnly !== change.narrowOnly) continue;
+      } else {
+        if (
+          kind !== undefined ||
+          id !== undefined ||
+          before !== undefined ||
+          typeof webId !== "string" ||
+          webId === session.webId ||
+          safeHttpIri(webId) !== webId
+        )
+          continue;
+        change = { webId, role, narrowOnly };
+      }
       const documents: FolderDocument[] = [];
       for (const file of files) {
         if (!Array.isArray(file)) continue;
@@ -60,8 +86,8 @@ function read(session: PodSession, folder: string, attempts?: unknown): Reports 
           documents.push({ shortcut, url, app, name: shortcutName(shortcut) || nameOf(url) });
       }
       if (documents.length)
-        reports.set(webId, {
-          change: { webId, role, narrowOnly },
+        reports.set(changeKey(change), {
+          change,
           documents,
           remaining: [],
           checkFolder: true,
@@ -85,8 +111,8 @@ export function rememberReport(session: PodSession, folder: string, batch: Folde
   // Sign-out may have cleared this account's information while a request was pending.
   if (session.active?.() === false) return;
   const reports = reportsFor(session, folder);
-  if (batch.documents.length || batch.remaining.length) reports.set(batch.change.webId, batch);
-  else reports.delete(batch.change.webId);
+  if (batch.documents.length || batch.remaining.length) reports.set(changeKey(batch.change), batch);
+  else reports.delete(changeKey(batch.change));
   write(session, folder, reports);
 }
 
@@ -95,21 +121,23 @@ export function rememberReport(session: PodSession, folder: string, batch: Folde
  * The open dialog should show only actual failures, never this provisional list. */
 export function pendingReport(session: PodSession, folder: string, batch: FolderReport) {
   const reports = reportsFor(session, folder);
-  write(session, folder, new Map(reports).set(batch.change.webId, batch));
+  write(session, folder, new Map(reports).set(changeKey(batch.change), batch));
   return () => write(session, folder, reports);
 }
 
-/** Store only the person, role and pair of addresses. No display names or messages. */
+/** Store only the audience, roles and pair of addresses. No display names or messages. */
 export function retryEntries(batches: readonly DocumentBatch[]) {
   return batches
     .filter(({ documents }) => documents.length)
     .map(({ change, documents }) => ({
-      ...change,
+      ...(change.kind === "group"
+        ? audienceChange({ kind: "group", id: change.id }, change.before, change.role)
+        : change),
       files: documents.map(({ shortcut, url }) => [shortcut, url]),
     }));
 }
 
-/** A placement can only add named viewers or editors. It can never remove
+/** A placement can only add viewers or editors. It can never remove
  * someone, or reach outside the person's own ordinary folders. */
 export function placementRetries(session: PodSession, folder: string, entries: unknown) {
   if (
@@ -122,7 +150,7 @@ export function placementRetries(session: PodSession, folder: string, entries: u
   )
     return [];
   return [...read(session, folder, entries).values()].filter(
-    ({ change }) => change.role && !change.narrowOnly,
+    ({ change }) => change.role && !change.narrowOnly && (!change.kind || change.before === null),
   );
 }
 

@@ -93,7 +93,7 @@ const { partial } = vi.hoisted(() => ({ partial: new Error("different sharing") 
 const session: SharingSession = { fetch, webId: ALICE, storageUrl: "https://example.org/" };
 const onSaved = vi.fn();
 const onClose = vi.fn();
-function show(disabledReason?: string) {
+function show(disabledReason?: string, changeGroup?: DriveShareDialogProps["changeGroup"]) {
   return render(
     <DriveShareDialog
       item={{ name: "drop", url: FOLDER }}
@@ -102,6 +102,7 @@ function show(disabledReason?: string) {
       onClose={onClose}
       onSaved={onSaved}
       disabledReason={disabledReason}
+      changeGroup={changeGroup}
     />,
   );
 }
@@ -137,6 +138,14 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it("explains that a split folder policy cannot also change linked documents", async () => {
+  const changeGroup = vi.fn();
+  show(undefined, changeGroup);
+  await editor();
+  expect(screen.getByText(/separate lists leave linked documents alone/)).toBeTruthy();
+  expect(changeGroup).not.toHaveBeenCalled();
 });
 
 it("compares scopes by people, roles and general access", () => {

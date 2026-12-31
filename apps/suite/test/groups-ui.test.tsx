@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
@@ -33,7 +34,7 @@ import {
 import { GroupsSettings } from "../src/shell/groups/groups-settings";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
-import { SAVE_WRITE_TIMEOUT_MS } from "../src/shell/share/bounded";
+import { SAVE_RELOAD_TIMEOUT_MS, SAVE_WRITE_TIMEOUT_MS } from "../src/shell/share/bounded";
 
 vi.mock("../src/shell/groups/client", () => ({ groupDirectory: vi.fn() }));
 vi.mock("../src/shell/groups/family-spaces", () => ({ familySpaces: vi.fn(() => []) }));
@@ -633,6 +634,82 @@ it("says nothing about groups in the share dialog on a pod that can't share with
   expect(
     (screen.getByRole("button", { name: "Share with group" }) as HTMLButtonElement).disabled,
   ).toBe(true);
+});
+
+it("tells the folder owner when a pod cannot grant symbolic group access", async () => {
+  const directory = setup();
+  vi.mocked(groupDirectory).mockRejectedValueOnce(new Error(GROUP_UNSUPPORTED));
+  const changeGroup = vi.fn();
+  render(
+    <GroupSharingHost session={session} url={`${root}drive/Team/`} changeGroup={changeGroup} />,
+  );
+  expect(await screen.findByText(GROUP_UNSUPPORTED)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Share with group" })).toHaveProperty("disabled", true);
+  expect(directory.share).not.toHaveBeenCalled();
+  expect(changeGroup).not.toHaveBeenCalled();
+});
+
+it("allows a folder owner to check groups again after a stalled read and ignores its late result", async () => {
+  const directory = setup();
+  const stalled = deferred<Awaited<ReturnType<typeof directory.list>>>();
+  directory.list.mockReturnValueOnce(stalled.promise);
+  const changeGroup = vi.fn();
+  const onRetryRead = vi.fn();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    render(
+      <GroupSharingHost
+        session={session}
+        url={`${root}drive/Team/`}
+        changeGroup={changeGroup}
+        onRetryRead={onRetryRead}
+      />,
+    );
+    await vi.advanceTimersByTimeAsync(SAVE_RELOAD_TIMEOUT_MS + 1);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(await screen.findByText(/Couldn't read groups or their access/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Check groups again" }));
+  expect(onRetryRead).toHaveBeenCalledOnce();
+  await waitFor(() => expect(directory.list).toHaveBeenCalledTimes(2));
+  stalled.resolve([]);
+  await pickFamily();
+  expect(screen.queryByText(/Couldn't read groups or their access/)).toBeNull();
+  expect(directory.share).not.toHaveBeenCalled();
+  expect(changeGroup).not.toHaveBeenCalled();
+});
+
+it("a confirmed folder grant and failed document give one notice and an incomplete result", async () => {
+  const directory = setup();
+  const onSaved = vi.fn();
+  const changeGroup = vi.fn<NonNullable<ComponentProps<typeof GroupSharing>["changeGroup"]>>(
+    async (_change, _signal, folderSaved) => {
+      folderSaved();
+      throw new Error("Couldn't share the minutes.");
+    },
+  );
+  render(
+    <GroupSharingHost
+      session={session}
+      url={`${root}drive/Team/`}
+      onSaved={onSaved}
+      changeGroup={changeGroup}
+    />,
+  );
+  await pickFamily();
+  fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
+  expect(await screen.findByText(/Couldn't share the minutes/)).toBeTruthy();
+  expect(changeGroup).toHaveBeenCalledExactlyOnceWith(
+    { id: `${root}groups/family.ttl#this`, name: "Family", before: null, role: "viewer" },
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+  expect(onSaved).toHaveBeenCalledExactlyOnceWith(true);
+  expect(directory.share).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(shareResults).toEqual([{ complete: false, members: ["https://bob.example/#me"] }]),
+  );
 });
 it("lists group names and member counts in the recipient picker", async () => {
   setup();

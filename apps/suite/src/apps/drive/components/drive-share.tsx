@@ -58,6 +58,7 @@ export interface DriveShareDialogProps {
   load?: typeof loadSharing;
   apply?: NonNullable<DriveSharingAdapterOptions["apply"]>;
   peopleScope?: ShareDialogProps["peopleScope"];
+  changeGroup?: ShareDialogProps["changeGroup"];
   /**
    * Open the scope-aware editor for a Drive folder whose own and contents access differ.
    * Off for an item whose sharing an app coordinates (a Docs document's companions, a Sheets
@@ -181,6 +182,7 @@ function ItemSharing(props: DriveShareDialogProps) {
       // Group grants cover every target of the loaded snapshot, so they wait for one.
       groupSession={snapshot ? session : undefined}
       groupPart={snapshot?.groupPart}
+      changeGroup={props.changeGroup}
       groupTargets={snapshot && props.groupTargets ? props.groupTargets(snapshot) : undefined}
       // People, general access and repairs refresh through the adapter's `onChanged`; a group
       // grant is written by the shell's GroupSharing, which reports it here (sst-c92e).
@@ -210,6 +212,12 @@ function ItemSharing(props: DriveShareDialogProps) {
             <p>
               General access is inherited from {general.sources.join(", ")}. Change it at the
               source.
+            </p>
+          )}
+          {scoped && props.changeGroup && (
+            <p role="note">
+              Changes in these separate lists leave linked documents alone. To change a document’s
+              access, open it in its app.
             </p>
           )}
           {scoped && (

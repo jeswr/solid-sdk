@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // Lane 8 adoption gaps in the shell ShareDialog: dismissal guard, save announcement and focus,
 // onSaved, "(you)", and the Account ID display preference (also in the notifications tray).
@@ -288,6 +289,65 @@ it("moves on to the new person after adding them, with the people list closed", 
     ).toBe("https://example.org/sage#me"),
   );
   expect(picker.getAttribute("aria-expanded")).toBe("false");
+});
+
+it.each([
+  true,
+  false,
+])("opens one phone sheet, keeps the draft and focus, and rechecks the next opening (initially open %s)", async (open) => {
+  let phone = open;
+  const media = () => ({ matches: phone, addEventListener() {}, removeEventListener() {} });
+  vi.stubGlobal("matchMedia", media);
+  vi.spyOn(window, "matchMedia").mockImplementation(media as never);
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const load = vi.spyOn(adapter, "load");
+  const props = defaults(adapter);
+  // The outer Sheet or Dialog registers with Back even if its portal hasn't
+  // displayed the form yet. A second registration can take focus off the form.
+  const closeLayer = vi.fn();
+  const openLayer = vi.fn(() => closeLayer);
+  const show = (open: boolean) =>
+    h(BackLayerProvider, { value: openLayer }, h(ShareDialog, { ...props, open }));
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  opener.focus();
+  try {
+    const view = render(show(open));
+    if (!open) {
+      expect(load).not.toHaveBeenCalled();
+      phone = true;
+      view.rerender(show(true));
+    }
+    const dialog = await loaded();
+    expect(dialog.getAttribute("data-slot")).toBe("sheet-content");
+    expect(openLayer).toHaveBeenCalledTimes(1);
+    expect(closeLayer).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(dialog.querySelector("[data-share-title]"));
+    const input = within(dialog).getByRole("combobox", { name: "Add people" });
+    input.focus();
+    fireEvent.change(input, { target: { value: "unfinished name" } });
+    phone = false;
+    view.rerender(show(true));
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(document.activeElement).toBe(input);
+    expect(input).toHaveProperty("value", "unfinished name");
+    expect(load).toHaveBeenCalledTimes(1);
+    fireEvent.change(input, { target: { value: "" } });
+    view.rerender(show(false));
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    expect(closeLayer).toHaveBeenCalledTimes(1);
+    view.rerender(show(true));
+    const desktop = await loaded();
+    expect(desktop.getAttribute("data-slot")).toBe("dialog-content");
+    expect(openLayer).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(
+      within(desktop).getByRole("combobox", { name: "Add people" }),
+    );
+  } finally {
+    opener.remove();
+  }
 });
 
 it("closes on Back on a phone, but not while a save is under way", async () => {

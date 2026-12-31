@@ -67,7 +67,12 @@ import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
 import { useDateFormat } from "@/lib/use-date-format";
 import { refusalMessage } from "@/lib/wac-view";
 import type { GroupsSession } from "../groups/client";
-import { type GroupPart, GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
+import {
+  type GroupChangeHandler,
+  type GroupPart,
+  GroupSharing,
+  type GroupSharingHandle,
+} from "../groups/group-sharing";
 import {
   generalAccessNote,
   generalAccessOptions,
@@ -125,6 +130,7 @@ export interface ShareDialogProps {
   groupSession?: GroupsSession | undefined;
   groupTargets?: string[] | undefined;
   groupPart?: GroupPart | undefined;
+  changeGroup?: GroupChangeHandler | undefined;
   /** AUTHORED-BY Claude Opus 5.6: list groups with access for removal, without adding any. */
   groupsRemoveOnly?: boolean;
   notice?: ReactNode;
@@ -133,6 +139,8 @@ export interface ShareDialogProps {
   peopleScope?:
     | {
         disabled: boolean;
+        /** Confirm before making these documents publicly readable or editable. */
+        publicDocuments?: number;
         render: (
           busy: boolean,
           retry: (work: (signal: AbortSignal) => Promise<void>) => void,
@@ -219,6 +227,7 @@ interface SaveGuard {
 }
 const focusable =
   'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+const phoneScreen = () => globalThis.matchMedia?.("(max-width: 767px)").matches === true;
 
 export function ShareDialog(props: ShareDialogProps) {
   // Preserve an unsent invitation through a recovery read, never between
@@ -226,7 +235,14 @@ export function ShareDialog(props: ShareDialogProps) {
   const owner = props.invitationSession ?? props.adapter;
   const [session, setSession] = useState({ owner, serial: 0 });
   if (session.owner !== owner) setSession({ owner, serial: session.serial + 1 });
-  const [mobile, setMobile] = useState(false);
+  // Pick the root before it can mount or register with Back. Keep it throughout
+  // this opening, including rotation and closing, so the form and focus survive.
+  const [layout, setLayout] = useState(() => ({
+    open: props.open,
+    mobile: props.open && phoneScreen(),
+  }));
+  const mobile = props.open && !layout.open ? phoneScreen() : layout.mobile;
+  if (layout.open !== props.open) setLayout({ open: props.open, mobile });
   const restoreFocus = useRef<HTMLElement | null>(null);
   // A save in flight holds the dialog open: closing would abandon it before it is confirmed.
   const writes = useRef(0);
@@ -255,11 +271,6 @@ export function ShareDialog(props: ShareDialogProps) {
     if (next) return props.onOpenChange(next);
     if (!guard.busy()) discard.close();
   };
-  useEffect(() => {
-    // Changing between Sheet and Dialog remounts the form and aborts a
-    // grant. CSS can resize it while it is open, including on rotation.
-    if (props.open) setMobile(matchMedia("(max-width: 767px)").matches);
-  }, [props.open]);
   useEffect(() => {
     if (props.open)
       restoreFocus.current =
@@ -315,6 +326,7 @@ function SharingContent({
   groupSession,
   groupTargets,
   groupPart,
+  changeGroup,
   groupsRemoveOnly = false,
   useProfile,
   mobile,
@@ -378,6 +390,7 @@ function SharingContent({
   const [expiryRevision, setExpiryRevision] = useState(0);
   const [copied, setCopied] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [publishing, setPublishing] = useState<SharingState["general"]>();
   const inside = useInsideAccess(session?.active);
   const alive = useRef(true);
   const generation = useRef(0);
@@ -405,14 +418,15 @@ function SharingContent({
   // On to the box for people once it can be used, unless the person has moved. Not on a phone,
   // where it would bring up the keyboard.
   const loaded = !!state;
+  const addInput = () =>
+    header.current
+      ?.closest('[role="dialog"]')
+      ?.querySelector<HTMLElement>('[data-share-row="add"] input:not(:disabled)');
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the access has loaded.
   useEffect(() => {
     if (!loaded || mobile) return;
-    const dialog = header.current?.closest('[role="dialog"]');
     if (!document.activeElement?.matches("[data-share-title]")) return;
-    dialog
-      ?.querySelector<HTMLElement>('[data-share-row="add"] input:not(:disabled)')
-      ?.focus({ preventScroll: true });
+    addInput()?.focus({ preventScroll: true });
   }, [loaded]);
   // AUTHORED-BY Claude Opus 5.5: a save disables (or removes) the control that started it, so
   // the browser drops focus. Once the save settles, return focus to that control (when it sits in
@@ -785,12 +799,21 @@ function SharingContent({
       setAsking(true);
       return;
     }
+    if (
+      !agreed &&
+      next.mode === "link" &&
+      peopleScope?.publicDocuments &&
+      (before.mode !== "link" || (next.role === "editor" && before.role !== "editor"))
+    ) {
+      setPublishing(next);
+      return;
+    }
     void act(
       "general",
       (signal) => adapter.setGeneral(url, next, { signal }),
       ({ general }) => {
         // It counts at once, as it does in the list of people: say so, with the way back.
-        if (undone || general.mode === "restricted" || before.mode !== "restricted")
+        if (peopleScope || undone || general.mode === "restricted" || before.mode !== "restricted")
           return undefined;
         const who = general.mode === "link" ? "Anyone with the link" : "Anyone signed in";
         toasts.current.push(
@@ -1127,8 +1150,8 @@ function SharingContent({
                     ),
                 }}
                 addButton={false}
-                // Focus starts here, and the list would cover who has access.
-                openOnFocus={false}
+                // Keep the initial list closed. When retrying a group search, show its matches.
+                openOnFocus={!!changeGroup && !!query.trim()}
                 placeholder={canAddGroups ? "Name, group or account ID" : "Name or account ID"}
                 help={
                   canAddGroups
@@ -1487,6 +1510,7 @@ function SharingContent({
               url={url}
               targets={groupTargets}
               part={groupPart}
+              changeGroup={changeGroup}
               noGroupGrants={
                 !!adapter.listsAllGroups &&
                 !state.readOnly &&
@@ -1499,9 +1523,10 @@ function SharingContent({
               ref={groupSharing}
               onChoices={onGroups}
               onUnsupported={() => setGroupsUnsupported(true)}
+              onRetryRead={() => addInput()?.focus()}
               hold={guard.acquire}
               onShared={(group) => inside.regained(group.id, group.name)}
-              onRemoved={(group, unclear) => {
+              onRemoved={(group, unclear, reduced) => {
                 // They may not be able to open it any more.
                 setUntold([]);
                 const folders = groupTargets ?? [url];
@@ -1509,15 +1534,16 @@ function SharingContent({
                 const walk = {
                   key: group.id,
                   name: group.name,
+                  reduced: !!reduced,
                   run: (options: InsideOptions) =>
                     clearInside(folders, { type: "group", id: group.id }, groupSession, options),
                 };
                 if (unclear) inside.unclear(walk);
                 else void inside.start(walk);
               }}
-              onSaved={() => {
+              onSaved={(incomplete) => {
                 saved.current?.({ url, change: "group" });
-                setAnnouncement("Saved");
+                setAnnouncement(incomplete ? "Check group and document access." : "Saved");
                 setAttempt((value) => value + 1);
               }}
             />
@@ -1587,6 +1613,10 @@ function SharingContent({
                     // No role reads as Viewer, the lowest: nothing is below it (rank undefined).
                     const lower =
                       shareRoleRank[next] < shareRoleRank[state.general.role as ShareRole];
+                    if (!lower && peopleScope?.publicDocuments) {
+                      changeGeneral({ ...state.general, role: next });
+                      return;
+                    }
                     void act(
                       "general",
                       (signal) =>
@@ -1601,6 +1631,37 @@ function SharingContent({
                   }
                 }}
               />
+            )}
+            {publishing && !!peopleScope?.publicDocuments && (
+              <AlertDialog
+                open
+                onOpenChange={(open) => {
+                  if (!open) setPublishing(undefined);
+                }}
+              >
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>
+                      {publishing.role === "editor" ? "Let anyone edit" : "Make"}{" "}
+                      {peopleScope.publicDocuments === 1
+                        ? "the document"
+                        : `${peopleScope.publicDocuments} documents`}{" "}
+                      {publishing.role === "editor" ? "too?" : "public too?"}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Anyone with the link can {publishing.role === "editor" ? "edit" : "read"} the
+                      folder and its documents without signing in. The documents become public
+                      wherever they appear. Documents with different access keep it.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => changeGeneral(publishing, false, true)}>
+                      {publishing.role === "editor" ? "Allow public editing" : "Make public"}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             )}
             {restrictWarning && (
               <AlertDialog open={asking} onOpenChange={setAsking}>

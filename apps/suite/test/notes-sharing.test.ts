@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { DataFactory } from "n3";
 import { describe, expect, it, vi } from "vitest";
@@ -553,4 +554,31 @@ it("preserves owner and inherited rows and honours cancellation during image pre
   await expect(adapter.load(note.url, controller.signal)).rejects.toMatchObject({
     name: "AbortError",
   });
+});
+
+it("doesn't give a group access to a linked picture that readers of the note couldn't already see", async () => {
+  const { note, session } = await setup();
+  const id = `${POD}groups/family.ttl#this`;
+  const picture = `${POD}notes/media/other.png`;
+  const load = async (url: string): Promise<SharingState> => ({
+    ...state,
+    groups: url === note.url ? [`${POD}groups/other.ttl#this`] : [],
+    groupRoles: new Map(),
+  });
+  const files = { load, setPerson: vi.fn(), setGeneral: vi.fn() };
+  const pictured = { ...note, body: `<p><img src="${picture}"></p>` };
+  const unsupported = new NoteSharingAdapter(pictured, session, files);
+  await unsupported.load(note.url, signal());
+  await expect(unsupported.setGroup(note.url, id, "viewer")).rejects.toMatchObject({
+    code: "unsupported",
+  });
+  const setGroup = vi.fn().mockResolvedValue(undefined);
+  const sharing = new NoteSharingAdapter(pictured, session, { ...files, setGroup });
+  const current = await sharing.load(note.url, signal());
+  expect(sharing.unseenBy(current)).toBe(1);
+  await sharing.setGroup(note.url, id, "viewer");
+  expect(setGroup).toHaveBeenCalledOnce();
+  expect(setGroup.mock.calls[0]?.[0]).toEqual(note.url);
+  expect(files.setPerson).not.toHaveBeenCalled();
+  expect(files.setGeneral).not.toHaveBeenCalled();
 });

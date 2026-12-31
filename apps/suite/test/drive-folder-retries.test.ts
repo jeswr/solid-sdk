@@ -1,11 +1,14 @@
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
+import { audienceChange } from "@/apps/drive/lib/documents/audience";
 import {
   type FolderReport,
   pendingReport,
+  placementRetries,
   rememberReport,
   reportsFor,
+  retryEntries,
 } from "@/apps/drive/state/folder-retries";
 import { purgeDeviceKeys } from "@/lib/session/device-storage";
 import { unsavedDrafts } from "@/shell/session/unsaved-drafts";
@@ -32,6 +35,63 @@ const document = {
 const change = { webId: "https://person.example/guest#me", role: null, narrowOnly: true };
 const report: FolderReport = { change, documents: [document], remaining: ["Prior notice"] };
 const retry = () => reportsFor({ ...account }, folder);
+
+it("separates group, public and person retries without storing group or document names", () => {
+  const mine = { ...account };
+  const group = { kind: "group" as const, id: change.webId, name: "Private book club" };
+  const link = audienceChange({ kind: "public" }, "editor", "viewer");
+  const remove = audienceChange(group, "viewer", null);
+  for (const edit of [change, link, remove])
+    rememberReport(mine, folder, { ...report, change: edit });
+  const restored = retry();
+  expect([...restored.keys()]).toEqual([change.webId, "public", `group:${group.id}`]);
+  expect(restored.get("public")?.change).toEqual(link);
+  expect(restored.get(`group:${group.id}`)?.change).toEqual(
+    audienceChange({ kind: "group", id: group.id }, "viewer", null),
+  );
+  expect(JSON.stringify(sessionStorage)).not.toMatch(/Private book club|Sensitive title/);
+  rememberReport(mine, folder, { ...report, change: link, documents: [] });
+  expect([...retry().keys()]).toEqual([change.webId, `group:${group.id}`]);
+});
+
+it("checks the direction, role, principal and prior access of every restored request", () => {
+  const group = audienceChange({ kind: "group", id: change.webId }, null, "editor");
+  const link = audienceChange({ kind: "public" }, null, "viewer");
+  const entries = retryEntries([group, link].map((change) => ({ change, documents: [document] })));
+  expect(placementRetries(account, folder, entries).map((entry) => entry.change)).toEqual([
+    group,
+    link,
+  ]);
+  rememberReport({ ...account }, folder, report);
+  const key = sessionStorage.key(0) as string;
+  for (const patch of [
+    { kind: "people" },
+    { kind: "public" },
+    { kind: undefined },
+    { webId: change.webId },
+    { before: "editor" },
+    { before: "owner" },
+    { before: undefined },
+    { id: account.webId },
+    { id: false },
+    { id: "not an IRI" },
+    { narrowOnly: true },
+    { role: null },
+  ]) {
+    sessionStorage.setItem(key, JSON.stringify([{ ...entries[0], ...patch }]));
+    expect(retry().size, JSON.stringify(patch)).toBe(0);
+  }
+  for (const edit of [
+    audienceChange({ kind: "public" }, "viewer", "editor"),
+    audienceChange({ kind: "group", id: change.webId }, "editor", "viewer"),
+    audienceChange({ kind: "group", id: change.webId }, "viewer", null),
+  ]) {
+    expect(
+      placementRetries(account, folder, retryEntries([{ change: edit, documents: [document] }])),
+    ).toEqual([]);
+  }
+  expect(account.fetch).not.toHaveBeenCalled();
+});
 
 afterEach(() => {
   vi.restoreAllMocks();

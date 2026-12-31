@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -106,7 +107,7 @@ function signature(selection: SharingSelection): string {
   ]);
 }
 /** Group recipients and their strongest role, which the dialog's selection never carries. */
-function groupSignature(part: SharingSnapshot): string {
+function groupSignature(part: SharingSnapshot, annotation = false): string {
   const groups = new Map<string, number>();
   for (const { agent, role } of part.grants.grants)
     if (agent.type === "group")
@@ -114,7 +115,9 @@ function groupSignature(part: SharingSnapshot): string {
         agent.id,
         Math.max(
           groups.get(agent.id) ?? 0,
-          ["viewer", "commenter", "editor", "manager"].indexOf(role) + 1,
+          annotation && role === "editor"
+            ? 1
+            : ["viewer", "commenter", "editor", "manager"].indexOf(role) + 1,
         ),
       );
   return JSON.stringify([...groups].sort());
@@ -127,6 +130,43 @@ export function documentGroupTargets(snapshot: SharingSnapshot): string[] {
   const companions = (snapshot as Partial<DocumentSharingSnapshot>).companions ?? [];
   const targets = companions.filter((part, index) => index === 0 || hasOwnGrants(part));
   return [snapshot.resource, ...targets.map((part) => part.resource)];
+}
+
+/** A folder link is consent to change just the link. A retry may find parts already at
+ * the requested role, but it must never repair a separately edited people list. */
+export function documentLinksMatch(
+  snapshot: DocumentSharingSnapshot,
+  roles: readonly SharingState["link"][],
+): boolean {
+  return snapshot.companions.every((part) =>
+    roles.some((link) => {
+      const selection: SharingSelection = {
+        people: snapshot.state.people,
+        link,
+        public: link === "none" ? "none" : "viewer",
+      };
+      return (
+        signature(part.state) ===
+        signature(partSelection(part, selection, snapshot.annotationAuthors))
+      );
+    }),
+  );
+}
+
+/** Apply a group change to the same verified parts as Docs' share dialog. The comments
+ * folder may have separate posting rights and annotation authors keep their own Write. */
+export function documentGroupParts(snapshot: DocumentSharingSnapshot) {
+  const targets = new Set(documentGroupTargets(snapshot));
+  return [snapshot, ...snapshot.companions]
+    .filter((part) => targets.has(part.resource))
+    .map((part) => ({
+      part,
+      handler: part.resource === snapshot.groupPart?.resource ? snapshot.groupPart : undefined,
+      role: (role: "viewer" | "editor" | null) =>
+        role === "editor" && snapshot.annotationAuthors?.has(part.resource)
+          ? ("viewer" as const)
+          : role,
+    }));
 }
 function relative(root: string, url: string): string {
   return url.startsWith(root) && url !== root ? url.slice(root.length) : "the document folder";
@@ -346,7 +386,9 @@ export async function loadDocumentSharing(
   const differing = companions.filter(
     (part) => signature(part.state) !== signature(partSelection(part, state, annotationAuthors)),
   );
-  const groupsDiffer = companions.filter((part) => groupSignature(part) !== groupSignature(main));
+  const groupsDiffer = companions.filter(
+    (part) => groupSignature(part) !== groupSignature(main, annotationAuthors.has(part.resource)),
+  );
   const unmanaged = companions.find((part) => !part.canManage);
   const name = (parts: readonly SharingSnapshot[]) =>
     parts.map((part) => relative(layout.container, part.resource)).join(", ");

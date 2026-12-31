@@ -1,9 +1,10 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 
 import { wacView } from "../../../lib/wac-view";
 import { DependentSharingAdapter } from "../../../shell/share/dependent-adapter";
-import type { SharingAdapter, SharingState } from "../../../shell/share/types";
+import { ShareError, type SharingAdapter, type SharingState } from "../../../shell/share/types";
 import { VerifiedWacSharingAdapter, wacOnlyFetch } from "../../../shell/share/verified-wac-adapter";
 import { WacSharingAdapter } from "../../../shell/share/wac-adapter";
 import { isDirectChild } from "../../docs/lib/model/layout";
@@ -28,6 +29,7 @@ const shows = (note: PicturedNote, picture: string, storageUrl: string) =>
 
 /** Everyone with the link, among the people that access is kept by. */
 const ANYONE = "";
+const groupKey = (id: string) => `group:${id}`;
 /**
  * Who may see a picture for a reason of its own, with the other notes of this person's that show
  * it to them.
@@ -35,16 +37,17 @@ const ANYONE = "";
 type OtherAccess = ReadonlyMap<string, readonly PicturedNote[]>;
 
 /** The people who can see a file, and {@link ANYONE} when its link is enough. */
-const readers = ({ people, general }: SharingState) => [
+const readers = ({ people, groups, general }: SharingState) => [
   ...people.map((person) => person.webId),
+  ...(groups ?? []).map(groupKey),
   ...(general.mode === "restricted" ? [] : [ANYONE]),
 ];
 
 /** Whether somebody who has the note can't see a picture of it. */
 const unseen = (note: SharingState, picture: SharingState) => {
   if (picture.general.mode !== "restricted") return false;
-  const sees = new Set(picture.people.map((person) => person.webId));
-  return note.general.mode !== "restricted" || note.people.some(({ webId }) => !sees.has(webId));
+  const sees = new Set(readers(picture));
+  return readers(note).some((reader) => !sees.has(reader));
 };
 
 /**
@@ -97,6 +100,12 @@ class PictureAccess implements SharingAdapter {
     return {
       ...state,
       people: state.people.filter((person) => !others.has(person.webId)),
+      ...(state.groups && {
+        groups: state.groups.filter((id) => !others.has(groupKey(id))),
+      }),
+      ...(state.groupRoles && {
+        groupRoles: new Map([...state.groupRoles].filter(([id]) => !others.has(groupKey(id)))),
+      }),
       general: others.has(ANYONE) ? { mode: "restricted" } : state.general,
     };
   }
@@ -105,6 +114,10 @@ class PictureAccess implements SharingAdapter {
   }
   async setGeneral(...args: Parameters<SharingAdapter["setGeneral"]>) {
     if (args[2]?.narrowOnly || !this.held.has(args[0])) await this.inner.setGeneral(...args);
+  }
+  async setGroup(...args: Parameters<NonNullable<SharingAdapter["setGroup"]>>) {
+    if (!this.inner.setGroup) throw new ShareError("unsupported");
+    if (args[3]?.narrowOnly || !this.held.has(args[0])) await this.inner.setGroup(...args);
   }
 }
 
@@ -204,6 +217,11 @@ export class NoteSharingAdapter extends DependentSharingAdapter {
     return { ...state, ...(updateWarning ? { updateWarning } : {}) };
   }
 
+  /** Images to check before removing access, even though a new reader won't receive them. */
+  get earlierImages() {
+    return this.earlier.dependents;
+  }
+
   /**
    * How many images some of the people in `state` can't see, as of the last `load`; undefined
    * when that could not be told for every image.
@@ -251,6 +269,14 @@ export class NoteSharingAdapter extends DependentSharingAdapter {
     await this.pictures.during(ANYONE, async () => {
       await super.setGeneral(...args);
       await this.narrowEarlier(() => this.earlier.setGeneral(...args));
+    });
+  }
+
+  override async setGroup(...args: Parameters<DependentSharingAdapter["setGroup"]>) {
+    if (args[2] !== null) return this.pictures.during(undefined, () => super.setGroup(...args));
+    await this.pictures.during(groupKey(args[1]), async () => {
+      await super.setGroup(...args);
+      await this.narrowEarlier(() => this.earlier.setGroup(...args));
     });
   }
 

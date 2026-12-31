@@ -6,14 +6,24 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { bounded, SAVE_RELOAD_TIMEOUT_MS } from "../../../shell/share/bounded";
 import type { DriveClient } from "../lib/client/client";
+import {
+  audienceChange,
+  audienceName,
+  changeKey,
+  type DocumentChange,
+} from "../lib/documents/audience";
 import type { FolderDocument } from "../lib/documents/document-access";
 import { appName } from "../lib/documents/documents";
 import {
   applyToDocuments,
+  checkAudienceDocuments,
   folderDocuments,
+  linkChange,
   personChange,
+  sharingSession,
   stillChosen,
 } from "../lib/documents/folder-sharing";
+import { changeGroupAccess } from "../lib/documents/group-access";
 import {
   applySharing,
   loadSharing,
@@ -45,10 +55,11 @@ export function DocumentNames({ documents }: { documents: readonly FolderDocumen
 export function DocumentScope({ documents }: { documents: readonly FolderDocument[] }) {
   return (
     <p className="text-sm text-muted-foreground">
-      Each document has one people list, even when it’s in several folders. Changes apply
-      everywhere.
+      Changes apply everywhere, even if a document is in several folders.
       {documents.some(({ app }) => app === "docs") &&
-        " People you add can see earlier versions in Docs, including deleted text."}
+        " People can see earlier versions in Docs, including deleted text."}
+      {documents.some(({ app }) => app === "sheets") &&
+        " Spreadsheet access includes previous edits, even deleted content."}
     </p>
   );
 }
@@ -117,6 +128,7 @@ function FolderSharing(props: FolderProps) {
       signal: AbortSignal,
       folder: SharingSnapshot,
       account: PodSession,
+      retry = false,
     ) => {
       const { change, documents } = batch;
       if (!stillChosen(folder, change)) {
@@ -132,6 +144,8 @@ function FolderSharing(props: FolderProps) {
         url,
         { documents, change },
         signal,
+        undefined,
+        { retry },
       );
       signal.throwIfAborted();
       remember({
@@ -148,21 +162,27 @@ function FolderSharing(props: FolderProps) {
     [client, url, remember],
   );
 
-  const apply = useCallback<NonNullable<DriveSharingAdapterOptions["apply"]>>(
-    async (transport, snapshot, selection, signal = new AbortController().signal) => {
+  const applyChange = useCallback(
+    async (
+      account: PodSession,
+      change: DocumentChange | undefined,
+      signal: AbortSignal,
+      save: () => Promise<SharingSnapshot>,
+    ) => {
       const { list, checked } = choice.current;
-      const change = personChange(snapshot, selection);
-      if (!change || !checked || (Array.isArray(list) && !list.length))
-        return applySharing(transport, snapshot, selection);
+      if (!change || !checked || (Array.isArray(list) && !list.length)) return save();
       if (!Array.isArray(list)) throw new Error("Check which documents to share first.");
-      const batch = { documents: list, change, remaining: [] };
+      const batch = change.kind
+        ? await checkAudienceDocuments(account, client, url, change, list, signal)
+        : { documents: list, change, remaining: [] };
+      signal.throwIfAborted();
       const uncertain = () => remember({ ...batch, checkFolder: true });
       const settled = pendingReport(session, url, batch);
       signal.addEventListener("abort", uncertain, { once: true });
       try {
         let folder: SharingSnapshot;
         try {
-          folder = await applySharing(transport, snapshot, selection);
+          folder = await save();
         } catch (error) {
           if (error instanceof SharingRefreshError || error instanceof SharingIncompleteError)
             uncertain();
@@ -171,14 +191,38 @@ function FolderSharing(props: FolderProps) {
         signal.throwIfAborted();
         // A partial result is a real folder change. The shell reloads that change, sends the
         // folder notice once and leaves the failed documents here for an independent retry.
-        await finish(batch, signal, folder, { ...session, fetch: transport.fetch });
+        await finish(batch, signal, folder, account);
         return folder;
       } finally {
         signal.removeEventListener("abort", uncertain);
         settled();
       }
     },
-    [finish, remember, session, url],
+    [client, finish, remember, session, url],
+  );
+
+  const apply = useCallback<NonNullable<DriveSharingAdapterOptions["apply"]>>(
+    (transport, snapshot, selection, signal = new AbortController().signal) =>
+      applyChange(
+        { ...session, fetch: transport.fetch },
+        linkChange(snapshot, selection) ?? personChange(snapshot, selection),
+        signal,
+        () => applySharing(transport, snapshot, selection),
+      ),
+    [applyChange, session],
+  );
+
+  const changeGroup = useCallback<NonNullable<DriveShareDialogProps["changeGroup"]>>(
+    async ({ id, name, before, role }, signal, saved) => {
+      const account = sharingSession(session, signal);
+      const change = audienceChange({ kind: "group", id, name }, before, role);
+      await applyChange(account, change, signal, async () => {
+        const folder = await changeGroupAccess(account, url, change, signal);
+        saved();
+        return folder;
+      });
+    },
+    [applyChange, session, url],
   );
 
   const count = Array.isArray(list) ? list.length : 0;
@@ -192,6 +236,7 @@ function FolderSharing(props: FolderProps) {
       ? undefined
       : {
           disabled: !Array.isArray(list) && checked,
+          publicDocuments: checked ? count : 0,
           render: (busy, retry) => (
             <div className="su-stack text-sm [overflow-wrap:anywhere]">
               {list === "loading" ? (
@@ -227,7 +272,7 @@ function FolderSharing(props: FolderProps) {
                 </div>
               ) : (
                 count > 0 && (
-                  <div>
+                  <div className="su-stack su-small-gap">
                     <label className="flex items-center gap-2 py-2" htmlFor={id}>
                       <Checkbox
                         id={id}
@@ -241,16 +286,25 @@ function FolderSharing(props: FolderProps) {
                     </label>
                     <DocumentNames documents={list} />
                     {checked && <DocumentScope documents={list} />}
-                    <p className="mt-1 text-muted-foreground">
-                      {checked
-                        ? "Only people you add, change or remove by name. Links, groups and other items with separate access stay as they are."
-                        : "The documents keep their current access, even if you remove someone here."}
+                    <p className="text-muted-foreground">
+                      {checked ? (
+                        <>
+                          <strong>
+                            “Anyone with the link” makes{" "}
+                            {count === 1 ? "this document" : "these documents"} public too.
+                          </strong>{" "}
+                          We’ll name documents with different group or link access and leave them
+                          unchanged. Removing a group or link keeps individual access.
+                        </>
+                      ) : (
+                        "The documents keep their current access, even if you remove someone here."
+                      )}
                     </p>
                   </div>
                 )
               )}
               {[...reports.values()].map((batch) => (
-                <div key={batch.change.webId} className="su-stack">
+                <div key={changeKey(batch.change)} className="su-stack">
                   {batch.documents.length > 0 && (
                     <>
                       <p role="alert">
@@ -259,10 +313,20 @@ function FolderSharing(props: FolderProps) {
                           : "The folder changed. "}
                         {batch.change.narrowOnly
                           ? batch.change.role
-                            ? `${batch.change.webId} may still be able to edit the following documents.`
-                            : `${batch.change.webId} may still have access to the following documents.`
-                          : `Couldn't confirm sharing these documents with ${batch.change.webId} as ${batch.change.role === "editor" ? "an editor" : "a viewer"}.`}
+                            ? `${audienceName(batch.change)} may still be able to edit the following documents.`
+                            : `${audienceName(batch.change)} may still have access to the following documents.`
+                          : `Couldn't confirm sharing these documents with ${audienceName(batch.change)} as ${batch.change.role === "editor" ? "an editor" : "a viewer"}.`}
                       </p>
+                      {batch.change.kind === "public" && !batch.change.narrowOnly && (
+                        <p>
+                          Some parts may already be public. Retrying makes these documents public.
+                          Anyone can {batch.change.role === "editor" ? "edit" : "read"} them without
+                          signing in.
+                        </p>
+                      )}
+                      {batch.change.kind === "group" && !batch.change.narrowOnly && (
+                        <p>The group may already have access to parts of these documents.</p>
+                      )}
                       <DocumentNames documents={batch.documents.map(currentTitle)} />
                       <div className="flex flex-wrap gap-2">
                         <Button
@@ -272,7 +336,7 @@ function FolderSharing(props: FolderProps) {
                             retry(async (signal) => {
                               const folder = await loadSharing(session, url);
                               try {
-                                await finish(batch, signal, folder, session);
+                                await finish(batch, signal, folder, session, true);
                               } catch (error) {
                                 if (error instanceof SharingIncompleteError)
                                   throw new DriveShareError("conflict", error.message);
@@ -303,10 +367,23 @@ function FolderSharing(props: FolderProps) {
                       {message}
                     </p>
                   ))}
+                  {!batch.documents.length && batch.remaining.length > 0 && (
+                    <div>
+                      <Button
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => remember({ ...batch, remaining: [] })}
+                      >
+                        Dismiss notice
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
           ),
         };
-  return <DriveShareDialog {...props} apply={apply} peopleScope={scope} />;
+  return (
+    <DriveShareDialog {...props} apply={apply} changeGroup={changeGroup} peopleScope={scope} />
+  );
 }

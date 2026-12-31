@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { AclResource } from "@solid/object";
@@ -362,4 +363,21 @@ it.each([
     return new Response(response.body, { status: response.status, headers });
   });
   expect((await service.open(book.container)).readOnly).toBe(true);
+});
+
+it("refuses symbolic changes without a verified group writer", async () => {
+  const { adapter, book } = await setup();
+  await adapter.load(book.container, signal());
+  await expect(
+    adapter.setGroup(book.container, `${POD}groups/family.ttl#this`, "editor"),
+  ).rejects.toMatchObject({ code: "unsupported" });
+});
+
+it("keeps the same access adapter for a workbook read, a person change and its verification", async () => {
+  const { adapter, book, session } = await setup();
+  const workbook = new WorkbookSharingAdapter(session, adapter);
+  await workbook.load(book.container, signal());
+  await workbook.setPerson(book.container, READER, "viewer");
+  const state = await adapter.load(book.container, signal());
+  expect(state.people.find((person) => person.webId === READER)?.role).toBe("viewer");
 });

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3 Astra
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { readScopedGrants } from "@jeswr/pod-access/roles";
@@ -103,13 +104,15 @@ export function commentGroupPart(session: SharingSession, resource: string): Gro
   return {
     resource,
     read: async (signal) => (await read(signal)).current.grants.grants,
-    async change(id, role, signal) {
+    async change(id, role, signal, expected) {
       if (safeHttpIri(id) !== id) throw new SharingError(UNAVAILABLE);
       const { transport, current } = await read(signal);
       const rows = (snapshot: SharingSnapshot) =>
         snapshot.grants.grants.filter(({ agent }) => agent.type === "group" && agent.id === id);
       const before = rows(current);
       if (before.some((row) => row.inherited || row.role === "manager"))
+        throw new SharingError(UNAVAILABLE);
+      if (expected !== undefined && (before[0]?.role ?? null) !== expected)
         throw new SharingError(UNAVAILABLE);
       if ((before[0]?.role ?? null) === role) return;
       const dataset = new Store([...current.policy.dataset]);

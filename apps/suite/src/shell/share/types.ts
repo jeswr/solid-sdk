@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
@@ -17,6 +18,8 @@ export interface SharePerson {
 }
 export interface SharingState extends SharingGrantRestrictions {
   groups?: readonly string[];
+  /** Verified, directly editable group roles, when the file adapter supports setGroup. */
+  groupRoles?: ReadonlyMap<string, "viewer" | "editor">;
   people: SharePerson[];
   general: SharingGeneralAccess;
   canManage: boolean;
@@ -53,6 +56,12 @@ export interface SharingAdapter {
   setGeneral(
     url: string,
     general: SharingState["general"],
+    opts?: ShareWriteOptions,
+  ): Promise<void>;
+  setGroup?(
+    url: string,
+    id: string,
+    role: "viewer" | "editor" | null,
     opts?: ShareWriteOptions,
   ): Promise<void>;
   /** Give the people reported as `behind` the access shown for them. */

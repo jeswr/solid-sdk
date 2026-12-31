@@ -3,7 +3,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PlacementOffers } from "@/apps/drive/components/placement-offers";
 import type { FolderDocument } from "@/apps/drive/lib/documents/document-access";
-import { applyToDocuments } from "@/apps/drive/lib/documents/folder-sharing";
+import {
+  applyToDocuments,
+  checkAudienceDocuments,
+} from "@/apps/drive/lib/documents/folder-sharing";
 import { hrefFor } from "@/apps/drive/lib/files/urls";
 import { loadSharing, type SharingSnapshot } from "@/apps/drive/lib/sharing/adapter";
 import {
@@ -16,6 +19,7 @@ import {
 import type { PodSession } from "@/lib/session/types";
 import { tellShared } from "@/lib/shared/tell";
 import { PUBLIC_SUITE_URL } from "@/lib/urls";
+import { groupDirectory } from "@/shell/groups/client";
 import {
   act,
   cleanup,
@@ -32,7 +36,9 @@ vi.mock("@/apps/drive/lib/sharing/adapter", async (original) => ({
 vi.mock("@/apps/drive/lib/documents/folder-sharing", async (original) => ({
   ...(await original<typeof import("@/apps/drive/lib/documents/folder-sharing")>()),
   applyToDocuments: vi.fn(),
+  checkAudienceDocuments: vi.fn(),
 }));
+vi.mock("@/shell/groups/client", () => ({ groupDirectory: vi.fn() }));
 vi.mock("@/lib/shared/tell", async (original) => ({
   ...(await original<typeof import("@/lib/shared/tell")>()),
   tellShared: vi.fn(),
@@ -73,6 +79,42 @@ const snapshot = (withPeople = true, others = false) =>
 const load = vi.mocked(loadSharing);
 const run = vi.mocked(applyToDocuments);
 const tell = vi.mocked(tellShared);
+const preflight = vi.mocked(checkAudienceDocuments);
+const group = { name: "Book club", id: `${session.storageUrl}groups/book-club.ttl#this` };
+function withChoices() {
+  load.mockResolvedValue({
+    ...snapshot(false),
+    canManage: true,
+    grants: {
+      ...snapshot(false).grants,
+      grants: [
+        {
+          agent: { type: "group", id: group.id },
+          role: "editor",
+          inherited: false,
+          source: folder,
+        },
+      ],
+    },
+    state: {
+      people: [],
+      groups: [group.id],
+      link: "viewer",
+      public: "viewer",
+      general: { explicit: true, inherited: false, sources: [folder] },
+    },
+  });
+  const listing = vi.fn().mockResolvedValue({ groups: [group], unreadable: [] });
+  vi.mocked(groupDirectory).mockResolvedValue({ listing } as unknown as Awaited<
+    ReturnType<typeof groupDirectory>
+  >);
+  preflight.mockImplementation(async (_session, _client, _folder, change, docs) => ({
+    change,
+    documents: [...docs],
+    remaining: [],
+  }));
+  return listing;
+}
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -353,4 +395,157 @@ it("offers a selectable web link to just the document when the phone can't copy 
   fireEvent.focus(input);
   expect(input.selectionStart).toBe(0);
   expect(input.selectionEnd).toBe(input.value.length);
+});
+
+it("offers link and group access separately, with neither selected, and doesn't notify a group as a person", async () => {
+  withChoices();
+  await show(documents, "Share the 2 documents in Family?", true);
+  const share = button("Share documents");
+  expect(share.disabled).toBe(true);
+  const link = screen.getByRole("checkbox", { name: /Anyone with the link.*public.*Viewer/ });
+  const team = screen.getByRole("checkbox", { name: /Book club.*Editor/ });
+  for (const choice of [link, team]) expect(choice.getAttribute("aria-checked")).toBe("false");
+  expect(screen.queryByText("Notify people")).toBeNull();
+  fireEvent.click(team);
+  fireEvent.click(share);
+  await screen.findByText("Document access confirmed.");
+  expect(run).toHaveBeenCalledOnce();
+  expect(run.mock.lastCall?.[3]).toEqual({
+    change: { kind: "group", ...group, before: null, role: "editor", narrowOnly: false },
+    documents,
+  });
+  expect(tell).not.toHaveBeenCalled();
+});
+
+it("says when groups cannot be read, lets the person check again and offers only verified groups", async () => {
+  const listing = withChoices();
+  listing
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ groups: [], unreadable: [group] });
+  await show([first], "Share the document in Family?");
+  expect(screen.getByRole("alert").textContent).toContain("Couldn't read");
+  expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  click("Check groups again");
+  await screen.findByText(/Couldn't verify.*Book club/);
+  expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  click("Check groups again");
+  await screen.findByRole("checkbox", { name: /Book club/ });
+  click("Keep existing access");
+  expect(preflight).not.toHaveBeenCalled();
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("checking groups again cannot turn a selected public viewer into a public editor", async () => {
+  const listing = withChoices();
+  listing.mockRejectedValueOnce(new Error("offline"));
+  const current = await load(session, folder);
+  await show([first], "Share the document in Family?");
+  const link = screen.getByRole("checkbox", { name: /Anyone with the link.*Viewer/ });
+  fireEvent.click(link);
+  expect(button("Share document").disabled).toBe(false);
+  load.mockResolvedValueOnce({ ...current, state: { ...current.state, link: "editor" } });
+  click("Check groups again");
+  const refreshed = await screen.findByRole("checkbox", { name: /Anyone with the link.*Editor/ });
+  expect(refreshed.getAttribute("aria-checked")).toBe("false");
+  expect(button("Share document").disabled).toBe(true);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("checking groups again keeps the chosen people and roles without adding new or promoted people", async () => {
+  const listing = withChoices();
+  listing.mockRejectedValueOnce(new Error("offline"));
+  const current = await load(session, folder);
+  const earlier = snapshot().state.people;
+  const later = earlier.map((person) =>
+    person.webId === viewer ? { ...person, role: "editor" as const } : person,
+  );
+  const newcomers = later
+    .filter(({ webId }) => webId === viewer)
+    .map((person) => ({ ...person, webId: "https://pod.example/jo/profile#me" }));
+  load.mockResolvedValueOnce({ ...current, state: { ...current.state, people: earlier } });
+  await show([first], "Share the document in Family?");
+  expect(screen.getByRole("checkbox", { name: /lee.*Viewer/ }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  load.mockResolvedValueOnce({
+    ...current,
+    state: { ...current.state, people: [...later, ...newcomers] },
+  });
+  click("Check groups again");
+  await screen.findByRole("checkbox", { name: /Book club/ });
+  for (const name of [/lee.*Editor/, /jo.*Editor/])
+    expect(screen.getByRole("checkbox", { name }).getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByRole("checkbox", { name: /lin.*Editor/ }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  click("Share document");
+  await screen.findByText("Document access confirmed.");
+  expect(run).toHaveBeenCalledOnce();
+  expect(run.mock.lastCall?.[3].change).toMatchObject({ webId: editor, role: "editor" });
+});
+
+it("doesn't write if a selected audience is unsupported and names documents with separate sharing", async () => {
+  withChoices();
+  await show(documents, "Share the 2 documents in Family?");
+  const link = screen.getByRole("checkbox", { name: /Anyone with the link/ });
+  fireEvent.click(link);
+  const body = screen.getByRole("region", { name: "Document access" });
+  expect(body.tabIndex).toBe(0);
+  body.scrollTop = 300;
+  preflight.mockRejectedValueOnce(new Error("This server doesn't support links."));
+  click("Share documents");
+  await screen.findByText(/doesn't support links/);
+  await waitFor(() => expect(body.scrollTop).toBe(0));
+  expect(run).not.toHaveBeenCalled();
+  expect(link.getAttribute("aria-checked")).toBe("true");
+  preflight.mockImplementationOnce(async (_session, _client, _folder, change) => ({
+    change,
+    documents: [second],
+    remaining: ["Budget has different access."],
+  }));
+  body.scrollTop = 200;
+  click("Share documents");
+  await screen.findByText("Some documents kept their own sharing.");
+  await waitFor(() => expect(body.scrollTop).toBe(0));
+  expect(screen.getByText("Budget has different access.")).toBeTruthy();
+  expect(run.mock.lastCall?.[3]).toEqual({
+    change: { kind: "public", role: "viewer", before: null, narrowOnly: false },
+    documents: [second],
+  });
+  expect(tell).not.toHaveBeenCalled();
+});
+
+it("restores just the failed group and public pairs and requires a fresh retry click", async () => {
+  withChoices();
+  run
+    .mockResolvedValueOnce({ failed: [first], remaining: [], added: [] })
+    .mockResolvedValueOnce({ failed: [second], remaining: [], added: [] });
+  await show(documents, "Share the 2 documents in Family?");
+  for (const choice of screen.getAllByRole("checkbox")) fireEvent.click(choice);
+  click("Share documents");
+  await screen.findByText(/Retrying makes these documents public/);
+  const key = sessionStorage.key(0) as string;
+  const saved = sessionStorage.getItem(key) as string;
+  expect(saved).not.toContain(group.name);
+  cleanup();
+  const unfinished = currentPlacement(session);
+  if (!unfinished) throw new Error("The failed offer was lost");
+  closePlacement(unfinished);
+  sessionStorage.setItem(key, saved);
+  await recoverPlacement(session);
+  render(<PlacementOffers session={session} />);
+  await screen.findByText(/Retrying makes these documents public/);
+  expect(screen.getByText(/Group https:/).textContent).toContain(group.id);
+  expect(run).toHaveBeenCalledTimes(2);
+  click("Retry documents");
+  await screen.findByText("Document access confirmed.");
+  expect(
+    run.mock.calls
+      .slice(2)
+      .map((call) => [call[3].change.kind, call[3].documents.map((doc) => doc.url)]),
+  ).toEqual([
+    ["public", [first.url]],
+    ["group", [second.url]],
+  ]);
+  expect(tell).not.toHaveBeenCalled();
 });

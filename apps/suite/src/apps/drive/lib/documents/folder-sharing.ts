@@ -1,15 +1,20 @@
 // AUTHORED-BY Codex GPT-6
+import { GROUP_UNSUPPORTED } from "@jeswr/suite-groups";
 import { isDirectChild } from "@jeswr/suite-sdk/shared";
 import { shareRoleRank } from "@jeswr/suite-ui/sharing";
 import { mapConcurrent } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
+import { ShareError } from "@/shell/share/types";
 import type { DriveClient } from "../client/client";
 import { isOwnStorage } from "../client/ownership";
 import { isShortcut } from "../files/paths";
 import { loadSharing, type SharingSnapshot } from "../sharing/adapter";
 import type { SharingSelection } from "../sharing/types";
+import { type AudienceChange, audienceChange, type DocumentChange } from "./audience";
 import { changeDocumentAccess, type FolderDocument, type PersonChange } from "./document-access";
+import { prepareAudienceDocument, SeparateAccess } from "./document-audience";
 import { readDocumentText } from "./documents";
+import { checkGroup, groupRole } from "./group-access";
 import { appOfDocument, findPlaced, readShortcut } from "./shortcuts";
 
 /** The app adapters also have reads and writes of their own, including pictures
@@ -59,7 +64,7 @@ export async function folderDocuments(
   );
 }
 
-/** Only the one named person being edited. A link, group, or repair never fans out. */
+/** Identify the single named person being edited. */
 export function personChange(
   before: SharingSnapshot,
   selection: SharingSelection,
@@ -81,7 +86,31 @@ export function personChange(
   };
 }
 
-/** People to offer when a document is added. Never expand groups or copy public links. */
+/** A link edit is a single choice. A combined change or a repair never fans out. */
+export function linkChange(
+  snapshot: SharingSnapshot,
+  selection: SharingSelection,
+): AudienceChange | undefined {
+  const { state } = snapshot;
+  if (state.link === selection.link) return;
+  if (
+    snapshot.contentsDiffer ||
+    state.general.inherited ||
+    selection.public !== (selection.link === "none" ? "none" : "viewer") ||
+    selection.people.length !== state.people.length ||
+    state.people.some(
+      ({ webId, role }) => !selection.people.some((p) => p.webId === webId && p.role === role),
+    )
+  )
+    throw new Error("Review the folder's separate access before changing its link.");
+  return audienceChange(
+    { kind: "public" },
+    state.link === "none" ? null : state.link,
+    selection.link === "none" ? null : selection.link,
+  );
+}
+
+/** Named people to offer when a document is added. Group and public access are separate choices. */
 export function folderPeople(snapshot: SharingSnapshot, self: string): PersonChange[] {
   if (snapshot.contentsDiffer) return [];
   return snapshot.state.people.flatMap(({ webId, role }) =>
@@ -92,7 +121,7 @@ export function folderPeople(snapshot: SharingSnapshot, self: string): PersonCha
 }
 
 export interface DocumentBatch {
-  readonly change: PersonChange;
+  readonly change: DocumentChange;
   readonly documents: readonly FolderDocument[];
 }
 
@@ -102,9 +131,85 @@ export interface DocumentOutcome {
   readonly remaining: string[];
 }
 
-export function stillChosen(snapshot: SharingSnapshot, change: PersonChange): boolean {
+export function stillChosen(
+  snapshot: SharingSnapshot,
+  change: DocumentChange,
+  placement = false,
+): boolean {
+  if (change.kind) {
+    if (!snapshot.canManage || snapshot.contentsDiffer) return false;
+    // A placement can copy the effective role the owner selected, including a role
+    // inherited from a parent. A folder mutation must confirm its own rule.
+    const allowInherited = placement && !change.before && !!change.role;
+    if (change.kind === "public")
+      return (
+        (allowInherited || !snapshot.state.general.inherited) &&
+        snapshot.state.link === (change.role ?? "none")
+      );
+    try {
+      return groupRole(snapshot, change.id, allowInherited) === change.role;
+    } catch {
+      return false;
+    }
+  }
   const actual = snapshot.state.people.find((person) => person.webId === change.webId);
   return !snapshot.contentsDiffer && (actual?.role ?? null) === change.role;
+}
+
+async function verifyPointer(client: DriveClient, folder: string, document: FolderDocument) {
+  const { shortcut, url, app } = document;
+  if (
+    !isShortcut(shortcut) ||
+    !isDirectChild(shortcut, folder) ||
+    (await readShortcut(client, shortcut)) !== url ||
+    // An empty folder left behind after a workbook was removed is not a spreadsheet.
+    (app === "sheets" && !(await client.stat(url)).workbook)
+  )
+    throw new Error("The document changed.");
+}
+
+/** A preflight never creates a policy. Unsupported servers must be detected before the
+ * folder changes. A document with its own choice is named and left out of the batch. */
+export async function checkAudienceDocuments(
+  session: PodSession,
+  client: DriveClient,
+  folder: string,
+  change: AudienceChange,
+  documents: readonly FolderDocument[],
+  signal: AbortSignal,
+) {
+  const account = sharingSession(session, signal);
+  if (change.kind === "group") await checkGroup(account, change);
+  const remaining: string[] = [];
+  const checked = await mapConcurrent(
+    documents,
+    async (document) => {
+      try {
+        await verifyPointer(client, folder, document);
+        await prepareAudienceDocument(account, document, change, signal, async () => {
+          throw new Error("Document checks must be read-only.");
+        });
+        return [document];
+      } catch (error) {
+        if (error instanceof SeparateAccess) {
+          remaining.push(`${document.name} — ${error.message}`);
+          return [];
+        }
+        const unsupported =
+          (error instanceof ShareError && error.code === "unsupported") ||
+          (error instanceof Error && error.message === GROUP_UNSUPPORTED);
+        const why = unsupported
+          ? `Drive can't change ${change.kind === "group" ? "group" : "public"} access to ${document.name} with this pod's sharing rules.`
+          : `Couldn't check access to ${document.name}.`;
+        throw new Error(`${why} Nothing was changed. Check sharing in the document.`, {
+          cause: error,
+        });
+      }
+    },
+    3,
+  );
+  signal.throwIfAborted();
+  return { change, documents: checked.flat(), remaining };
 }
 
 /**
@@ -118,6 +223,7 @@ export async function applyToDocuments(
   { change, documents }: DocumentBatch,
   signal: AbortSignal,
   inviting?: Set<string>,
+  { retry = false, placement = false }: { retry?: boolean; placement?: boolean } = {},
 ): Promise<DocumentOutcome> {
   const failed: FolderDocument[] = [];
   const added: FolderDocument[] = [];
@@ -126,35 +232,50 @@ export async function applyToDocuments(
   await mapConcurrent(
     documents,
     async (document) => {
+      let writing = false;
       try {
-        const { shortcut, name, url } = document;
+        const { name } = document;
         if (
           session.active?.() === false ||
           session.storageUrl !== client.storageUrl ||
-          !isOwnStorage(folder, session.storageUrl) ||
-          !isShortcut(shortcut) ||
-          !isDirectChild(shortcut, folder)
+          !isOwnStorage(folder, session.storageUrl)
         )
           throw new Error("The folder changed.");
         const confirm = async () => {
           signal.throwIfAborted();
+          await verifyPointer(client, folder, document);
           if (
-            (await readShortcut(client, shortcut)) !== url ||
-            // A folder left behind after a workbook was removed is not a
-            // spreadsheet. A grant there would cover every inheriting file.
-            (document.app === "sheets" && !(await client.stat(url)).workbook) ||
-            !stillChosen(await loadSharing(account, folder), change) ||
+            !stillChosen(await loadSharing(account, folder), change, placement) ||
             session.active?.() === false
           )
             throw new Error("The document or folder access changed.");
         };
+        if (change.kind) {
+          await confirm();
+          if (change.kind === "group") await checkGroup(account, change);
+          const apply = await prepareAudienceDocument(
+            account,
+            document,
+            change,
+            signal,
+            confirm,
+            retry,
+          );
+          writing = true;
+          const result = await apply();
+          await confirm();
+          if (result.remaining) remaining.push(`${name} — ${result.remaining}`);
+          return;
+        }
         const result = await changeDocumentAccess(account, document, change, signal, confirm, {
           inviting,
         });
         if (result.added) added.push(document);
         if (result.remaining) remaining.push(`${name} — ${result.remaining}`);
-      } catch {
-        failed.push(document);
+      } catch (error) {
+        if (!writing && error instanceof SeparateAccess)
+          remaining.push(`${document.name} — ${error.message}`);
+        else failed.push(document);
       }
     },
     3,

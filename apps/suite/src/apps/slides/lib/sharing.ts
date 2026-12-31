@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -55,7 +56,8 @@ export class DeckSharingAdapter extends DependentSharingAdapter {
       updateWarning: [state.updateWarning, warning].filter(Boolean).join(" "),
     };
   }
-  private async formerPictures(): Promise<readonly string[]> {
+  /** The same uploads the adapter will check when taking access away. */
+  async formerPictures(): Promise<readonly string[]> {
     this.former ??= ((await this.uploads?.()) ?? []).filter(
       (picture) => !this.pictures.includes(picture),
     );
@@ -78,6 +80,17 @@ export class DeckSharingAdapter extends DependentSharingAdapter {
         "general",
         (state) => state.general.mode === "restricted",
         (picture) => this.files.setGeneral(picture, { mode: "restricted" }, { narrowOnly: true }),
+      );
+  }
+  override async setGroup(...change: Parameters<DependentSharingAdapter["setGroup"]>) {
+    await super.setGroup(...change);
+    const [, id, role] = change;
+    const write = this.files.setGroup?.bind(this.files);
+    if (role === null && write)
+      await this.withdraw(
+        `group:${id}`,
+        (state) => !state.groups?.includes(id),
+        (picture) => write(picture, id, null, { narrowOnly: true }),
       );
   }
   private async withdraw(

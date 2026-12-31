@@ -3,7 +3,7 @@
 import { shareRoleRank, sharingGrantPolicy } from "@jeswr/suite-ui/sharing";
 import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
-import type { InsideAccess } from "../../../../shell/share/inside-access";
+import type { AgentRef, InsideAccess } from "../../../../shell/share/inside-access";
 import type { SharingAdapter, SharingState } from "../../../../shell/share/types";
 import type { CommentRoles } from "../../../slides/lib/data/comment-access";
 import type { DocumentApp } from "../client/client";
@@ -18,6 +18,7 @@ export interface FolderDocument {
 }
 
 export interface PersonChange {
+  readonly kind?: never;
   readonly webId: string;
   readonly role: "viewer" | "editor" | null;
   /** A downgrade must never invite somebody to a private document. */
@@ -89,6 +90,78 @@ async function selectedFiles(session: PodSession, webId: string) {
   };
 }
 
+export async function deckAccess(session: PodSession, url: string, files: SharingAdapter) {
+  const [{ connectSlides }, { DeckSharingAdapter }] = await Promise.all([
+    import("../../../slides/lib/data/connect"),
+    import("../../../slides/lib/sharing"),
+  ]);
+  const repository = await connectSlides(session);
+  const { deck } = await repository.read(url);
+  return new DeckSharingAdapter(session, url, deck, () => repository.pictures(url), files);
+}
+
+export async function noteAccess(
+  session: PodSession,
+  url: string,
+  files: SharingAdapter,
+  removing: boolean,
+  others?: SharingAdapter,
+) {
+  const [
+    { createNotesStore },
+    { NoteSharingAdapter },
+    { picturesShared, picturesToClose },
+    { noteImages },
+  ] = await Promise.all([
+    import("../../../notes/lib/model/store"),
+    import("../../../notes/lib/sharing"),
+    import("../../../notes/state/share-pictures"),
+    import("../../../notes/lib/images"),
+  ]);
+  await picturesShared(url);
+  const store = createNotesStore({
+    fetch: appFolderFetch(session, "notes"),
+    podRoot: session.storageUrl,
+    webId: session.webId,
+  });
+  const note = await store.read(url);
+  if (!note) throw incomplete();
+  const revisions = [
+    ...note.revisions,
+    ...picturesToClose(session.webId, url).map((src) => ({ body: `<img src="${src}">` })),
+  ];
+  let all: Awaited<ReturnType<typeof store.list>> | undefined;
+  const adapter = new NoteSharingAdapter(
+    { ...note, revisions },
+    session,
+    files,
+    () => {
+      if (!all || store.incomplete) throw incomplete();
+      return all;
+    },
+    others,
+  );
+  // Some pictures are also in another note. Consult its readers before withdrawing
+  // anything. If the list failed, Notes leaves the picture alone and reports it.
+  if (removing && (adapter.images.length || revisions.length))
+    all = await Promise.all([
+      store.list("active"),
+      store.list("archived"),
+      store.list("trashed"),
+    ]).then(
+      (lists) => lists.flat(),
+      () => undefined,
+    );
+  function keptPictures() {
+    const kept = new Set<string>();
+    for (const note of adapter.kept?.notes ?? [])
+      for (const { body } of [note, ...(note.revisions ?? [])])
+        for (const { src } of noteImages(body, session.storageUrl)) kept.add(src);
+    return kept;
+  }
+  return { adapter, keptPictures };
+}
+
 async function documentAccess(
   session: PodSession,
   { app, url }: FolderDocument,
@@ -150,28 +223,13 @@ async function documentAccess(
       return { adapter: new WorkbookSharingAdapter(session) };
     }
     case "slides": {
-      const [
-        { connectSlides },
-        { DeckSharingAdapter },
-        { CommentSharingAdapter },
-        { CommentAccess },
-      ] = await Promise.all([
-        import("../../../slides/lib/data/connect"),
-        import("../../../slides/lib/sharing"),
+      const [{ CommentSharingAdapter }, { CommentAccess }] = await Promise.all([
         import("../../../slides/lib/comment-sharing"),
         import("../../../slides/lib/data/comment-access"),
       ]);
-      const repository = await connectSlides(session);
-      const { deck } = await repository.read(url);
       const comments = new CommentAccess(session, url);
       const files = await selectedFiles(session, webId);
-      const sharing = new DeckSharingAdapter(
-        session,
-        url,
-        deck,
-        () => repository.pictures(url),
-        files.adapter,
-      );
+      const sharing = await deckAccess(session, url, files.adapter);
       // A presentation editor whose comments are private must not gain access when a
       // different person is added. Keep the other roles from the conditional read.
       let before: CommentRoles;
@@ -198,58 +256,41 @@ async function documentAccess(
       };
     }
     case "notes": {
-      const [
-        { createNotesStore },
-        { NoteSharingAdapter },
-        { picturesShared, picturesToClose },
-        { noteImages },
-      ] = await Promise.all([
-        import("../../../notes/lib/model/store"),
-        import("../../../notes/lib/sharing"),
-        import("../../../notes/state/share-pictures"),
-        import("../../../notes/lib/images"),
-      ]);
-      await picturesShared(url);
-      const store = createNotesStore({
-        fetch: appFolderFetch(session, "notes"),
-        podRoot: session.storageUrl,
-        webId: session.webId,
-      });
-      const note = await store.read(url);
-      if (!note) throw incomplete();
-      const revisions = [
-        ...note.revisions,
-        ...picturesToClose(session.webId, url).map((src) => ({ body: `<img src="${src}">` })),
-      ];
-      let all: Awaited<ReturnType<typeof store.list>> | undefined;
       const files = await selectedFiles(session, webId);
-      const adapter = new NoteSharingAdapter({ ...note, revisions }, session, files.adapter, () => {
-        if (!all || store.incomplete) throw incomplete();
-        return all;
-      });
-      // Some pictures are also in another note. Consult its readers before withdrawing
-      // anything. If the list failed, Notes leaves the picture alone and reports it.
-      if (role === null && (adapter.images.length || revisions.length))
-        all = await Promise.all([
-          store.list("active"),
-          store.list("archived"),
-          store.list("trashed"),
-        ]).then(
-          (lists) => lists.flat(),
-          () => undefined,
-        );
+      const { adapter, keptPictures } = await noteAccess(session, url, files.adapter, !role);
       return {
         adapter,
-        check: async () => {
-          const kept = new Set<string>();
-          for (const note of adapter.kept?.notes ?? [])
-            for (const { body } of [note, ...(note.revisions ?? [])])
-              for (const { src } of noteImages(body, session.storageUrl)) kept.add(src);
-          return files.check(url, adapter.images, change, kept);
-        },
+        check: async () => files.check(url, adapter.images, change, keptPictures()),
       };
     }
   }
+}
+
+export async function checkWorkbook(
+  clear: NonNullable<SharingAdapter["clearInside"]>,
+  url: string,
+  agent: AgentRef,
+  signal: AbortSignal,
+) {
+  let remaining: string | undefined;
+  let from: InsideAccess["next"];
+  const visited = new Set<string>();
+  do {
+    signal.throwIfAborted();
+    const inside: InsideAccess = await clear(url, agent, {
+      signal,
+      ...(from ? { from } : {}),
+    });
+    if (inside.unchecked.length) throw incomplete();
+    if (inside.remaining.length) remaining = "Some spreadsheet files have separate access.";
+    from = inside.next;
+    if (from) {
+      const key = JSON.stringify(from);
+      if (from.folder !== url || visited.has(key)) throw incomplete();
+      visited.add(key);
+    }
+  } while (from);
+  return remaining;
 }
 
 export interface AccessResult {
@@ -309,27 +350,12 @@ export async function changeDocumentAccess(
   // comments. Keep checking the other ways this person might still have access.
   let remaining: string | undefined;
   if (narrowOnly && app === "sheets" && adapter.clearInside) {
-    let from: InsideAccess["next"];
-    const visited = new Set<string>();
-    do {
-      signal.throwIfAborted();
-      const inside: InsideAccess = await adapter.clearInside(
-        url,
-        { type: "webid", id: webId },
-        {
-          signal,
-          ...(from ? { from } : {}),
-        },
-      );
-      if (inside.unchecked.length) throw incomplete();
-      if (inside.remaining.length) remaining = "Some spreadsheet files have separate access.";
-      from = inside.next;
-      if (from) {
-        const key = JSON.stringify(from);
-        if (from.folder !== url || visited.has(key)) throw incomplete();
-        visited.add(key);
-      }
-    } while (from);
+    remaining = await checkWorkbook(
+      adapter.clearInside.bind(adapter),
+      url,
+      { type: "webid", id: webId },
+      signal,
+    );
   }
   // Even when there was nothing to narrow, a grant may have changed while
   // checking the folder and its bookmark. Only the fresh state can settle this.

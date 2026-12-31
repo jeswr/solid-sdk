@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 
 # Drive sharing core
@@ -110,10 +111,10 @@ unclassified failure or a refused (redirected) response after the PUT began is
 `SharingRefreshError` with `committed: false`; a failed reload after an accepted write is
 `SharingRefreshError` with `committed: true`, announced as "Sharing not confirmed".
 
-Owners can edit folder roles for people and general access. The SDK writes both folder
-and member scope and removes both on revocation. Every folder dialog shows `CONTENTS_DIFFER`
-before saving: items inside with their own sharing are not shared with people added here. The
-existing `contentsDiffer` signal also keeps this notice visible. After access is removed or
+Owners can edit folder roles for people, groups and general access. The SDK writes both folder
+and member scope and removes both on revocation. Ordinary files with their own sharing
+keep it. The folder dialog explains separate access and offers a choice for linked
+documents, described below. After access is removed or
 lowered, `shell/share/inside-access.ts` takes the copies of it (`removeCopiedGrants`) off items
 inside, up to `INSIDE_LIMIT` at a time, and says what was changed, what is left and what could
 not be checked; access given directly on an item stays. A Drive folder whose own and contents access
@@ -163,6 +164,28 @@ no confirmed snapshot (an unconfirmed save, or a conflict whose access could not
 the dialog reloads from scratch through a new adapter: no control stays on access that
 can't be confirmed, and Retry is shown while it still can't be read. A group change found
 on reload refreshes Drive's cached access. A replaced adapter's late results are ignored.
+
+## Documents linked from a Drive folder
+
+`ShareFolder` lists the distinct documents reached by direct bookmarks. The owner can
+leave these out. Sharing a document changes its real files in Docs, Notes, Sheets or
+Slides wherever the document appears. A public link gives access without signing in.
+The dialog asks separately before making the documents public or publicly editable.
+When a document is added or moved, the placement offer starts with groups and the
+public link unchecked. A group stays one grant even if its membership changes.
+
+For a group or link, `lib/documents/folder-sharing.ts` checks that the server and the
+app can represent the requested access before saving the folder. Public links work
+with WAC and CSS ACP. The group directory and symbolic grants require WAC. Missing
+or unreadable groups cannot receive access. The owner can still remove a known grant
+by its identifier. A document where the selected group or link has a different role
+keeps its own setting and is named in the result.
+
+The app adapters handle history, pictures and spreadsheet contents. Editors get read
+access to embedded pictures and other people's annotations. The folder and bookmark
+are checked again during the change. An incomplete change leaves a reminder for the
+unconfirmed documents. A retry rechecks the addresses and roles, without rewriting
+the folder or sending a second invitation. Reopening Drive alone grants nothing.
 
 ## Docs companion sharing
 

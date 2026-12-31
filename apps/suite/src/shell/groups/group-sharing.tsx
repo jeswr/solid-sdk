@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
@@ -11,7 +12,7 @@ import {
   type UnreadableGroup,
 } from "@jeswr/suite-groups";
 import { useT } from "@jeswr/suite-i18n/react";
-import { Avatar, AvatarFallback, Button, type SharingPerson } from "@jeswr/suite-ui";
+import { Avatar, AvatarFallback, Button, RoleSelect, type SharingPerson } from "@jeswr/suite-ui";
 import {
   createContext,
   type Ref,
@@ -50,13 +51,26 @@ const memberCount = ({ members }: SharedGroup) =>
 /** Roles a group can hold. */
 export type GroupRole = "viewer" | "editor";
 
+/** A folder can coordinate its own permission with documents stored in other apps.
+ * Once the folder is confirmed its row must refresh even if a document fails. */
+export type GroupChangeHandler = (
+  change: { id: string; name: string; before: GroupRole | null; role: GroupRole | null },
+  signal: AbortSignal,
+  folderSaved: () => void,
+) => Promise<void>;
+
 /** A companion with its own verified access rules. Only that target uses
  * the app's handler. Group membership and suitability still go through
  * the directory, and every other target uses the normal SDK path. */
 export interface GroupPart {
   resource: string;
   read(signal?: AbortSignal): Promise<readonly RoleGrant[]>;
-  change(id: string, role: GroupRole | null, signal: AbortSignal): Promise<void>;
+  change(
+    id: string,
+    role: GroupRole | null,
+    signal: AbortSignal,
+    expected?: GroupRole | null,
+  ): Promise<void>;
 }
 /** The dialog's one Add button shares with the groups that were picked through this. */
 export interface GroupSharingHandle {
@@ -81,6 +95,8 @@ export function GroupSharing({
   onRemoved,
   onShared,
   onUnsupported,
+  onRetryRead,
+  changeGroup,
   hold,
   removeOnly = false,
   noGroupGrants = false,
@@ -92,14 +108,17 @@ export function GroupSharing({
   session: GroupsSession;
   url: string;
   disabled?: boolean;
-  onSaved?(): void;
+  onSaved?(incomplete?: boolean): void;
+  changeGroup?: GroupChangeHandler | undefined;
   /**
    * AUTHORED-BY Claude Opus 5.6: a group's access to every target was removed. `unclear`: saving
    * took too long, so it may have been.
    */
-  onRemoved?(group: { id: string; name: string }, unclear?: boolean): void;
+  onRemoved?(group: { id: string; name: string }, unclear?: boolean, reduced?: boolean): void;
   /** AUTHORED-BY Claude Opus 5.6: this pod can't share with groups. */
   onUnsupported?(): void;
+  /** Give focus back to the picker before its retry button disappears. */
+  onRetryRead?(): void;
   /** AUTHORED-BY Claude Opus 5.6: a group was given access. */
   onShared?(group: { id: string; name: string }): void;
   /**
@@ -135,6 +154,7 @@ export function GroupSharing({
   /** The groups with access to every target. */
   const [complete, setComplete] = useState<ReadonlySet<string>>(new Set());
   const [message, setMessage] = useState("");
+  const [readFailed, setReadFailed] = useState(false);
   const [ready, setReady] = useState(false);
   const [unsupported, setUnsupported] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -165,12 +185,14 @@ export function GroupSharing({
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision reloads grants after a mutation; targetKey covers the targets and companion read by readTarget.
   useEffect(() => {
-    let live = true;
+    const request = new AbortController();
     setReady(false);
     setUnsupported(false);
-    void (async () => {
+    setReadFailed(false);
+    async function read(signal: AbortSignal) {
       const directory = await groupDirectory(session);
       const { groups, unreadable } = await directory.listing();
+      signal.throwIfAborted();
       // A group stays listed while ANY backing resource still holds it, so a partly failed
       // removal never hides access that remains on another target.
       const held = new Map<string, RoleGrant>();
@@ -180,7 +202,8 @@ export function GroupSharing({
       // Always reload after a group change, including one that only partly succeeded.
       const checked = noGroupGrants && revision === 0;
       for (const target of checked ? [] : new Set([url, ...targets])) {
-        const grants = await readTarget(target);
+        const grants = await readTarget(target, signal);
+        signal.throwIfAborted();
         const here = new Set<string>();
         for (const grant of grants) {
           if (grant.agent.type !== "group") continue;
@@ -193,7 +216,7 @@ export function GroupSharing({
         }
         if (wanted.has(target)) for (const id of here) counts.set(id, (counts.get(id) ?? 0) + 1);
       }
-      if (live) {
+      if (!request.signal.aborted) {
         setGroups(groups);
         setUnreadable(unreadable);
         setGrants([...held.values()]);
@@ -202,25 +225,28 @@ export function GroupSharing({
         );
         setReady(true);
       }
-    })().catch((error) => {
-      if (!live) return;
-      // Nothing the person can do about it here: Groups & family in Settings says why.
+    }
+    const result = changeGroup
+      ? bounded(read, SAVE_RELOAD_TIMEOUT_MS, "Folder groups", request.signal)
+      : read(request.signal);
+    void result.catch((error) => {
+      if (request.signal.aborted) return;
       if (error instanceof Error && error.message === GROUP_UNSUPPORTED) {
         setUnsupported(true);
         onUnsupported?.();
         return;
       }
-      setMessage(
-        error instanceof Error
-          ? error.message === GROUP_UNSAFE
-            ? "Group sharing has stopped working. Open Groups & family below to see why."
-            : error.message
-          : "Groups couldn't be loaded",
-      );
+      if (changeGroup) setReadFailed(true);
+      else
+        setMessage(
+          error instanceof Error
+            ? error.message === GROUP_UNSAFE
+              ? "Group sharing has stopped working. Open Groups & family below to see why."
+              : error.message
+            : "Groups couldn't be loaded",
+        );
     });
-    return () => {
-      live = false;
-    };
+    return () => request.abort();
   }, [session, url, targetKey, revision, noGroupGrants]);
   const [choices, holders] = useMemo(() => {
     if (!ready) return [[], []];
@@ -246,7 +272,7 @@ export function GroupSharing({
   useImperativeHandle(ref, () => ({
     share: async (ids, role) => {
       const members = new Set<string>();
-      const complete = await save((signal) => share(signal, ids, role, members), {
+      const complete = await save((signal, saved) => share(signal, ids, role, members, saved), {
         // Access can be saved although its answer was lost: none of these had it before.
         landed: async () => {
           const found = await Promise.all(ids.map(hasAccess));
@@ -262,8 +288,12 @@ export function GroupSharing({
    * and before anything else can be saved, whether everything was saved all the same.
    */
   async function save(
-    write: (signal: AbortSignal, onGone: () => void) => Promise<void>,
-    { removing, landed }: { removing?: string; landed?: () => Promise<boolean> } = {},
+    write: (signal: AbortSignal, onSaved: () => void) => Promise<void>,
+    {
+      removing,
+      reduced,
+      landed,
+    }: { removing?: string; reduced?: boolean; landed?: () => Promise<boolean> } = {},
   ) {
     if (writing.current || !ready || connection.disabled) return false;
     writing.current = true;
@@ -274,15 +304,18 @@ export function GroupSharing({
     const leaving = removing
       ? { id: removing, name: groups.find((g) => g.id === removing)?.name ?? removing }
       : undefined;
-    let removed = false;
+    let saved = false;
     const settled = removing ? onRemoval?.(removing) : undefined;
     try {
       await bounded(
         (signal) =>
           write(signal, () => {
-            // The grant is gone now, whatever becomes of the steps after it.
-            removed = true;
-            if (leaving) onRemoved?.(leaving);
+            // The folder can be saved even if updating a linked document fails.
+            saved = true;
+            if (leaving) {
+              if (reduced) onRemoved?.(leaving, false, true);
+              else onRemoved?.(leaving);
+            }
           }),
         SAVE_WRITE_TIMEOUT_MS,
         "Group sharing write",
@@ -291,12 +324,15 @@ export function GroupSharing({
       onSaved?.();
       return true;
     } catch (error) {
-      if (await landed?.()) {
+      if (!changeGroup && (await landed?.())) {
         onSaved?.();
         return true;
       }
       const unknown = error instanceof ShareTimeoutError;
-      if (unknown && leaving && !removed) onRemoved?.(leaving, true);
+      if (unknown && leaving && !saved) {
+        if (reduced) onRemoved?.(leaving, true, true);
+        else onRemoved?.(leaving, true);
+      }
       setMessage(
         unknown
           ? "Saving group access is taking too long. Review Permissions before retrying."
@@ -304,7 +340,8 @@ export function GroupSharing({
       );
       // A share the dialog stopped (timeout or close) may have landed in part: the host
       // refreshes as for a save. Every request it makes carries the aborted signal, so it stops.
-      if (unknown || cancel?.aborted) onSaved?.();
+      if (changeGroup && (saved || unknown || cancel?.aborted)) onSaved?.(true);
+      else if (unknown || cancel?.aborted) onSaved?.();
       return false;
     } finally {
       writing.current = false;
@@ -342,10 +379,20 @@ export function GroupSharing({
     ids: readonly string[],
     role: GroupRole,
     members: Set<string>,
+    saved: () => void,
   ) {
     const directory = await groupDirectory(session);
     for (const id of ids) {
       signal.throwIfAborted();
+      if (changeGroup) {
+        const group = groups.find((group) => group.id === id);
+        if (!group) throw new Error("Couldn't verify this group.");
+        await changeGroup({ id, name: group.name, before: null, role }, signal, () => {
+          saved();
+          shared(id, members);
+        });
+        continue;
+      }
       const companion = part && targets.includes(part.resource) ? part : undefined;
       const ordinary = companion
         ? targets.filter((target) => target !== companion.resource)
@@ -391,12 +438,32 @@ export function GroupSharing({
       left += (await directory.retract(target, { group: id })).failed.length;
     if (left) throw new Error("The group may still open some of what this contains.");
   }
-  if (unsupported) return null;
+  if (unsupported) return changeGroup ? <p role="status">{GROUP_UNSUPPORTED}</p> : null;
   return (
     <section className="su-stack" aria-label="Group sharing">
       {grants.length > 0 && <h3>Groups with access</h3>}
       {connection.disabled && <p role="status">{connection.reason}</p>}
       {message && <p role="status">{message}</p>}
+      {readFailed && (
+        <div className="su-stack">
+          <p role="status">
+            Couldn't read groups or their access. Check Groups &amp; family before sharing with a
+            group.
+          </p>
+          <div>
+            <Button
+              variant="outline"
+              disabled={disabled || saving || connection.disabled}
+              onClick={() => {
+                onRetryRead?.();
+                setRevision((value) => value + 1);
+              }}
+            >
+              Check groups again
+            </Button>
+          </div>
+        </div>
+      )}
       {!removeOnly && <UnreadableGroups groups={unreadable} />}
       {saving && <p role="status">Saving access…</p>}
       <ul className={styles.people}>
@@ -406,6 +473,21 @@ export function GroupSharing({
           const group = groups.find((group) => group.id === groupId);
           const odd = unreadable.find((group) => group.id === groupId);
           const name = group?.name ?? odd?.name ?? `Group from ${new URL(groupId).host}`;
+          const before =
+            grant.role === "viewer" || grant.role === "editor" ? grant.role : undefined;
+          const locked = disabled || !ready || saving || grant.inherited || connection.disabled;
+          const edit = (role: GroupRole | null) => {
+            if (!changeGroup || !before) {
+              if (!changeGroup && role === null)
+                void save((signal, saved) => remove(signal, groupId, saved), { removing: groupId });
+              return;
+            }
+            const reducing = !role || role === "viewer";
+            void save(
+              (signal, saved) => changeGroup({ id: groupId, name, before, role }, signal, saved),
+              reducing ? { removing: groupId, reduced: !!role } : {},
+            );
+          };
           return (
             <li key={groupId} className={styles.person} aria-label={name}>
               <Avatar>
@@ -427,18 +509,25 @@ export function GroupSharing({
                   </span>
                 )}
               </div>
-              {/* A role is only ever raised by adding again, so it is shown, not offered. */}
-              <span>{t(`sharing.${grant.role}`)}</span>
+              {changeGroup && group && before && !grant.inherited ? (
+                <RoleSelect
+                  label={`Role for ${name}`}
+                  value={before}
+                  roles={["viewer", "editor"]}
+                  disabled={locked}
+                  onChange={(role) => {
+                    if ((role === "viewer" || role === "editor") && role !== before) edit(role);
+                  }}
+                />
+              ) : (
+                <span>{t(`sharing.${grant.role}`)}</span>
+              )}
               <Button
                 variant="outline"
                 size="sm"
                 aria-describedby={`${rowId}-${index}`}
-                disabled={disabled || !ready || saving || grant.inherited || connection.disabled}
-                onClick={() =>
-                  void save((signal, onGone) => remove(signal, groupId, onGone), {
-                    removing: groupId,
-                  })
-                }
+                disabled={locked || (!!changeGroup && !before)}
+                onClick={() => edit(null)}
               >
                 Remove group access
               </Button>

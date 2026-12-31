@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 import { safeHttpIri } from "@jeswr/rdf-serialize";
@@ -292,6 +293,54 @@ export class DependentSharingAdapter implements SharingAdapter {
         return !person || (role !== null && shareRoleRank[person.role] <= shareRoleRank[role]);
       },
       (dependent) => this.access.setPerson(dependent, webId, role, { narrowOnly: true }),
+    );
+  }
+
+  /** One symbolic group only. A picture needs Read even when the group edits the document. */
+  async setGroup(
+    url: string,
+    id: string,
+    role: "viewer" | "editor" | null,
+    opts?: ShareWriteOptions,
+  ) {
+    this.assertReady(url);
+    const write = this.access.setGroup?.bind(this.access);
+    if (!write) throw new ShareError("unsupported");
+    const signal = opts?.signal ?? newSignal();
+    const current = (state: SharingState) => {
+      const value = state.groupRoles?.get(id);
+      if (!state.groupRoles || (!value && state.groups?.includes(id)))
+        throw new ShareError("unsupported");
+      return value;
+    };
+    const state = await this.loadTarget(url, signal);
+    const prior = current(state);
+    if (role && (!prior || shareRoleRank[role] > shareRoleRank[prior])) {
+      if (opts?.narrowOnly) throw new ShareError("would-grant");
+      const next = { ...state, groupRoles: new Map(state.groupRoles).set(id, role) };
+      const pending: string[] = [];
+      for (const [picture, dependent] of await this.dependentStates(signal)) {
+        if (current(dependent)) continue;
+        if (
+          this.options.mayWiden &&
+          !(await this.options.mayWiden(picture, { target: state, next, dependent }))
+        )
+          continue;
+        pending.push(picture);
+      }
+      for (const picture of pending) await write(picture, id, "viewer", { signal });
+      await write(url, id, role, { signal });
+      return;
+    }
+    await this.narrow(
+      `group:${id}`,
+      () => write(url, id, role, { narrowOnly: true, signal }),
+      (state) => {
+        const held = current(state);
+        // An Editor retry must leave a picture's deliberately smaller Viewer grant alone.
+        return !held || (role !== null && shareRoleRank[held] <= shareRoleRank[role]);
+      },
+      (picture) => write(picture, id, role ? "viewer" : null, { narrowOnly: true }),
     );
   }
 
