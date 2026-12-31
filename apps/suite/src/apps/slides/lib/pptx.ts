@@ -244,7 +244,7 @@ function paragraphXml(paragraph: PptxParagraph, index: number, style: TextStyle)
     ...(quote ? ["quote" as const] : []),
     ...(paragraph.rule ? ["rule" as const] : []),
   ];
-  if (row) notes.push(row.header ? "table-head" : "table-row");
+  if (row) notes.push(row.header ? "table-head" : "table-row", ...row.merges);
   // PowerPoint has no line across a text box, but an underlined tab to its far side is one.
   const rule = paragraph.rule && style.width;
   const across = row
@@ -292,8 +292,18 @@ function tableXml(
   const x = Math.round(CELL_X * style.size * EMU_PER_POINT);
   const y = Math.round(CELL_Y * style.size * EMU_PER_POINT);
   const none = ["L", "R", "T"].map((side) => `<a:ln${side} w="0"><a:noFill/></a:ln${side}>`);
-  const cell = ({ paragraph, align }: PptxTable["rows"][number][number], header: boolean) =>
-    `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${paragraphXml(paragraph, 0, { ...style, lineHeight: TABLE_LINE, ...(align ? { align } : {}) })}</a:txBody><a:tcPr marL="${x}" marR="${x}" marT="${y}" marB="${y}">${none.join("")}<a:lnB w="${header ? 25400 : 9525}">${header ? fill("accent1") : line}</a:lnB><a:noFill/></a:tcPr></a:tc>`;
+  const cell = (
+    { paragraph, align, colspan, rowspan, horizontal, vertical }: PptxTable["rows"][number][number],
+    header: boolean,
+  ) => {
+    const attrs = [
+      colspan ? ` gridSpan="${colspan}"` : "",
+      rowspan ? ` rowSpan="${rowspan}"` : "",
+      horizontal ? ' hMerge="1"' : "",
+      vertical ? ' vMerge="1"' : "",
+    ].join("");
+    return `<a:tc${attrs}><a:txBody><a:bodyPr/><a:lstStyle/>${paragraphXml(paragraph, 0, { ...style, lineHeight: TABLE_LINE, ...(align ? { align } : {}) })}</a:txBody><a:tcPr marL="${x}" marR="${x}" marT="${y}" marB="${y}">${none.join("")}<a:lnB w="${header ? 25400 : 9525}">${header ? fill("accent1") : line}</a:lnB><a:noFill/></a:tcPr></a:tc>`;
+  };
   return `<p:graphicFrame><p:nvGraphicFramePr>${identity}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>${xfrm(box).replaceAll("a:xfrm", "p:xfrm")}<a:graphic><a:graphicData uri="${TABLE_URI}"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>${columnShares(
     table,
   )
@@ -326,7 +336,15 @@ function tableLines(table: PptxTable, width: number): PptxParagraph[] {
   return table.rows.map((cells, index) => ({
     level: 0,
     scale: TABLE_SCALE,
-    row: { header: index === 0, stops },
+    row: {
+      header: index === 0,
+      stops,
+      merges: cells.flatMap(({ colspan = 1, rowspan = 1, horizontal, vertical }, x): BlockNote[] =>
+        !horizontal && !vertical && (colspan > 1 || rowspan > 1)
+          ? [`merge-${x}-${colspan}x${rowspan}`]
+          : [],
+      ),
+    },
     runs: cells.flatMap(({ paragraph }) => [
       { text: "\t" },
       ...paragraph.runs.map((run) => ({ ...run, text: run.text.replaceAll("\t", " ") })),

@@ -290,6 +290,111 @@ test("a table is made, filled in, kept and presented", async ({ page }) => {
   await expect(shown.getByRole("columnheader")).toHaveText(["Item", "Cost"]);
   await expect(shown.getByRole("cell")).toHaveText(["Rope", "40"]);
 });
+const editTable = (page: Page) =>
+  page
+    .getByRole("toolbar", { name: "Editing" })
+    .getByRole("button", { name: "Table", exact: true });
+const cellMenu = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
+async function hoursTable(page: Page) {
+  await blank(page);
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await title(page).fill("Opening hours");
+  await text(page).click();
+  await text(page).evaluate((field) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "Month\tDay\tTime\nMay\tSat\t10\nJune\tSun\t11");
+    field.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+    );
+  });
+  const table = text(page).getByRole("table");
+  await expect(table.getByRole("row")).toHaveCount(3);
+  return table;
+}
+
+test("a keyboard selection merges as one step and keeps every word through split and undo", async ({
+  page,
+}) => {
+  const table = await hoursTable(page);
+  const tool = editTable(page);
+  await table.getByText("May").click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(table.locator(".selectedCell")).toHaveCount(4);
+  await page.keyboard.press("Alt+F10");
+  await expect(tool).toBeFocused();
+  await page.keyboard.press("Enter");
+  const merge = cellMenu(page, "Merge cells");
+  await expect(merge).toBeFocused();
+  await capture(page, "merge-menu");
+  await page.keyboard.press("Enter");
+  const merged = table.locator('td[colspan="2"][rowspan="2"]');
+  await expect(text(page)).toBeFocused();
+  await expect(merged).toHaveText("MaySatJuneSun");
+  await expect(page.getByRole("status").filter({ hasText: "Cells merged." })).toBeAttached();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(table.getByRole("cell")).toHaveText(["May", "Sat", "10", "June", "Sun", "11"]);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(merged).toHaveText("MaySatJuneSun");
+  await merged.click();
+  await page.keyboard.press("Alt+Shift+t");
+  await expect(tool).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(cellMenu(page, "Merge down")).toBeDisabled();
+  await capture(page, "split-menu");
+  await page.keyboard.press("s");
+  await expect(cellMenu(page, "Split cell")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(table.getByRole("cell")).toHaveText(["MaySatJuneSun", "", "10", "", "", "11"]);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(merged).toHaveText("MaySatJuneSun");
+  await saved(page);
+  await page.reload();
+  await strip(page)
+    .getByRole("button", { name: /^Slide 2/ })
+    .click();
+  await expect(merged).toHaveText("MaySatJuneSun");
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  const shown = page.getByRole("dialog", { name: "Presentation", exact: true }).getByRole("table");
+  await expect(shown.locator('td[colspan="2"][rowspan="2"]')).toHaveText("MaySatJuneSun");
+  await expect(shown.getByRole("cell")).toHaveText(["MaySatJuneSun", "10", "11"]);
+  await capture(page, "merged-grid");
+  await accessible(page);
+});
+
+test.describe("touch tables", () => {
+  test.use({ hasTouch: true });
+  test("a tap joins the cell beside or below without drawing a selection", async ({ page }) => {
+    if (page.viewportSize()?.width === 375) await page.setViewportSize({ width: 375, height: 667 });
+    const table = await hoursTable(page);
+    const tool = editTable(page);
+    await table.getByText("Month").tap();
+    await expect(tool).toBeInViewport({ ratio: 1 });
+    await tool.tap();
+    await expect(cellMenu(page, "Split cell")).toBeDisabled();
+    await expect(cellMenu(page, "Merge right")).toBeInViewport({ ratio: 1 });
+    await expect(cellMenu(page, "Delete table")).toBeInViewport({ ratio: 1 });
+    await capture(page, "touch-table");
+    await cellMenu(page, "Merge right").tap();
+    await expect(text(page)).toBeFocused();
+    await expect(table.locator('th[colspan="2"]')).toHaveText("MonthDay");
+    await table.getByText("May").tap();
+    await tool.tap();
+    await cellMenu(page, "Merge down").tap();
+    await expect(table.locator('td[rowspan="2"]')).toHaveText("MayJune");
+    await expect(table.getByRole("cell")).toHaveText(["MayJune", "Sat", "10", "Sun", "11"]);
+    await table.getByText("11").tap();
+    await tool.tap();
+    await expect(cellMenu(page, "Merge down")).toBeDisabled();
+    await expect(cellMenu(page, "Merge right")).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(text(page)).toBeFocused();
+    await capture(page, "joined-cells");
+    await accessible(page);
+  });
+});
 test("a table pasted from a sheet or document stays a table", async ({ page }) => {
   await blank(page);
   await page.getByRole("button", { name: "New slide", exact: true }).click();
@@ -971,6 +1076,39 @@ test("two people work on one presentation at once, and each sees what the other 
   await undo.click();
   await expect(title(page)).toHaveValue("Second open day");
   await expect(strip(page).getByText("By the oak")).toBeVisible();
+});
+test("an offline table join keeps the other editor's change to a different cell", async ({
+  page,
+}) => {
+  const body =
+    "| Season | Day | Time |\n| --- | --- | --- |\n| May | Sat | 10 |\n| June | Sun | 11 |";
+  const pod = await theirs(page, 'user="read write", public="read write"', {
+    slides: [{ ...newSlide("one"), title: "Hours", body }],
+  });
+  await page.goto(`/slides?deck=${encodeURIComponent(pod.url)}`);
+  const table = text(page).getByRole("table");
+  await table.getByText("May").click();
+  let offline = true;
+  await page.route(pod.url, (route) =>
+    offline && route.request().method() === "PUT"
+      ? route.abort("internetdisconnected")
+      : route.fallback(),
+  );
+  await editTable(page).click();
+  await cellMenu(page, "Merge right").click();
+  const merged = table.locator('td[colspan="2"]');
+  await expect(merged).toHaveText("MaySat");
+  await expect(page.locator('.sld-save[data-state="failed"]')).toBeVisible();
+  expect(pod.writes).toHaveLength(0);
+  pod.body = pod.body.replace("June | Sun", "July | Sun");
+  pod.version++;
+  offline = false;
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await expect.poll(() => pod.body).toContain("sld-merge:2x1");
+  await saved(page);
+  await page.reload();
+  await expect(merged).toHaveText("MaySat");
+  await expect(table.getByText("July")).toBeVisible();
 });
 test("a highlight and another editor's words survive a delayed save together", async ({ page }) => {
   const pod = await theirs(page, 'user="read write", public="read write"');

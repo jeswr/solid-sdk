@@ -412,15 +412,15 @@ function ObjectEditor({
   const { change, first } = editing;
   // Grow for words entered here. Opening a fitted box, undo or an incoming edit
   // must leave the author's chosen size alone.
-  const measuredText = useRef<string>(undefined);
+  const measuredText = useRef<{ text: string; typing: string }>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a measurement belongs to the text just entered.
   useLayoutEffect(() => {
     const entered = measuredText.current;
     measuredText.current = undefined;
-    if (entered !== text) return;
+    if (entered?.text !== text) return;
     const words = field.current?.closest<HTMLElement>(".sld-fit")?.offsetHeight ?? 0;
     const needed = Math.ceil(words + 2 * PADDING.y);
-    if (grows && needed > height) change([id], { height: needed }, { typing: "text" });
+    if (grows && needed > height) change([id], { height: needed }, { typing: entered.typing });
   }, [text, object.width, object.textSize, height]);
   const started = useRef(false);
   /** Letters typed before the editor is there to take them, starting with the one that began it. */
@@ -448,8 +448,11 @@ function ObjectEditor({
           label={`Text in ${objectName(object).split(":", 1)[0]?.toLowerCase()}`}
           placeholder="Type here"
           onChange={(markdown, separate) => {
-            measuredText.current = markdown;
-            change([id], { text: markdown }, separate ? {} : { typing: "text" });
+            // A merge, split or colour change gets its own undo step. If the box
+            // grows to fit, include that measurement in the very same step.
+            const typing = separate ? crypto.randomUUID() : "text";
+            measuredText.current = { text: markdown, typing };
+            change([id], { text: markdown }, { typing });
           }}
           onEditor={(editor, focused) => {
             onEditor(editor, focused);

@@ -158,6 +158,9 @@ function SlideTable({ table, reveal, before }: { table: TextNode } & Points) {
           <Cell
             // biome-ignore lint/suspicious/noArrayIndexKey: a cell is known by its column.
             key={at}
+            colSpan={cell.attrs?.colspan as number | undefined}
+            rowSpan={cell.attrs?.rowspan as number | undefined}
+            scope={Cell === "th" ? "col" : undefined}
             style={align && { textAlign: align }}
           >
             {cellText(cell.content?.[0]?.content)}
@@ -167,11 +170,20 @@ function SlideTable({ table, reveal, before }: { table: TextNode } & Points) {
     </tr>
   );
   const [head, ...body] = table.content as [TextNode, ...TextNode[]];
+  // HTML cannot span different row groups. Keep actual column headers in
+  // the same group if a heading also covers a cell in the body.
+  const crosses = head.content?.some((cell) => Number(cell.attrs?.rowspan) > 1);
   return (
     <div className="sld-markdown" {...(reveal && revealMark(before + 1, "fade", reveal))}>
       <table>
-        <thead>{row(head, 0)}</thead>
-        <tbody>{body.map(row)}</tbody>
+        {crosses ? (
+          <tbody>{[head, ...body].map(row)}</tbody>
+        ) : (
+          <>
+            <thead>{row(head, 0)}</thead>
+            <tbody>{body.map(row)}</tbody>
+          </>
+        )}
       </table>
     </div>
   );

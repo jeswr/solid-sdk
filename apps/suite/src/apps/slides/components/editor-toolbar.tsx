@@ -24,11 +24,16 @@ import {
   Separator,
 } from "@jeswr/suite-ui";
 import { TextSelection } from "@tiptap/pm/state";
+import { CellSelection, isInTable } from "@tiptap/pm/tables";
 import { type Editor, useEditorState } from "@tiptap/react";
 import {
+  ArrowDown,
+  ArrowRight,
   Bold,
   ChartColumn,
   ChevronDown,
+  Columns2,
+  Combine,
   ImagePlus,
   Italic,
   LayoutTemplate,
@@ -49,6 +54,8 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { deckPalette } from "../lib/design";
 import { knownColour, type Shape, type ThemeColour } from "../lib/objects";
 import {
+  CELL_EDITS,
+  cellEdit,
   insertTable,
   linkAddress,
   setLink,
@@ -252,17 +259,22 @@ function TableTool({
   editor: Editor | null;
   onTable: (() => void) | undefined;
 }) {
-  const inside =
-    useEditorState({
-      editor,
-      selector: ({ editor }) => !!editor && !editor.isDestroyed && editor.isActive("table"),
-    }) ?? false;
-  const face = (
-    <>
-      <Table2 aria-hidden="true" size={18} />
-      <span className="sld-tool-label">Table</span>
-    </>
-  );
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const inside = useEditorState({
+    editor,
+    selector: ({ editor }) => {
+      if (!editor || editor.isDestroyed || !isInTable(editor.state)) return null;
+      const { selection } = editor.state;
+      return {
+        several:
+          selection instanceof CellSelection &&
+          selection.$anchorCell.pos !== selection.$headCell.pos,
+        enabled: open ? CELL_EDITS.map((edit) => cellEdit(editor, edit)) : [],
+      };
+    },
+  });
+  const icon = <Table2 aria-hidden="true" size={18} />;
   if (!inside || !editor)
     return (
       <Button
@@ -274,30 +286,83 @@ function TableTool({
         onMouseDown={keepCursor}
         onClick={() => (editor ? insertTable(editor) : onTable?.())}
       >
-        {face}
+        {icon}
+        <span className="sld-tool-label">Table</span>
       </Button>
     );
+  const icons = {
+    "Merge cells": Combine,
+    "Merge right": ArrowRight,
+    "Merge down": ArrowDown,
+    "Split cell": Columns2,
+  };
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="sld-tool" title="Table" data-active="">
-          {face}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          editor.commands.focus();
+    <>
+      <DropdownMenu
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (next) setNotice("");
         }}
       >
-        {TABLE_ACTIONS.map(([label, run]) => (
-          <DropdownMenuItem key={label} onSelect={() => run(editor)}>
-            {label}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="sld-tool"
+            aria-label="Table"
+            aria-keyshortcuts="Alt+Shift+T"
+            title={`Table (${shortcutKeys("Alt Shift T")})`}
+            data-active=""
+            data-sld-table=""
+          >
+            {icon}Table
+            <ChevronDown aria-hidden="true" size={14} />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          className="sld-table-menu"
+          collisionPadding={8}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (!editor.isDestroyed) editor.view.focus();
+          }}
+        >
+          {CELL_EDITS.map((label, index) => {
+            if (inside.several !== (label === "Merge cells")) return null;
+            const Icon = icons[label];
+            return (
+              <DropdownMenuItem
+                key={label}
+                data-wide={label==="Merge cells" || label==="Split cell" || undefined}
+                disabled={!inside.enabled[index]}
+                onSelect={() => {
+                  if (!cellEdit(editor, label, true)) return;
+                  setNotice(
+                    label === "Split cell"
+                      ? "Cell split. The words stay in the first cell."
+                      : "Cells merged.",
+                  );
+                }}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {label}
+              </DropdownMenuItem>
+            );
+          })}
+          <DropdownMenuSeparator />
+          {TABLE_ACTIONS.map(([label, run]) => (
+            <DropdownMenuItem key={label} data-wide={label==="Delete table" || undefined} onSelect={() => run(editor)}>
+              {label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <span className="sr-only" role="status">
+        {notice}
+      </span>
+    </>
   );
 }
 /** Clear colour works on a mixed selection as well as on just one shade. */
@@ -527,14 +592,20 @@ export function EditorToolbar({
       : palette.paper;
   const selected = useEditorState({
     editor,
-    selector: ({ editor }) => !!editor && !editor.isDestroyed && !editor.state.selection.empty,
+    selector: ({ editor }) => {
+      if (!editor || editor.isDestroyed) return "";
+      const { selection } = editor.state;
+      if (selection instanceof CellSelection) return "table";
+      if (!selection.empty) return "text";
+      return isInTable(editor.state) ? "table" : "";
+    },
   });
   // On narrow screens scroll just the toolbar, leaving the slide and selection in view.
   // biome-ignore lint/correctness/useExhaustiveDependencies: again for each new choice.
   useEffect(() => {
     const row = bar.current;
     if (!row) return;
-    const tools = row.querySelector(".sld-text-tools");
+    const tools = row.querySelector(selected === "table" ? "[data-sld-table]" : ".sld-text-tools");
     if (selected && tools && row.scrollWidth > row.clientWidth) {
       row.scrollLeft += tools.getBoundingClientRect().left - row.getBoundingClientRect().left - 8;
     } else if (some || !selected) row.scrollLeft = 0;
@@ -550,10 +621,20 @@ export function EditorToolbar({
         event.defaultPrevented
       )
         return;
-      if (event.altKey && event.key === "F10" && editor.view.dom.contains(event.target)) {
+      const tableKey = event.shiftKey && event.code === "KeyT" && isInTable(editor.state);
+      if (
+        event.altKey &&
+        (event.key === "F10" || tableKey) &&
+        editor.view.dom.contains(event.target)
+      ) {
         event.preventDefault();
         rememberSelection(editor);
-        row.querySelector<HTMLButtonElement>('[data-sld-ink="textColour"]')?.focus();
+        const cells = tableKey || editor.state.selection instanceof CellSelection;
+        row
+          .querySelector<HTMLButtonElement>(
+            cells ? "[data-sld-table]" : '[data-sld-ink="textColour"]',
+          )
+          ?.focus();
       } else if (event.key === "Escape" && row.contains(event.target)) {
         event.preventDefault();
         editor.view.focus();

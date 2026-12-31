@@ -15,6 +15,7 @@
  */
 import { isColour } from "@jeswr/solid-slides";
 import { Marked, type Token, type Tokens } from "marked";
+import { joinTable, type Span, tableGrid } from "./table";
 
 export interface TextMark {
   type: string;
@@ -207,22 +208,33 @@ function shownCell(cell: Tokens.TableCell): TextNode[] {
     return cellWords(cell);
   }
 }
-/** A table stands on its own: the editor has none inside a list or quote. */
+// An ordinary Markdown table still shows all the words in reading order.
+// Older editors keep a table with unfamiliar inline HTML verbatim.
+const SPAN = /^<!--sld-merge:([1-9]\d*)x([1-9]\d*)-->$/;
 function tableNode({ header, rows }: Tokens.Table, words = cellNodes): TextNode {
-  const row = (cells: Tokens.TableCell[], type: string): TextNode => ({
-    type: "tableRow",
-    content: cells.map((cell) => ({
-      type,
-      ...(cell.align === "center" || cell.align === "right"
-        ? { attrs: { align: cell.align } }
-        : {}),
-      content: [{ type: "paragraph", content: words(cell) }],
-    })),
-  });
-  return {
-    type: "table",
-    content: [row(header, "tableHeader"), ...rows.map((cells) => row(cells, "tableCell"))],
-  };
+  const spans: Span[] = [];
+  const grid = [header, ...rows].map((cells, y) =>
+    cells.map((cell, x) => {
+      const first = cell.tokens[0];
+      const span = first?.type === "html" && SPAN.exec(first.raw);
+      if (span) spans.push({ x, y, colspan: Number(span[1]), rowspan: Number(span[2]) });
+      const value = span
+        ? { ...cell, tokens: cell.tokens.slice(1), text: cell.text.slice(span[0].length) }
+        : cell;
+      return {
+        type: y ? "tableCell" : "tableHeader",
+        ...(cell.align === "center" || cell.align === "right"
+          ? { attrs: { align: cell.align } }
+          : {}),
+        content: [{ type: "paragraph", content: words(value) }],
+      };
+    }),
+  );
+  const table = joinTable(grid, spans);
+  if (table) return table;
+  // Keep an ambiguous table untouched. Show the contents of every position.
+  if (words === cellNodes) throw new Unsupported();
+  return joinTable(grid, []) as TextNode;
 }
 const blockNodes = (tokens: Token[]): TextNode[] =>
   tokens.filter((token) => token.type !== "space").map(blockNode);
@@ -449,43 +461,50 @@ function tidyInline(nodes: TextNode[]): TextNode[] {
     result.splice(0, result.length, ...trimmed);
   }
 }
-/**
- * A table as Markdown can hold it: the first row is its heading, every row has as many cells, and
- * each cell is one run of text. What a merged cell covered is left empty.
- */
-function tidyTable(rows: readonly TextNode[]): TextNode {
-  const grid: (TextNode | undefined)[][] = rows.map(() => []);
-  rows.forEach((row, y) => {
-    let x = 0;
-    for (const cell of row.content ?? []) {
-      const own = grid[y] as (TextNode | undefined)[];
-      while (own[x]) x++;
-      const { colspan = 1, rowspan = 1 } = (cell.attrs ?? {}) as Record<string, number>;
-      for (const covered of grid.slice(y, y + rowspan))
-        for (let at = x; at < x + colspan; at++) covered[at] ??= { type: cell.type };
-      own[x] = cell;
-    }
-  });
+/** A column takes its alignment from the first cell that sets one. */
+function tableColumns(grid: ReturnType<typeof tableGrid>) {
   const width = Math.max(...grid.map((cells) => cells.length));
-  const columns = Array.from({ length: width }, (_, x) => {
-    const align = grid.map((cells) => cells[x]?.attrs?.align).find(Boolean);
-    return align === "center" || align === "right" ? { attrs: { align } } : {};
+  return Array.from({ length: width }, (_, x) => {
+    const side = grid
+      .map((cells) => {
+        const slot = cells[x];
+        return slot && !slot.dx && slot.cell.attrs?.align;
+      })
+      .find(Boolean);
+    return side === "center" || side === "right" ? side : undefined;
   });
+}
+/** The first row holds headings, every row spans the same width, and a cell
+ * contains lines of text. Leave extra positions empty in a ragged paste. */
+function tidyTable(rows: readonly TextNode[]): TextNode {
+  const grid = tableGrid(rows);
+  const columns = tableColumns(grid);
+  const regular = grid.every((row) => row.length === columns.length);
   return {
     type: "table",
     content: grid.map((cells, y) => ({
       type: "tableRow",
-      content: columns.map((column, x) => {
-        const lines = cells[x]?.content ?? [];
+      content: columns.flatMap((align, x) => {
+        const slot = cells[x];
+        const covered = slot && (slot.dx || slot.dy);
+        if (regular && covered) return [];
+        const lines = covered ? [] : (slot?.cell.content ?? []);
         const text = lines.flatMap((line, at): TextNode[] => [
           ...(at ? [{ type: "hardBreak" }] : []),
           ...(line.content ?? []),
         ]);
-        return {
-          type: y ? "tableCell" : "tableHeader",
-          ...column,
-          content: [{ type: "paragraph", content: tidyInline(text) }],
-        };
+        const attrs: TextNode["attrs"] = align ? { align } : {};
+        if (slot && regular && (slot.colspan > 1 || slot.rowspan > 1)) {
+          attrs.colspan = slot.colspan;
+          attrs.rowspan = slot.rowspan;
+        }
+        return [
+          {
+            type: y ? "tableCell" : "tableHeader",
+            ...(Object.keys(attrs).length ? { attrs } : {}),
+            content: [{ type: "paragraph", content: tidyInline(text) }],
+          },
+        ];
       }),
     })),
   };
@@ -493,18 +512,22 @@ function tidyTable(rows: readonly TextNode[]): TextNode {
 const RULES: Record<string, string> = { center: ":-:", right: "--:" };
 function writeTable(rows: readonly TextNode[], style: Style): string {
   const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
-  const [head, ...body] = rows.map((row) =>
+  const grid = tableGrid(rows);
+  const [head, ...body] = grid.map((row) =>
     line(
-      (row.content as TextNode[]).map((cell) =>
-        writeInline(cell.content?.[0]?.content as TextNode[], style)
-          .replace(/ *\n/g, "<br>")
-          .replace(/\|/g, "\\|"),
-      ),
+      row.map(({ cell, dx, dy, colspan, rowspan }) => {
+        if (dx || dy) return "";
+        const marker = colspan > 1 || rowspan > 1 ? `<!--sld-merge:${colspan}x${rowspan}-->` : "";
+        return (
+          marker +
+          writeInline(cell.content?.[0]?.content as TextNode[], style)
+            .replace(/ *\n/g, "<br>")
+            .replace(/\|/g, "\\|")
+        );
+      }),
     ),
   );
-  const rules = ((rows[0] as TextNode).content as TextNode[]).map(
-    ({ attrs }) => RULES[attrs?.align as string] ?? "---",
-  );
+  const rules = tableColumns(grid).map((side) => RULES[side as string] ?? "---");
   return [head, line(rules), ...body].join("\n");
 }
 function tidy(node: TextNode): TextNode {

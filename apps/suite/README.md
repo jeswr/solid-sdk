@@ -140,6 +140,15 @@ sign out. **Trash** opens the bin in Drive, where you can restore deleted presen
   with room for its cells stays editable in PowerPoint. When a table has to stay
   inside a shape, PowerPoint shows the columns as tabbed text. Importing the file
   back into Slides restores the cells from that text, including empty cells.
+- Drag across a rectangle of cells, then choose **Table** and **Merge cells**.
+  By keyboard, move to the end of a cell, hold Shift and use the arrow keys
+  to extend the selection. Press Alt+F10 with cells selected, then Enter.
+  From a single cell, choose **Merge right** or **Merge down** to join the
+  next column or row without dragging. Alt+Shift+T focuses **Table** from
+  anywhere in a cell. **Split cell** brings back the grid and leaves all the
+  words in the first cell. Undo a merge to put the words back where they were.
+  Markdown keeps each join as a comment in its first cell. On import, a join
+  can cover only empty cells. PowerPoint tables use native merged cells.
 - Close **Comments** and reopen it to carry on writing. Finish or cancel the
   draft before starting another reply. If a conversation disappears or someone
   edits the same comment, you can still copy your words. When device storage

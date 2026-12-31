@@ -63,14 +63,18 @@ function mergeFields<T extends object>(
         string,
         string,
       ];
-      // Two different styles on one word must never duplicate it or split a tag.
-      const styled = [was, own, other].some((text) => /<(?:mark|span) style=/.test(text));
+      // Never duplicate a word, split a tag or cover another editor's cell.
+      const styled = [was, own, other].some((text) =>
+        /<(?:mark|span) style=|<!--sld-merge:/.test(text),
+      );
       const joined = mergeText(was, own, other, apart || styled);
       if (
         joined === undefined ||
         (styled &&
           parseSlideMarkdown(joined).blocks.some(
-            ({ node, raw }) => node.type === "verbatim" && /<\/?(?:span|mark)\b/.test(raw),
+            ({ node, raw }) =>
+              (node.type === "verbatim" && /<\/?(?:span|mark)\b/.test(raw)) ||
+              (node.type !== "table" && raw.includes("<!--sld-merge:")),
           ))
       )
         throw new Clash();

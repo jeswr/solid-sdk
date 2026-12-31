@@ -530,7 +530,10 @@ const KINDS = { image: "Picture", text: "Text box" } as const;
 /** What someone who can't see an object hears it called. */
 export function objectName(object: SlideObject): string {
   const shape = shapeOf(object);
-  const text = (object.text ?? "").replace(/<\/?(?:mark|span|strong|em|del)(?: [^>]*)?>/gi, "");
+  const text = (object.text ?? "")
+    .replace(/<!--sld-merge:\d+x\d+-->/g, "")
+    .replace(/<br>/gi, " ")
+    .replace(/<\/?(?:mark|span|strong|em|del)(?: [^>]*)?>/gi, "");
   if (!object.image && !shape && /^\|[^\n]*\|\r?\n\|[-:| ]+\|/.test(text)) {
     const heading = (object.alt || text.slice(0, text.indexOf("\n")))
       .replace(/[*_#>`~|]+/g, " ")

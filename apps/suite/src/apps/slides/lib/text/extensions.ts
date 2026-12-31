@@ -111,6 +111,15 @@ export function linesInCells(html: string): string {
   const outer = [...page.querySelectorAll("td,th")].filter(
     (cell) => !(cell.parentElement as Element).closest("td,th"),
   );
+  // A table within a cell is being flattened to text. Keep that paste's
+  // outer columns independent, as they were before joins were supported.
+  if (outer.some((cell) => cell.querySelector("table"))) {
+    for (const cell of outer) {
+      const columns = Number(span("colspan").parseHTML(cell as HTMLElement));
+      cell.removeAttribute("colspan");
+      for (let col = 1; col < columns; col++) cell.after(page.createElement(cell.localName));
+    }
+  }
   // From the inside out, so that a block is only made a line once it holds no other.
   for (const cell of outer)
     for (const element of [...cell.querySelectorAll("*")].reverse()) {

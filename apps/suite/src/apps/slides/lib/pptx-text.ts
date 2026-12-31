@@ -3,6 +3,7 @@
 /** Slide text as the paragraphs a PowerPoint text box holds, read with the editor's own parser. */
 import { BODY_SIZE, type Box, fitScale } from "./design";
 import { parseSlideMarkdown, shownTable, type TextNode } from "./text/markdown";
+import { tableGrid } from "./text/table";
 
 export interface PptxRun {
   text: string;
@@ -31,7 +32,7 @@ export interface PptxParagraph {
   /** A block of code, already set at its own scale. */
   code?: boolean;
   /** A table inside a shape uses one tab stop per cell, including empty cells. */
-  row?: { header: boolean; stops: { pos: number; align: string }[] };
+  row?: { header: boolean; stops: { pos: number; align: string }[]; merges: BlockNote[] };
 }
 
 export type BlockNote =
@@ -41,7 +42,8 @@ export type BlockNote =
   | "quote"
   | "rule"
   | "table-head"
-  | "table-row";
+  | "table-row"
+  | `merge-${number}-${number}x${number}`;
 /**
  * PowerPoint has no headings, quotes or rules inside a text box. Export notes them beside the
  * paragraph, in the place the format keeps for an app's own notes, so that import finds them again.
@@ -174,6 +176,10 @@ const children = (node: TextNode, level: number, quote: boolean, nested = level)
 
 export interface PptxCell {
   paragraph: PptxParagraph;
+  colspan?: number;
+  rowspan?: number;
+  horizontal?: true;
+  vertical?: true;
   align?: "center" | "right";
 }
 /** Rows of cells, the first of them the heading. */
@@ -185,10 +191,15 @@ export type PptxPart = PptxParagraph[] | PptxTable;
 export const isPptxTable = (part: PptxPart): part is PptxTable => "rows" in part;
 function pptxTable(node: TextNode): PptxTable {
   return {
-    rows: (node.content as TextNode[]).map((row, at) =>
-      (row.content as TextNode[]).map(({ content, attrs }) => ({
+    rows: tableGrid(node.content as TextNode[]).map((row, at) =>
+      row.map(({ cell: { content, attrs }, dx, dy, colspan, rowspan }) => ({
+        ...(dx ? { horizontal: true as const } : colspan > 1 ? { colspan } : {}),
+        ...(dy ? { vertical: true as const } : rowspan > 1 ? { rowspan } : {}),
         paragraph: {
-          runs: runs(content?.[0]?.content).map((run) => (at ? run : { ...run, bold: true })),
+          runs:
+            dx || dy
+              ? []
+              : runs(content?.[0]?.content).map((run) => (at ? run : { ...run, bold: true })),
           level: 0,
           scale: TABLE_SCALE,
         },
@@ -247,7 +258,10 @@ export function columnShares({ rows }: PptxTable): number[] {
       32,
       Math.max(
         5,
-        ...rows.map((cells) => letterWidth(words((cells[column] as PptxCell).paragraph))),
+        ...rows.map((cells) => {
+          const { paragraph, colspan = 1 } = cells[column] as PptxCell;
+          return letterWidth(words(paragraph)) / colspan;
+        }),
       ),
     ),
   );
@@ -283,13 +297,14 @@ export function rowHeights(table: PptxTable, width: number, size: number): numbe
     (cells) =>
       2 * CELL_Y * size +
       Math.max(
-        ...cells.map(({ paragraph }, at) =>
-          textHeight(
-            [paragraph],
-            width * (shares[at] as number) - 2 * CELL_X * size,
-            size,
-            TABLE_LINE,
-          ),
+        ...cells.map(
+          ({ paragraph, colspan = 1, rowspan = 1 }, at) =>
+            textHeight(
+              [paragraph],
+              width * shares.slice(at, at + colspan).reduce((a, b) => a + b) - 2 * CELL_X * size,
+              size,
+              TABLE_LINE,
+            ) / rowspan,
         ),
       ),
   );

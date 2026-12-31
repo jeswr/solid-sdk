@@ -111,6 +111,39 @@ test("a copied range becomes a movable, editable table in one undo step", async 
   const presenting = page.getByRole("dialog", { name: "Presentation", exact: true });
   await expect(presenting.getByRole("table").getByText("April total")).toBeVisible();
 });
+test("a drag across movable table headings joins the selected words and keeps them on reopening", async ({
+  page,
+}) => {
+  await button(page, "Table").click();
+  const field = stage(page).getByRole("textbox", { name: "Text in table" });
+  await expect(field).toBeFocused();
+  for (const word of ["North", "South", "West"]) {
+    await page.keyboard.type(word);
+    await page.keyboard.press("Tab");
+  }
+  const headers = field.getByRole("columnheader");
+  const start = await headers.first().boundingBox();
+  const end = await headers.nth(1).boundingBox();
+  if (!start || !end) throw new Error("The headings must be on screen");
+  await page.mouse.move(start.x + start.width * 0.3, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(field.locator(".selectedCell")).toHaveCount(2);
+  await button(page, "Table").click();
+  await page.getByRole("menuitem", { name: "Merge cells", exact: true }).click();
+  await expect(field.locator("th[colspan='2']")).toHaveText("NorthSouth");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(headers).toHaveText(["North", "South", "West"]);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(field.locator("th[colspan='2']")).toHaveText("NorthSouth");
+  await saved(page);
+  await page.reload();
+  await expect(stage(page).getByRole("button", { name: "Table: North South West" })).toBeVisible();
+  await expect(stage(page).locator("th[colspan='2']")).toHaveText("NorthSouth");
+  await see(page, "joined-table-object");
+});
 test("the table tool starts in the first heading on a blank slide", async ({ page }) => {
   await button(page, "Table").click();
   const field = stage(page).getByRole("textbox", { name: "Text in table" });

@@ -247,6 +247,22 @@ it("shows the same ink and highlight on the slide and in a table cell", async ()
   await view.unmount();
 });
 
+it("keeps joined cells across the heading and names each column when showing the slide", async () => {
+  const view = await show({
+    layout: "title-and-body",
+    body: "| <!--sld-merge:1x2-->Time | <!--sld-merge:2x1-->Days |  |\n| --- | --- | --- |\n|  | Sat | Sun |\n| 10 | <!--sld-merge:2x1-->Open |  |",
+  });
+  const table = view.host.querySelector("table");
+  const headings = [...(table?.querySelectorAll("th") ?? [])];
+  expect(headings.map((th) => [th.scope, th.colSpan, th.rowSpan, th.textContent])).toEqual([
+    ["col", 1, 2, "Time"],
+    ["col", 2, 1, "Days"],
+  ]);
+  expect(table?.querySelectorAll("tbody > tr")).toHaveLength(3);
+  expect(table?.querySelector("td[colspan='2']")?.textContent).toBe("Open");
+  await view.unmount();
+});
+
 it("shows a table as one, with its headings, links and columns to one side", async () => {
   // A table used to lose its lines and cells: "ItemCostRope40".
   const view = await show({

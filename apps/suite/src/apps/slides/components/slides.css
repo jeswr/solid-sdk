@@ -264,6 +264,36 @@
 }
 .sld-text-edit .sld-markdown .selectedCell {
   background: color-mix(in srgb, var(--sld-accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1px var(--sld-accent);
+}
+.sld-table-menu[data-slot] {
+  min-width: 11rem;
+}
+.sld-table-menu [role="menuitem"] {
+  gap: 0.625rem;
+}
+.sld-table-menu [role="menuitem"] svg {
+  flex: none;
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .sld-table-menu [role="menuitem"] {
+    min-height: 2.75rem;
+  }
+}
+@media (max-width: 767px) {
+  /* Keep the full menu below the slide on a short phone. */
+  .sld-table-menu[data-slot] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: min(21rem, calc(100vw - 2rem));
+    padding: 0.5rem;
+  }
+  .sld-table-menu :is([role="separator"], [data-wide]) {
+    grid-column: 1 / -1;
+  }
+  .sld-toolbar:has([data-sld-table]) .sld-style {
+    display: none;
+  }
 }
 .sld-media {
   display: flex;

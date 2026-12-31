@@ -42,6 +42,7 @@ import {
 import type { Entrance } from "../reveal";
 import { UNTITLED } from "../templates";
 import { isSlideLink, type TextMark, type TextNode } from "../text/markdown";
+import { joinTable, type Span } from "../text/table";
 import type { Crop } from "./crop";
 import { ImportFileError, type Skipped, type SkippedKind, skip } from "./files";
 import {
@@ -182,7 +183,13 @@ function markerFrom(sources: readonly (Element | undefined)[]): ImportedParagrap
   return undefined;
 }
 
-type MarkedParagraph = ImportedParagraph & { row?: { header: boolean; stops: Element[] } };
+type MarkedParagraph = ImportedParagraph & {
+  row?: {
+    header: boolean;
+    stops: Element[];
+    merges: Map<number, { span: number; height: number }>;
+  };
+};
 /** What Slides' own export noted about a paragraph that PowerPoint has no word for. */
 function blockOf(
   look: Element | undefined,
@@ -191,9 +198,14 @@ function blockOf(
   const has = (name: BlockNote) => noted.includes(blockNote(name));
   const heading = ([1, 2, 3] as const).find((level) => has(`heading-${level}`));
   const header = has("table-head");
+  const merges = new Map<number, { span: number; height: number }>();
+  for (const note of noted) {
+    const size = /^solid-slides:merge-(\d+)-([1-9]\d*)x([1-9]\d*)$/.exec(note);
+    if (size) merges.set(Number(size[1]), { span: Number(size[2]), height: Number(size[3]) });
+  }
   return {
     ...(header || has("table-row")
-      ? { row: { header, stops: kids(kid(look, "tabLst"), "tab") } }
+      ? { row: { header, stops: kids(kid(look, "tabLst"), "tab"), merges } }
       : {}),
     ...(heading ? { heading } : {}),
     ...(has("quote") ? { quote: true } : {}),
@@ -293,7 +305,8 @@ interface ReadCell {
   align: "center" | "right" | undefined;
   /** How many columns it covers. */
   span: number;
-  /** Covered by the cell to its left. */
+  height: number;
+  /** Covered by a cell to its left or above it. */
   covered: boolean;
 }
 const saysSomething = ({ paragraphs }: ReadCell) =>
@@ -306,9 +319,16 @@ function tableOf(
   read: readonly ReadCell[][],
   width: number,
   stops?: Element[],
+  explicitHeader = true,
 ): ImportedParagraph[] {
+  // With an explicit heading row or joins across rows the whole grid matters.
+  // Otherwise keep the established treatment of captions and redundant columns.
+  const whole = explicitHeader || read.some((row) => row.some((cell) => cell.height > 1));
   const caption = (row: readonly ReadCell[] | undefined) =>
-    width > 1 && row !== undefined && (row[0]?.span ?? 1) >= width;
+    !whole &&
+    width > 1 &&
+    row?.[0]?.span === width &&
+    row.slice(1).every((cell) => cell.covered && !saysSomething(cell));
   let first = 0;
   let last = read.length;
   while (caption(read[first])) first++;
@@ -317,8 +337,9 @@ function tableOf(
     rows.flatMap((cells) => (cells[0] as ReadCell).paragraphs);
   const rows = read.slice(first, last);
   // Merging the same cells in every row makes them one column.
-  const columns = Array.from({ length: width }, (_, x) => x).filter((x) =>
-    rows.some((cells) => cells[x] && !cells[x].covered),
+  const columns = Array.from({ length: width }, (_, x) => x).filter(
+    (x) =>
+      whole || rows.some((cells) => cells[x] && (!cells[x].covered || saysSomething(cells[x]))),
   );
   const aligned =
     stops?.map((stop) => ALIGNED[stop.getAttribute("algn") ?? ""]) ??
@@ -331,44 +352,52 @@ function tableOf(
         (side) => filled.filter((align) => align === side).length * 2 > filled.length,
       );
     });
-  const table: TextNode = {
-    type: "table",
-    content: rows.map((cells, y) => ({
-      type: "tableRow",
-      content: columns.map((x, column) => {
-        const lines = (cells[x]?.paragraphs ?? []).filter(({ nodes }) => plainText(nodes).trim());
-        const align = aligned[column];
-        /** The last number given at each level of the cell's lists. */
-        const numbers: (number | undefined)[] = [];
-        // A cell can't hold a list, so a bullet or number becomes part of its line.
-        const sign = ({ marker, level }: ImportedParagraph) => {
-          numbers.length = level + 1;
-          const last = numbers[level];
-          numbers[level] =
-            typeof marker === "object" ? (last === undefined ? marker.start : last + 1) : undefined;
-          return typeof marker === "object"
-            ? `${numbers[level]}. `
-            : marker && lines.length > 1
-              ? "• "
-              : "";
-        };
-        return {
-          type: y ? "tableCell" : "tableHeader",
-          ...(align ? { attrs: { align } } : {}),
-          content: lines.map((line) => {
-            const text = sign(line);
-            return {
-              type: "paragraph",
-              content: [
-                ...(text ? [{ type: "text", text }] : []),
-                ...(y ? line.nodes : line.nodes.map(withoutBold)),
-              ],
-            };
-          }),
-        };
-      }),
-    })),
-  };
+  const spans: Span[] = [];
+  const grid = rows.map((cells, y) =>
+    columns.map((x, column) => {
+      const cell = cells[x];
+      if (cell && !cell.covered && (cell.span > 1 || cell.height > 1)) {
+        const colspan =
+          columns.length === width
+            ? cell.span
+            : columns.filter((at) => at >= x && at < x + cell.span).length;
+        if (colspan > 1 || cell.height > 1)
+          spans.push({ x: column, y, colspan, rowspan: cell.height });
+      }
+      const lines = (cells[x]?.paragraphs ?? []).filter(({ nodes }) => plainText(nodes).trim());
+      const align = aligned[column];
+      /** The last number given at each level of the cell's lists. */
+      const numbers: (number | undefined)[] = [];
+      // A cell can't hold a list, so a bullet or number becomes part of its line.
+      const sign = ({ marker, level }: ImportedParagraph) => {
+        numbers.length = level + 1;
+        const last = numbers[level];
+        numbers[level] =
+          typeof marker === "object" ? (last === undefined ? marker.start : last + 1) : undefined;
+        return typeof marker === "object"
+          ? `${numbers[level]}. `
+          : marker && lines.length > 1
+            ? "• "
+            : "";
+      };
+      return {
+        type: y ? "tableCell" : "tableHeader",
+        ...(align ? { attrs: { align } } : {}),
+        content: lines.map((line) => {
+          const text = sign(line);
+          return {
+            type: "paragraph",
+            content: [
+              ...(text ? [{ type: "text", text }] : []),
+              ...(y ? line.nodes : line.nodes.map(withoutBold)),
+            ],
+          };
+        }),
+      };
+    }),
+  );
+  // The physical cells win over metadata if a covered position has acquired words.
+  const table = joinTable(grid, spans) ?? (joinTable(grid, []) as TextNode);
   return [
     ...words(read.slice(0, first)),
     ...(rows.length ? [{ nodes: [], level: 0, table }] : []),
@@ -378,7 +407,7 @@ function tableOf(
 const ALIGNED: Record<string, "center" | "right"> = { ctr: "center", r: "right" };
 
 /** Read the actual runs, even when a PowerPoint edit has joined several into one. */
-function tabCells({ nodes }: ImportedParagraph, width: number): ReadCell[] {
+function tabCells({ nodes, row }: MarkedParagraph, width: number): ReadCell[] {
   const cells: TextNode[][] = [];
   let cell: TextNode[] = [];
   for (const node of nodes) {
@@ -394,10 +423,10 @@ function tabCells({ nodes }: ImportedParagraph, width: number): ReadCell[] {
       }
     }
   }
-  return cells.map((nodes) => ({
+  return cells.map((nodes, x) => ({
     paragraphs: [{ nodes, level: 0 }],
     align: undefined,
-    span: 1,
+    ...((row as NonNullable<MarkedParagraph["row"]>).merges.get(x) ?? { span: 1, height: 1 }),
     covered: false,
   }));
 }
@@ -787,9 +816,8 @@ class PresentationReader {
       return readRows(lines, note);
     };
     const addTable = (frame: Element, space: Space) => {
-      const rows = kids(kid(frame, "graphic", "graphicData", "tbl"), "tr").map((row) =>
-        kids(row, "tc"),
-      );
+      const table = kid(frame, "graphic", "graphicData", "tbl");
+      const rows = kids(table, "tr").map((row) => kids(row, "tc"));
       const width = Math.max(0, ...rows.map((cells) => cells.length));
       if (!width || rows.length * width > MAX_CELLS) {
         note("table");
@@ -804,7 +832,8 @@ class PresentationReader {
             paragraphs: paragraphsOf(body, [kid(body, "lstStyle")]),
             align: ALIGNED[kid(body, "p", "pPr")?.getAttribute("algn") ?? ""],
             span: number(cell, "gridSpan", 1),
-            covered: isOn(cell.getAttribute("hMerge")),
+            height: number(cell, "rowSpan", 1),
+            covered: isOn(cell.getAttribute("hMerge")) || isOn(cell.getAttribute("vMerge")),
           };
         }),
       );
@@ -823,7 +852,7 @@ class PresentationReader {
       const paragraphs =
         rows.length * width === 1 && !noted
           ? read.flat().flatMap(({ paragraphs }) => paragraphs)
-          : tableOf(read, width);
+          : tableOf(read, width, undefined, isOn(kid(table, "tblPr")?.getAttribute("firstRow")));
       texts.push({
         order: order++,
         object,

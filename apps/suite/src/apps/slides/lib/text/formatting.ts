@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** What the toolbar can do to the text being typed, and what applies at the cursor. */
 
 import type { NodeType, Node as TextDocument } from "@tiptap/pm/model";
 import { AllSelection, type EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { CellSelection, isInTable, mergeCells, selectedRect, splitCell } from "@tiptap/pm/tables";
 import type { Editor } from "@tiptap/react";
 import { isSlideLink } from "./markdown";
 
@@ -103,17 +105,68 @@ export function insertTable(editor: Editor) {
   editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, start + 4)).scrollIntoView());
   editor.view.focus();
 }
+export const CELL_EDITS = ["Merge cells", "Merge right", "Merge down", "Split cell"] as const;
+
+/** The same command tests availability and performs the edit. With a single
+ * cursor, extend by exactly one row or column. Never take part of another join. */
+export function cellEdit(editor: Editor, edit: (typeof CELL_EDITS)[number], apply = false) {
+  let state = editor.state;
+  if (!isInTable(state)) return false;
+  const { map, tableStart, top, left, bottom, right } = selectedRect(state);
+  const at = (x: number, y: number) => tableStart + (map.map[y * map.width + x] as number);
+  const first = at(left, top);
+  if (edit === "Merge right" || edit === "Merge down") {
+    if (
+      state.selection instanceof CellSelection &&
+      state.selection.$headCell.pos !== state.selection.$anchorCell.pos
+    )
+      return false;
+    const x = edit === "Merge right" ? right : right - 1;
+    const y = edit === "Merge down" ? bottom : bottom - 1;
+    if (x >= map.width || y >= map.height) return false;
+    const target = map.findCell(at(x, y) - tableStart);
+    if (target.left < left || target.top < top || target.right > x + 1 || target.bottom > y + 1)
+      return false;
+    state = state.apply(state.tr.setSelection(CellSelection.create(state.doc, first, at(x, y))));
+  }
+  const run = edit === "Split cell" ? splitCell : mergeCells;
+  if (!apply) return run(state);
+  return run(state, (tr) => {
+    // Keep typing after the last joined word. Leaving the whole cell selected
+    // would replace every line on the next keystroke.
+    const end = first + (tr.doc.nodeAt(first) as TextDocument).nodeSize - 2;
+    tr.setSelection(TextSelection.create(tr.doc, end));
+    editor.view.dispatch(tr.setMeta("sld-step", true).scrollIntoView());
+  });
+}
+
 /** Deleting the only row or column leaves nothing of the table, so the table goes. */
 function deleteFromTable(editor: Editor, part: "deleteRow" | "deleteColumn") {
-  if (!editor.chain().focus()[part]().run()) editor.chain().focus().deleteTable().run();
+  if (!editor.chain().focus().setMeta("sld-step", true)[part]().run())
+    editor.chain().focus().setMeta("sld-step", true).deleteTable().run();
 }
 /** What can be done to the table around the cursor, in the words Docs uses. */
 export const TABLE_ACTIONS: readonly [label: string, run: (editor: Editor) => void][] = [
-  ["Add row above", (editor) => editor.chain().focus().addRowBefore().run()],
-  ["Add row below", (editor) => editor.chain().focus().addRowAfter().run()],
-  ["Add column left", (editor) => editor.chain().focus().addColumnBefore().run()],
-  ["Add column right", (editor) => editor.chain().focus().addColumnAfter().run()],
+  [
+    "Add row above",
+    (editor) => editor.chain().focus().setMeta("sld-step", true).addRowBefore().run(),
+  ],
+  [
+    "Add row below",
+    (editor) => editor.chain().focus().setMeta("sld-step", true).addRowAfter().run(),
+  ],
+  [
+    "Add column left",
+    (editor) => editor.chain().focus().setMeta("sld-step", true).addColumnBefore().run(),
+  ],
+  [
+    "Add column right",
+    (editor) => editor.chain().focus().setMeta("sld-step", true).addColumnAfter().run(),
+  ],
   ["Delete row", (editor) => deleteFromTable(editor, "deleteRow")],
   ["Delete column", (editor) => deleteFromTable(editor, "deleteColumn")],
-  ["Delete table", (editor) => editor.chain().focus().deleteTable().run()],
+  [
+    "Delete table",
+    (editor) => editor.chain().focus().setMeta("sld-step", true).deleteTable().run(),
+  ],
 ];
