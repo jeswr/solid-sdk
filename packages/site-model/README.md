@@ -221,15 +221,14 @@ class is a flat entity with the `self` subject convention; the facade (`src/read
 
 ### Generator gaps
 
-Each gap is handled in the facade; the generator would need the named feature to absorb it.
+The facade keeps these on purpose, because no other package needs them. The last column says what the
+generator would need if one does.
 
 | Gap | Handled by | Generator would need |
 |---|---|---|
 | A site model is a variable-size graph (n operations, each with n inputs...). Composite entities have fixed fragments per node, so links are plain IRI fields and `sh:class` on links is dropped from the profile. | `src/read.ts` walks links; the normative shapes keep `sh:class`. | Composite links to repeated child nodes (sets of nested entities with minted subjects). |
 | `sab:valuePath` is a predicate IRI or an RDF list; `sab:option` is an RDF list. | `src/lists.ts` via `@rdfjs/wrapper` `RdfList`. | `rdf:List` field projection, and `sh:or` of IRI and list. |
-| `CsrfSource` is a discriminated union (`sh:xone` in the normative shape). | Per-kind requirements checked in `src/read.ts`; the writer emits only the kind's fields. | `sh:xone`/`sh:or` admission with discriminator-conditional requiredness. |
 | `sh:pattern "^https?://"` on string-valued URL templates and the probe URL. | Kept in the normative shapes only. | A reviewed pattern guard for string fields. |
-| Conditional payment amount/currency requiredness (`sh:or`) and the currency literal pattern on `ActionOutcome`. | Normative shapes and executor output checks; the generated profile keeps those fields optional. | Conditional admission and literal pattern guards. |
 | The shared `sabsh:LearnedActionShape` (`sh:node` from the operation and flow shapes). | Inlined into both shapes of the profile. | Flat `sh:node` conjunction. |
 | Field names `value` and `datatype` are reserved by the runtime. | Projected as `propertyValue` and `valueDatatype`. | None (a naming rule). |
 | `xsd:dateTime` projects to `Date`, so lexical forms are not kept. | Timestamps are canonicalised to `toISOString()`. | A lexical-preserving string projection for date-times. |
