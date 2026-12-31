@@ -104,12 +104,17 @@ endpoint. Provision and rotate the channel credential with the peer. Both bindin
 guarded HTTPS POST and accept synchronous signed replies. There is no listener for
 independent peer submissions. In-process tests use the engine's direct byte carriage.
 
-A host can install its own `Carriage`. It returns the peer's replies. If it does not call `transmit`,
-its result says what became of the message. A list of replies, also an empty one, means that the
-peer took it, so the adapter does not send it again. `"not-sent"` means that it surely did not go,
-and the adapter tries again later. `"uncertain"` means that it may have arrived: it is not sent
-again, and the delivery stays `unresolved`. When the carriage throws, the adapter sends the same
-message again later, so throw only if the peer drops a second copy.
+A host can install its own `Carriage`. It returns the peer's replies. If the adapter is to try a
+message again by itself, the carriage must send it through the engine's `transmit` and say so with
+`transmits: true`. A carriage that calls `transmit` without this mark gets a refusal from it for a
+message that the engine keeps until it is sent.
+
+Without the mark, the adapter saves that the message is on its way before the carriage gets it, and
+does not try it again, whatever comes back. A list of replies, also an empty one, means that the
+peer took it. With `"not-sent"`, `"waiting"`, `"uncertain"` or an error the delivery stays
+`unresolved`, and the caller can start the operation again. Only an acceptance without its final
+answer, and that answer, still go again unchanged, because version 0.2 of the agreement rules asks
+for it. The peer's agent drops a second copy of them.
 
 `directCarriage` and the engine's `DirectBus` are helpers for tests and examples in one process.
 They do not give a peer's adapter its admission receipt, and a reply that is lost on the way is not

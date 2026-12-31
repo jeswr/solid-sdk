@@ -19456,42 +19456,51 @@ export class AgentRuntime {
   }
 
   /**
-   * A binding confirms it durably took these outbound messages. With `uncertain`, it cannot tell
-   * whether this one message arrived: it is not sent again, and does not count as sent.
+   * A binding confirms it durably took these outbound messages. A host that sends without
+   * {@link transmit} names its `binding`, and calls this twice: with `uncertain` before it sends,
+   * so that nothing sends the message again if the outcome is never saved, and without it when
+   * the peer took the message.
    */
-  markHandedOff(ids: readonly Iri[], uncertain?: { readonly binding: string }): Promise<void> {
+  markHandedOff(
+    ids: readonly Iri[],
+    host?: { readonly binding: string; readonly uncertain?: true },
+  ): Promise<void> {
     return this.exclusive(async () => {
       const handedOff = this.now();
-      const outbox = { ...this.state.outbox };
-      const domain = { ...this.state.domain };
-      for (const id of ids) {
-        if (uncertain) {
-          this.noteUncertainHandOff(id, uncertain.binding);
+      this.saveSends(ids, () => {
+        const outbox = { ...this.state.outbox };
+        const domain = { ...this.state.domain };
+        for (const id of ids) {
           delete domain[`_agreementDue:${id}`];
-          continue;
+          if (host) this.noteHandOff(id, host.binding, !host.uncertain);
+          const e = outbox[id];
+          if (!host?.uncertain && e && !e.handedOff) outbox[id] = { ...e, handedOff };
         }
-        const e = outbox[id];
-        if (e && !e.handedOff) outbox[id] = { ...e, handedOff };
-        delete domain[`_agreementDue:${id}`];
-      }
-      // Work can go after a receipt that arrived, so this counts only once it is saved.
-      this.persist({ outbox, domain });
+        // Work can go after a receipt that arrived, so this counts only once it is saved.
+        return { outbox, domain };
+      });
     });
   }
 
-  private noteUncertainHandOff(id: Iri, binding: string): void {
+  private noteHandOff(id: Iri, binding: string, arrived: boolean): void {
     const entry = this.state.outbox[id];
     if (!entry || entry.handedOff) return;
+    const prior = this.state.transmissions[id];
+    if (arrived) {
+      // Only what this binding began can end here.
+      if (prior?.status === "uncertain" && prior.binding === binding)
+        this.noteTransmission(prior, "sent", {});
+      return;
+    }
     const { message, toActor, wire } = this.outboundFromEntry(entry);
-    const attempts = (this.state.transmissions[id]?.attempts ?? 0) + 1;
     this.noteTransmission(
       { messageId: id, binding, externalId: toActor ?? "unknown", wireDigest: wireDigest(wire) },
       "uncertain",
       {
-        attempts,
+        attempts: (prior?.attempts ?? 0) + 1,
         conversation: message.conversation,
         expiresAt: messageDeadline(message),
-        detail: "The binding could not tell whether the message arrived.",
+        detail: "The binding has the message and has not said that it arrived.",
       },
     );
   }
@@ -19579,19 +19588,41 @@ export class AgentRuntime {
       this.persist();
       return step;
     }
-    const { transmissions, ledgerAuditHead } = this.state;
-    const before = transmissions[req.messageId];
+    try {
+      this.saveSends([req.messageId], () => {
+        this.noteTransmission(req, "attempting", step.note);
+      });
+    } catch (error) {
+      step.status?.close();
+      throw error;
+    }
+    this.inFlight.add(req.messageId);
+    return step;
+  }
+
+  /**
+   * Save what `note` records about these messages. When the save fails, they and their record are
+   * again where they were before. What it returns becomes visible only after the save.
+   */
+  private saveSends(ids: readonly Iri[], note: () => Partial<RuntimeState> | void): void {
+    const { transmissions, domain, ledgerAuditHead } = this.state;
+    const before = ids.map((id) => {
+      const due = `_agreementDue:${id}`;
+      return { id, due, sent: transmissions[id], mark: domain[due] };
+    });
     // This count has a row of its own, which stays.
     this.recordRateRefusals();
     const head = this.ledger.head();
+    let prune: () => void;
     try {
-      this.noteTransmission(req, "attempting", step.note);
-      this.persist();
+      prune = this.saveThenPrune(note() ?? undefined);
     } catch (error) {
-      step.status?.close();
       if (this.snapshotNotSynced) throw error;
-      if (before) this.state.transmissions[req.messageId] = before;
-      else delete this.state.transmissions[req.messageId];
+      for (const { id, due, sent, mark } of before) {
+        if (sent) this.state.transmissions[id] = sent;
+        else delete this.state.transmissions[id];
+        if (mark !== undefined) this.state.domain[due] = mark;
+      }
       this.state.ledgerAuditHead = ledgerAuditHead;
       try {
         this.takeBack(head);
@@ -19600,8 +19631,11 @@ export class AgentRuntime {
       }
       throw error;
     }
-    this.inFlight.add(req.messageId);
-    return step;
+    try {
+      prune();
+    } catch {
+      // The snapshot names these rows, so they stay. The next save removes the old ones.
+    }
   }
 
   /**
@@ -27643,6 +27677,11 @@ export class AgentRuntime {
   }
   /** Save the state with these changes, which count in this process only once they are saved. */
   private persist(changes?: Partial<RuntimeState>): void {
+    this.saveThenPrune(changes)();
+  }
+
+  /** Save, and give back the removal of old rows. That comes after the save and can fail alone. */
+  private saveThenPrune(changes?: Partial<RuntimeState>): () => void {
     this.assertOpen();
     this.throwIfSnapshotNotSynced();
     this.recordRateRefusals();
@@ -27657,7 +27696,7 @@ export class AgentRuntime {
     this.saveState(changes);
     // Before the pruning, because a later save would undo them if that fails.
     Object.assign(this.state, changes);
-    prune?.();
+    return () => prune?.();
   }
 
   private auditHeadToSave(): LedgerHead | undefined {

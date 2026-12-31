@@ -9189,3 +9189,54 @@ it("gives the final refusal over direct HTTP after compaction and a restart", as
   a.close();
   f.b.close();
 });
+
+it("keeps a saved attempt when an old segment cannot be removed after its save", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "attempt-pruning-"));
+  const path = join(dir, "ledger");
+  const bounds = { segmentMaxEntries: 5, maxSegments: 1 };
+  const ledger = new FileLedger(path, bounds);
+  const remove = fs.rmSync;
+  try {
+    const f = await fixture(quote, undefined, false, true, false, {
+      fileLedger: (name) => (name === offeree.name ? ledger : new FileLedger(join(dir, name))),
+    });
+    const accept = await f.approveAccept();
+    const saved = required(f.stores.get(offeree.name));
+    const attempted = () => saved.store.load().transmissions[accept.id]?.status === "attempting";
+    // Enough rows that the save of the attempt has an old segment to remove.
+    for (let i = 0; i < 12; i++) f.b["record"]({ type: "observation", at: f.now().toISOString() });
+    let failed = 0;
+    const fault = vi.spyOn(fs, "rmSync").mockImplementation((file, options) => {
+      if (String(file).startsWith(`${path}.seg-`) && attempted()) {
+        failed++;
+        throw new Error("segment removal failed");
+      }
+      remove(file, options);
+    });
+    syncBuiltinESMExports();
+    const send = vi.fn(async () => {
+      fault.mockRestore();
+      syncBuiltinESMExports();
+      return { outcome: "accepted" as const, providerRef: "ref" };
+    });
+    try {
+      const out = required(f.b.undeliveredOutbound().find(({ id }) => id === accept.id) ?? accept);
+      expect(await f.b.transmit(transmitRequest(out), { send })).toMatchObject({ status: "sent" });
+    } finally {
+      fault.mockRestore();
+      syncBuiltinESMExports();
+    }
+    expect(failed).toBe(1);
+    expect(send).toHaveBeenCalledOnce();
+    f.a.close();
+    f.b.close();
+    saved.ledger = new FileLedger(path, bounds);
+    const reopened = await f.open(offeree);
+    expect(reopened.messageProgress(accept.id)).toEqual({ state: "sent" });
+    // The saved state still names a row that the record holds.
+    expect(reopened["ledgerAuditTrusted"]).toBe(true);
+    reopened.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

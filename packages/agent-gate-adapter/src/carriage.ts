@@ -21,7 +21,7 @@ import { object } from "./files.js";
 export const DIRECT_BINDING = "direct-local/0.1";
 
 export function directCarriage(peer: AgentRuntime): Carriage {
-  return async (runtime, out) => {
+  return transmitting(async (runtime, out) => {
     if (out.toActor !== peer.identity.actor) throw new Error("No local route for recipient");
     const replies: Delivery[] = [];
     const deliver = () =>
@@ -56,8 +56,11 @@ export function directCarriage(peer: AgentRuntime): Carriage {
       },
     );
     return carried(result, replies);
-  };
+  });
 }
+
+const transmitting = (carry: Carriage): Carriage =>
+  Object.assign(carry, { transmits: true as const });
 
 function carried(result: TransmitResult, replies: readonly Delivery[]) {
   if (result.status === "waiting" && result.reason === "pending-agreement") return "waiting";
@@ -169,7 +172,7 @@ export function peerCarriage(
     discovered = true;
   }
 
-  return async (runtime, out) => {
+  return transmitting(async (runtime, out) => {
     if (out.toActor !== actor || !out.endpoints.includes(endpoint.href))
       throw new Error("No pinned route for recipient");
     const id = out.id;
@@ -235,5 +238,5 @@ export function peerCarriage(
       },
     );
     return failed ? "uncertain" : carried(result, replies);
-  };
+  });
 }
