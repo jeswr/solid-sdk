@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { readContainerMembers } from "@jeswr/ldp-container";
 import { hostingPaths } from "./hosting-access.js";
+import { refreshAnswers } from "./hosting-answers.js";
 import { getHostingFile } from "./hosting-documents.js";
 import { execute } from "./hosting-effects.js";
 import { type Decision, parseHistory } from "./hosting-log.js";
@@ -234,7 +235,7 @@ export function createHostingRepository(options: HostOptions) {
             previous.phase === "sync",
             "Finish the recorded change before removing this co-host.",
           );
-          card.log.history.push(previous.decision);
+          if (previous.decision.operation !== "refresh") card.log.history.push(previous.decision);
           delete card.log.pending;
         }
         await s.verifyEvent(card.log);
@@ -272,11 +273,20 @@ export function createHostingRepository(options: HostOptions) {
       return execute(s, card);
     });
   }
+  function refresh(shown: HostView) {
+    const expected = structuredClone(shown);
+    return lock(expected.url, async () => {
+      const s = store(expected.url);
+      return refreshAnswers(s, await s.read(expected));
+    });
+  }
   function recover(shown: HostView) {
     const expected = structuredClone(shown);
     return lock(expected.url, async () => {
       const s = store(expected.url);
       const card = await s.read(expected);
+      if (card.log.pending?.decision.operation === "refresh")
+        return (await refreshAnswers(s, card, true)).card;
       if (card.log.pending?.phase === "deleting") {
         await deletion(s, card);
         return;
@@ -310,6 +320,7 @@ export function createHostingRepository(options: HostOptions) {
     create,
     change,
     missingGuests,
+    refresh,
     preview,
     decide,
     recover,
