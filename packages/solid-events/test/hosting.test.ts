@@ -2,7 +2,6 @@
 import { expect, it, vi } from "vitest";
 import { createHostingRepository } from "../src/hosting.js";
 import { hostingContact, openBriefing, sendProposal } from "../src/hosting-brief.js";
-import { event } from "./fixtures.js";
 import {
   createHostingAccess,
   factory,
@@ -13,6 +12,7 @@ import {
   root,
   second,
 } from "./decision-pod.js";
+import { event } from "./fixtures.js";
 
 vi.mock(import("../src/hosting-access.js"), async (original) => ({
   ...(await original()),
@@ -547,3 +547,20 @@ function pausePoint() {
   });
   return { promise, resolve };
 }
+
+it("Unintended guest or recipient · derive delivery only from a fresh confirmed selection, never a pending proposal or reply", async () => {
+  const { repo, active, guests, files, put, paths } = await setup();
+  const { card, send } = await active();
+  await send({ operation: "guest", suggestedGuest: second });
+  for (const selection of [[], [guest, guest], [helper], [guest, second], [owner]])
+    await expect(repo.recipients(card, selection)).rejects.toThrow();
+  const recipients = await repo.recipients(card, [guest]);
+  expect(recipients.map((row) => row.webId)).toEqual([guest]);
+  guests.set(guest, "viewer");
+  await expect(repo.recipients(card, [guest])).rejects.toThrow();
+  guests.set(guest, "commenter");
+  const url = [...files.keys()].find((k) => k.startsWith(paths.invitees) && k.endsWith(".ttl"));
+  if (!url) throw Error("Missing InviteAction");
+  put(url, files.get(url)?.text);
+  await expect(repo.recipients(card, [guest])).rejects.toThrow();
+});

@@ -257,6 +257,23 @@ export function createHostingRepository(options: HostOptions) {
     const card = await s.read(shown);
     return s.verifyGuests(card.log, await s.snapshot(card, true), true);
   }
+  /** An explicit host selection, checked separately from the earlier change.
+   * No caller-supplied contacts, claims or notification addresses are returned. */
+  async function recipients(shown: HostView, selection: readonly string[]) {
+    const expected = structuredClone(shown),
+      ids = [...selection];
+    ensure(ids.length && new Set(ids).size === ids.length);
+    const s = store(expected.url);
+    const card = await s.read(expected);
+    ensure(card.log.event.publication === "published");
+    const selected = ids.map((webId) => {
+      const match = card.log.guests.find((g) => g.data.webId === webId);
+      ensure(match, "Choose guests from this event.");
+      return match.data;
+    });
+    await s.snapshot(card);
+    return selected;
+  }
   async function preview(shown: HostView, assignmentId: string) {
     const s = store(shown.url);
     return review(s, await s.read(shown), assignmentId);
@@ -320,6 +337,7 @@ export function createHostingRepository(options: HostOptions) {
     create,
     change,
     missingGuests,
+    recipients,
     refresh,
     preview,
     decide,
