@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-agent/
 store/
 *.js.map
 .DS_Store

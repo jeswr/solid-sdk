@@ -558,7 +558,7 @@ describe("a mandate's limits on the terms of an offer", () => {
       {
         receive: (input, meta) => runtime.receive(input, meta),
         endpointsFor: () => [`http://127.0.0.1:9${DIRECT_HTTP_PATH}`],
-        mayRepeatReply: (id) => runtime.mayRepeatReply(id),
+        replyWithheld: (id) => runtime.replyWithheld(id),
         // The trust list has only an email address for this peer.
         transmit: (request, provider) =>
           runtime.transmit(request, {

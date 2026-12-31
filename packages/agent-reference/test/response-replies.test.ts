@@ -81,7 +81,7 @@ it("a transmission that ended after timing out is omitted from the response", as
     const first = required((await rt.receive(await f.signed(1))).outbound[0]);
     const second = required((await rt.receive(await f.signed(2))).outbound[0]);
     const runtime = {
-      mayRepeatReply: rt.mayRepeatReply.bind(rt),
+      replyWithheld: rt.replyWithheld.bind(rt),
       transmit: async (request, io) => {
         if (request.messageId === second.id) {
           ready.resolve();
@@ -89,7 +89,7 @@ it("a transmission that ended after timing out is omitted from the response", as
         }
         return rt.transmit(request, io);
       },
-    } satisfies Pick<AgentRuntime, "transmit" | "mayRepeatReply">;
+    } satisfies Pick<AgentRuntime, "transmit" | "replyWithheld">;
     const write = vi.fn();
     const response = respondWithReplies(runtime, [reply(first), reply(second)], write);
     await ready.promise;

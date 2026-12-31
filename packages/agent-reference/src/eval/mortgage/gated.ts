@@ -513,7 +513,7 @@ export class GatedWorld implements World {
           return judged;
         },
         endpointsFor: (actor) => runtime().endpointsFor(actor),
-        mayRepeatReply: (id) => runtime().mayRepeatReply(id),
+        replyWithheld: (id) => runtime().replyWithheld(id),
         transmit: (request, provider) => runtime().transmit(request, provider),
       },
       {
