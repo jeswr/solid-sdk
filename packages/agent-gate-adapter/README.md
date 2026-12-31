@@ -104,6 +104,15 @@ endpoint. Provision and rotate the channel credential with the peer. Both bindin
 guarded HTTPS POST and accept synchronous signed replies. There is no listener for
 independent peer submissions. In-process tests use the engine's direct byte carriage.
 
+For first-offer recovery, a `Carriage` must send every version 0.2 message through
+`runtime.transmit` and declare `transmits: true` when the offer is released.
+Other carriages continue to carry agreement work and commitment repeats, and adding the
+mark enables first-offer recovery for future releases.
+
+`directCarriage` and the engine's `DirectBus` are helpers for tests and examples in one process.
+They do not give a peer's adapter its admission receipt, and a reply that is lost on the way is not
+kept for a later try.
+
 The installed operations are `mortgage.apply` with numeric `propertyPrice` and
 `loanAmount`, and `mortgage.decision` with the earlier application `proposalId`.
 The operator can supply a local JSON wallet to the mortgage handler with
@@ -289,14 +298,21 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
   the batch.
 - `unknown` with `outcome-not-recorded` means that neither the engine's state nor its
   verified record shows what became of a message, for example after the record was pruned.
-  An outcome that was read from them before stays as it is. `unknown` with `interrupted` means
-  that an answer to a question is on record and the process stopped before the adapter could
-  save which message it was for.
+  An outcome that was read from them before stays as it is.
+- `unknown` with `interrupted` has three causes: an answer to a question is on record and the
+  process stopped before the adapter could save which message it was for, the engine could not
+  save an offer or another message that the operation made, or the process stopped after the
+  engine saved a message and before the adapter noted it. In the second case the proposal goes on
+  as soon as any later save takes the message along, also when that happens before the operation
+  returns. If the process ends before that, the message is lost and the reason becomes
+  `outcome-not-recorded`.
 
 The engine saves these messages with its own state, so they survive a restart. At start-up
 the adapter first ties them to their proposals and then goes on with them. A proposal that
-was cut off while its operation ran is followed too, but it is never `completed`, because
-the operation may have made something that the adapter did not see.
+was cut off after its messages were noted is followed too. One that was cut off while its operation
+ran stays `unknown`, because nothing says which messages the operation made. The adapter still
+sends the listed messages eligible for its carriage. If the operation left a question to the
+principal, the adapter finds that question again and the proposal becomes `ask-principal`.
 
 An acceptance without its final answer, and a final answer that was not delivered, are sent
 again when the adapter checks for answers, with the same growing pause as below, until the
@@ -306,21 +322,30 @@ The adapter's own answer to an acceptance can wait as well, because its recipien
 because sealing it failed. The same check makes and sends it when that has passed, and refuses an
 acceptance whose question to the principal has expired.
 
-One case is not covered: when the process stops after an offer is saved and before it is sent,
-the offer is not sent after the restart. No agreement depends on it yet, so make it again.
+With a carriage that opts in, an offer that this agent's own operation saved and never sent can
+go later, for example after the process stopped or when the peer's tools could not be read. The
+engine lists it until it is answered, withdrawn or has ended. These offers are not listed:
+
+- A counteroffer that goes back at once as the reply to the peer's message. There is no independent
+  retry of it, also when the principal had to allow it. A peer that repeats its message gets it
+  again while it is open. Only a finished message that waited for the principal's yes is listed.
+- An offer that the engine makes while it receives the peer's description. It goes at once with
+  the result of that step.
+- An offer that an earlier version of the engine saved. If it surely never left, make it again.
+- An offer whose first try leaves open whether it arrived, such as a lost connection. Ask the peer
+  before you make another.
 
 In a few rare cases the status is less exact than it could be. A proposal with several
 messages can stay `unresolved` after a restart, or when an approval leads to a second
-question that names no message. A message that another caller of the same runtime parks
-while an approval is submitted can be counted to that approval's proposal. An exchange stays
-`unresolved` when the process stops between the answer and its note here, when a final
-refusal names the acceptance only in its body, or when it comes just before a repeat. An
-HTTP error status whose body is no JSON-RPC answer to the call ends a batch like a network
-failure. An answer that another caller of the runtime took in first can leave the delivery
-`unresolved`, and so can an answer that comes after a refused one under version 0.1. A
-proposal can also stay `unresolved` when its signed reply only comes in a later exchange.
-When an agreement ends by its own terms while its acceptance is being sent, `completed`
-means that the peer answered, and not that the final answer is there.
+question that names no message. An exchange stays `unresolved` when the process stops
+between the answer and its note here, when a final refusal names the acceptance only in its
+body, or when it comes just before a repeat. An HTTP error status whose body is no JSON-RPC
+answer to the call ends a batch like a network failure. An answer that another caller of the
+runtime took in first can leave the delivery `unresolved`, and so can an answer that comes
+after a refused one under version 0.1. A proposal can also stay `unresolved` when its signed
+reply only comes in a later exchange. When an agreement ends by its own terms while its
+acceptance is being sent, `completed` means that the peer answered, and not that the final
+answer is there.
 
 If a message cannot be sent yet, for example because a status lookup failed, the adapter
 tries again when it checks for answers. Each message has its own pause, which grows from 30

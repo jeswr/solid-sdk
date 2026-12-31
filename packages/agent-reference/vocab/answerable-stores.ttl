@@ -1310,6 +1310,10 @@ awp:settledWire a rdf:Property; rdfs:label "acceptance wire digest";
     rdfs:comment "The digest of the acceptance as received.";
     rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
 
+awp:settledDocument a rdf:Property; rdfs:label "acceptance document digest";
+    rdfs:comment "The digest of the protected document of the acceptance, without its proof.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
 awp:settledConfiguration a rdf:Property; rdfs:label "acceptance configuration";
     rdfs:comment "The configuration used to admit or refuse the acceptance.";
     rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
@@ -1334,9 +1338,25 @@ awp:refusalReason a rdf:Property; rdfs:label "refusal reason";
     rdfs:comment "The reason for a final refusal. Absence records an admission when the offer is settled.";
     rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
 
+awp:refusedIntegrity a rdf:Property; rdfs:label "refused integrity";
+    rdfs:comment "The acceptance failed integrity when the offer was settled.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:boolean .
+
 awp:settlementAnswer a rdf:Property; rdfs:label "settlement answer";
     rdfs:comment "The identifier of the signed final answer once it is available.";
     rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
+
+awp:acceptanceReceipt a rdf:Property; rdfs:label "acceptance receipt";
+    rdfs:comment "Whether this message is an admitted final answer to an acceptance.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:boolean .
+
+awp:answerActor a rdf:Property; rdfs:label "answer sender";
+    rdfs:comment "The verified sender of this final answer.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:answerDocument a rdf:Property; rdfs:label "answer document digest";
+    rdfs:comment "The digest of the document of this final answer without its proof, as it was admitted.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
 
 awp:credentialsAdmitted a rdf:Property; rdfs:label "credentials admitted";
     rdfs:comment "Records the credentials admitted in a durable store projection.";

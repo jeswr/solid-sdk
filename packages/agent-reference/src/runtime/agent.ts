@@ -486,6 +486,7 @@ import {
 import {
   encodeMessageProof,
   type RecordedMessageRestore,
+  recordedPacket,
   verifyRecordedMessage,
 } from "../wire/recorded-message.js";
 import { receiveCarriage } from "./carriage-gate.js";
@@ -726,6 +727,15 @@ const sameDelivery = (
 ): boolean =>
   seen.digest === digest && (!seen.documentDigest || seen.documentDigest === documentDigest);
 
+/**
+ * The digest of the bytes that a compact JWS signs, without its header and signature. Two documents
+ * can decode to the same message, and CORE-IN-2a compares the document.
+ */
+const compactPayloadDigest = (jws?: string): string | undefined => {
+  const payload = jws?.split(".")[1];
+  return payload ? digestBytes(Buffer.from(payload, "base64url")) : undefined;
+};
+
 const mandateIdentity = ({ digest, mandate: { id, version, validUntil } }: LoadedMandate) => ({
   digest,
   id,
@@ -811,6 +821,8 @@ export interface StepResult {
   readonly detail?: string;
   /** This inbound message, or with `pending-agreement` the outbound message that waits. */
   readonly messageId?: Iri;
+  /** This is the repeat of a final answer to an own acceptance that was admitted before. */
+  readonly repeatsAdmittedAnswer?: true;
   /** Admission digest of this inbound message, for a subsequent ReplyPlan. */
   readonly messageDigest?: string;
   readonly kind?: MessageKind;
@@ -868,8 +880,9 @@ interface ReleaseStep {
   conditions?: readonly DisclosureCondition[];
   replyDigest?: string;
   compactJws?: boolean;
-  /** The task whose items the gate read for the claims in the body. */
+  /** The task that the message was made for. */
   bodyTask?: string;
+  bodyTaskConfigured?: boolean;
 }
 
 type Continuation =
@@ -970,12 +983,22 @@ type TransmitStep =
   | { readonly repeat: OutboxEntry }
   | {
       readonly send: number;
+      /** What the record of this attempt states, once it is saved. */
+      readonly note: Partial<TransmissionRecord>;
       readonly resend: boolean;
       readonly check?: ReturnType<OutboundRoots["snapshot"]>;
       readonly approvalCurrent?: SendApprovalCheck;
       readonly status?: ReturnType<MandateStatusGate["beginSending"]>;
     };
 
+/** What one caller of {@link AgentRuntime.collectKept} keeps, and what no save has taken yet. */
+type Keeper = {
+  readonly saved: Set<Iri>;
+  readonly unsaved: Set<Iri>;
+  readonly retryOwnOffers: boolean;
+};
+
+const OFFER_NOT_OPEN: [TransmissionRefusal, string] = ["no-agreement", "The offer is not open."];
 const REPLY_APPROVAL_ENDED =
   "The approval of this reply has ended, so the reply is not given again.";
 
@@ -1274,8 +1297,18 @@ export class AgentRuntime {
   /** Serial executor: every state-changing entrypoint runs one at a time, in call order. */
   private queue: Promise<void> = Promise.resolve();
   private readonly inside = new AsyncLocalStorage<true>();
+  /** Where {@link collectKept} notes what the turns of one caller keep. */
+  private readonly keepers = new AsyncLocalStorage<readonly Keeper[]>();
+  /** The present turn's notes for that, and what was kept when it began. */
+  private keeping?: {
+    readonly keepers: readonly Keeper[];
+    readonly before: ReadonlyMap<Iri, boolean>;
+    readonly unlistedOffers: Set<Iri>;
+  };
   /** Provider sends from this process that timed out but have not settled (not cancelled). */
   private readonly inFlight = new Set<Iri>();
+  /** Under agreement rules 0.2: the messages that the last saved state shows as sent. */
+  private savedSent?: ReadonlySet<Iri>;
   private closed = false;
   private readonly inbound: InboundGate;
   private readonly outbound: OutboundGate;
@@ -1530,8 +1563,8 @@ export class AgentRuntime {
     )
       this.ledger.takeBack(savedHead);
     this.committedHead = this.ledger.head();
-    for (const [id, seen] of Object.entries(this.state.seen))
-      if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
+    this.noteSavedSent(this.state);
+    this.indexDeliveries();
     if (!options.gates?.trustRoots) {
       this.state.auditApprovalProofs ??= {};
       this.state.emailChallenges ??= {};
@@ -2876,6 +2909,12 @@ export class AgentRuntime {
         this.outboundRoots?.clear();
         this.turnActive = true;
         const outboxBefore = new Set(Object.keys(this.state.outbox));
+        const keepers = this.keepers.getStore();
+        this.keeping = keepers && {
+          keepers,
+          before: this.keptMessages(),
+          unlistedOffers: new Set(),
+        };
         return fn()
           .finally(() => {
             this.statusAnswers?.endTurn();
@@ -2913,6 +2952,8 @@ export class AgentRuntime {
             // Even a rejected or thrown step can have observed the end of a saved path.
             if (!this.closed && !this.snapshotNotSynced && this.inbound.roots?.hasUnsavedEnds)
               this.saveRootPathEnds();
+            this.noteUnsaved();
+            this.keeping = undefined;
           });
       });
     const result = this.queue.then(run, run);
@@ -2924,6 +2965,68 @@ export class AgentRuntime {
   }
 
   // ---------------------------------------------------------------- public surface
+
+  /**
+   * Do this work, and add to `ids` each message that its own calls keep: for its agreement, for a
+   * binding or for a question. A message counts once it is saved. One whose save failed goes to
+   * `unsaved`: it stays in the live state, and the next save of any caller takes it along. What
+   * other callers do meanwhile is not added. Work inside this work counts for both.
+   * Pass false for `retryOwnOffers` when the caller carries first offers without checked recovery.
+   */
+  collectKept<T>(
+    ids: Set<Iri>,
+    work: () => Promise<T>,
+    unsaved: Set<Iri> = new Set(),
+    retryOwnOffers = true,
+  ): Promise<T> {
+    return this.keepers.run(
+      [...(this.keepers.getStore() ?? []), { saved: ids, unsaved, retryOwnOffers }],
+      work,
+    );
+  }
+
+  /** The messages that this state keeps, and whether a question to the principal holds them. */
+  private keptMessages(state = this.state): Map<Iri, boolean> {
+    const kept = new Map<Iri, boolean>();
+    for (const { continuation, conversation } of Object.values(state.pending)) {
+      const { type, message } = continuation as { type?: string; message?: { id: Iri } };
+      if (type === "release-message" && message && this.commitments02(conversation))
+        kept.set(message.id, true);
+    }
+    for (const key of Object.keys(state.domain)) {
+      const id = /^_agreement(?:Wait|Due):(.*)$/s.exec(key)?.[1];
+      if (id) kept.set(id, false);
+    }
+    return kept;
+  }
+
+  /** Note what the present turn keeps, now that it is saved. */
+  private noteKept(state: RuntimeState): void {
+    for (const id of this.newlyKept(state))
+      for (const { saved, unsaved } of this.keeping?.keepers ?? []) {
+        saved.add(id);
+        unsaved.delete(id);
+      }
+  }
+
+  /** At the end of a turn: note what it leaves in the live state without a save. */
+  private noteUnsaved(): void {
+    for (const id of this.newlyKept(this.state))
+      for (const { saved, unsaved } of this.keeping?.keepers ?? [])
+        if (!saved.has(id)) unsaved.add(id);
+  }
+
+  private newlyKept(state: RuntimeState): Iri[] {
+    if (!this.keeping) return [];
+    const { before, unlistedOffers } = this.keeping;
+    const kept = this.keptMessages(state);
+    for (const id of unlistedOffers) if (state.outbox[id]) kept.set(id, false);
+    // An answered question lets its message go on. That an agreement took effect is not counted,
+    // because it also releases the messages of other callers.
+    return [...kept].flatMap(([id, held]) =>
+      !before.has(id) || (before.get(id) && !held) ? [id] : [],
+    );
+  }
 
   private now(): string {
     return this.clock().toISOString();
@@ -3496,7 +3599,7 @@ export class AgentRuntime {
     gate: InboundGate,
     binding: string | undefined,
     options: {
-      replay?: SeenEntry;
+      replay?: Pick<SeenEntry, "senderKid">;
       digest?: string;
       held?: ConfigurationHold;
       frameDigest?: () => string | undefined;
@@ -3587,6 +3690,18 @@ export class AgentRuntime {
     );
   }
 
+  /** The protected document of a settled acceptance. One that was held is read from the record. */
+  private async settledDocument(
+    offer: RuntimeState["recordMessages"][string],
+    accept: Message<"accept">,
+  ) {
+    if (offer.settledDocument) return offer.settledDocument;
+    const { jws: proof, digest } = this.state.recordMessages[accept.id] ?? {};
+    const packet = proof && digest === offer.settledDigest ? recordedPacket(proof) : undefined;
+    // Without either, only the same bytes are known to be the same delivery.
+    return (packet && (await this.admittedDocumentDigest(accept, packet))) || null;
+  }
+
   private usageControl(wireId: string): SeenEntry["usageControl"] {
     const { gates } = this.options;
     const configuration = activeConfiguration(gates, wireId);
@@ -3602,6 +3717,14 @@ export class AgentRuntime {
   private liveReplay(id: string, now: number): SeenEntry | undefined {
     const seen = this.state.seen[id];
     if (seen && Date.parse(seen.expiresAt) + this.limits.maxClockSkewMs >= now) return seen;
+  }
+
+  private indexDeliveries() {
+    this.seenByWireDigest.clear();
+    for (const { settledWire, settledAccept } of Object.values(this.state.recordMessages))
+      if (settledWire && settledAccept) this.seenByWireDigest.set(settledWire, settledAccept);
+    for (const [id, seen] of Object.entries(this.state.seen))
+      if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
   }
 
   private settlement(accept: string) {
@@ -3628,15 +3751,26 @@ export class AgentRuntime {
     );
   }
 
-  private decideOffer(msg: Message<"accept">, refusalReason?: ReasonCode, wire?: WireMessage) {
+  private decideOffer(
+    msg: Message<"accept">,
+    refusalReason?: ReasonCode,
+    wire?: WireMessage,
+    delivery: Pick<SeenEntry, "wireDigest" | "documentDigest"> | undefined = this.state.seen[
+      msg.id
+    ],
+    refusedIntegrity?: true,
+  ) {
     const offer = this.state.recordMessages[msg.body.proposal]!;
+    // The answer names the acceptance, and the gate may not have seen its identifier yet.
+    this.gateMemory.rememberIdentifiers(msg.conversation, [msg.id]);
     offer.settledAccept = msg.id;
     offer.settledDigest = digestOf(msg);
     const seen = this.state.seen[msg.id];
     if (wire) {
       offer.settledWire = this.inbound.replayDigest(wire);
       this.rememberInbound(msg, wire, this.now());
-    } else if (seen?.wireDigest) offer.settledWire = seen.wireDigest;
+    } else if (delivery?.wireDigest) offer.settledWire = delivery.wireDigest;
+    if (delivery?.documentDigest) offer.settledDocument = delivery.documentDigest;
     if (seen?.usageControl) {
       offer.settledUsage = digestOf(seen.usageControl);
       offer.settledConfiguration = msg.configuration;
@@ -3644,6 +3778,7 @@ export class AgentRuntime {
     }
     if (refusalReason) {
       offer.refusalReason = refusalReason;
+      if (refusedIntegrity) offer.refusedIntegrity = true;
       const conv = this.mustConversation(msg.conversation);
       if (
         !isTerminal(conv.phase) &&
@@ -3659,6 +3794,8 @@ export class AgentRuntime {
       }
     }
     this.forgetReplay(msg.id);
+    // Its repeat is still a duplicate for the limits on a sender.
+    if (offer.settledWire) this.seenByWireDigest.set(offer.settledWire, msg.id);
     this.persist();
     return offer;
   }
@@ -3904,7 +4041,7 @@ export class AgentRuntime {
             offer.conversation,
             "refuse",
             { ref: accept, reason: contextReasonOf(offer.refusalReason) },
-            { inReplyTo: accept, force: true },
+            { inReplyTo: accept, force: true, reasonOnly: offer.refusedIntegrity },
           ),
         ];
       const agreement = Object.values(this.state.agreements).find((a) => a.acceptance === accept);
@@ -5086,7 +5223,8 @@ export class AgentRuntime {
         ...(checked.bodyClaims && {
           conveyance: {
             bodyClaims: [...checked.bodyClaims],
-            task: checked.bodyTask,
+            task: checked.task,
+            taskConfigured: checked.taskConfigured,
             contentOperation: { ...NAMED_APPROVAL_OPERATION },
             purpose: checked.intent.purpose,
             operation: NAMED_APPROVAL_OPERATION.id,
@@ -8268,7 +8406,13 @@ export class AgentRuntime {
       )
         throw new Error("No such conversation in this agent's record");
       this.dropQuestions(reason, conversation);
-      const { phase } = known ? this.apply(known, { type: "expire", at: this.now() }) : {};
+      const closing = {
+        type: "expire" as const,
+        at: this.now(),
+        // The record of the close says why an offer ends that never left.
+        ...(this.commitments02(conversation) && { reason: "closed-locally" }),
+      };
+      const { phase } = known ? this.apply(known, closing) : {};
       this.record({
         type: "closed-locally",
         conversation,
@@ -10109,10 +10253,13 @@ export class AgentRuntime {
       // What a host asks after each step. Without agreement rules 0.2, nothing waits or is owed.
       "agreementMessages",
       "answeredMessage",
+      "collectKept",
       "holdsForAgreementUnder",
       "messageProgress",
       "owedCommitments",
       "waitingAnswers",
+      "commitment",
+      "conversationsWithoutReceipt",
     ] satisfies (keyof AgentRuntime)[]);
     // These entry points already report refusals as step results.
     const steps = new Set<PropertyKey>([
@@ -10433,6 +10580,7 @@ export class AgentRuntime {
             ...(plan.conditions ? { conditions: plan.conditions } : {}),
             intent,
             opens: true,
+            ownOffer: true,
           }),
         ],
       };
@@ -10710,7 +10858,10 @@ export class AgentRuntime {
             ? this.inbound.replayDigest(recovered)
             : undefined;
           const id = digest ? this.seenByWireDigest.get(digest) : undefined;
-          const replay = id ? this.liveReplay(id, this.clock().getTime()) : undefined;
+          const replay = id
+            ? (this.liveReplay(id, this.clock().getTime()) ??
+              (this.settlement(id) && { senderKid: this.inbound.senderHint(recovered).kid }))
+            : undefined;
           replayId = replay ? id : undefined;
           return this.preflightSender(recovered, this.inbound, meta.binding, {
             replay,
@@ -10912,7 +11063,9 @@ export class AgentRuntime {
           conversation.history.some(
             (entry) =>
               entry.id === msg.inReplyTo && entry.direction === "out" && entry.released === true,
-          ));
+          )) ||
+        // Compaction leaves only the record of a settled offer.
+        (msg.kind === "accept" && msg.inReplyTo === msg.body.proposal && this.ownOffer(msg));
       if (
         (expected !== undefined && msg.inReplyTo !== expected) ||
         (msg.inReplyTo !== undefined && !answersOurs)
@@ -10978,8 +11131,10 @@ export class AgentRuntime {
     if (
       seen &&
       (!sameDelivery(seen, replayIdentity) ||
-        (this.commitments02(msg.conversation) &&
-          msg.kind === "accept" &&
+        // Without a document digest, only the same bytes are known to be the same delivery.
+        (msg.kind === "accept" &&
+          this.commitments02(msg.conversation) &&
+          !seen.documentDigest &&
           seen.wireDigest !== receivedWireDigest))
     ) {
       admission.failIntegrity("replay-conflict", "message id reused with different content");
@@ -11004,8 +11159,9 @@ export class AgentRuntime {
       this.recordBlockedSender(this.inbound, blocked);
       return this.result("rejected", { reason: "not-authorised", outbound: [] });
     };
-    const ownOffer = checked.ok && signedBy && msg.kind === "accept" && this.ownOffer(msg);
-    if ((seen || ownOffer) && senderBlocked) {
+    const ownOffer = signedBy && msg.kind === "accept" && this.ownOffer(msg);
+    const repeatsAnswer = checked.ok && this.repeatedAnswer(msg);
+    if ((seen || ownOffer || repeatsAnswer) && senderBlocked) {
       if (ownOffer) {
         for (const [id, hold] of Object.entries(this.state.trustHolds))
           if (hold.message.id === msg.id)
@@ -11034,12 +11190,28 @@ export class AgentRuntime {
           outbound: [],
         });
     }
-    if (checked.ok && this.repeatedAnswer(msg)) {
+    if (repeatsAnswer) {
+      const admitted = this.state.recordMessages[msg.id];
+      const envelope = this.signedEnvelope(wire);
+      // CORE-IN-2a compares the sender and the document, and not the proof or its key. Another
+      // signed document can decode to the same message, and that one was not admitted.
+      const same =
+        !!signedBy &&
+        (admitted?.answerActor
+          ? admitted.answerActor === msg.from.actor &&
+            admitted.answerDocument ===
+              (admittedDocumentDigest ?? compactPayloadDigest(envelope?.jws))
+          : // An older record doesn't name the sender. Then only the very same envelope counts.
+            !!envelope &&
+            admitted?.direction === "in" &&
+            admitted.jws === envelope.jws &&
+            admitted.envelopeDigest === envelope.envelopeDigest);
       this.admission = undefined;
       this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
       this.persist();
       return this.result("duplicate", {
         messageId: msg.id,
+        ...(same && { repeatsAdmittedAnswer: true }),
         kind: msg.kind,
         conversation: msg.conversation,
         outbound: [],
@@ -11051,7 +11223,8 @@ export class AgentRuntime {
         if (
           !ownOffer ||
           offer.settledDigest !== msgDigest ||
-          offer.settledWire !== receivedWireDigest
+          (offer.settledWire !== receivedWireDigest &&
+            (await this.settledDocument(offer, msg)) !== admittedDocumentDigest)
         ) {
           admission.failIntegrity("replay-conflict", "message id reused with different content");
           this.reject("replay-conflict", "message id reused with different content");
@@ -11066,7 +11239,8 @@ export class AgentRuntime {
                   entry.message?.inReplyTo === msg.id,
               )
             : [];
-        const { outbound, pending } = await this.releaseAnswer(offer);
+        const { outbound, pending }: PlanRun =
+          checked.ok || offer.refusedIntegrity ? await this.releaseAnswer(offer) : { outbound: [] };
         // The settlement answers the acceptance. An approved prose response
         // to its request is a separate delivery, subject to the same replay gate.
         if (outbound.length && replies.length) {
@@ -11078,6 +11252,7 @@ export class AgentRuntime {
               if (!(error instanceof MessageReleaseError)) throw error;
               this.persist();
               return this.result("duplicate", {
+                messageId: msg.id,
                 outbound,
                 reason: error.result.reason,
                 detail: error.result.detail,
@@ -11087,6 +11262,7 @@ export class AgentRuntime {
         }
         this.persist();
         return this.result("duplicate", {
+          messageId: msg.id,
           outbound,
           reason: offer.refusalReason,
           ...(pending && { pendingApproval: pending }),
@@ -11107,7 +11283,7 @@ export class AgentRuntime {
       ownOffer &&
       (seen?.disposition === "pending-approval" || seen?.disposition === "approval-dropped");
     if (seen && !reconsidering) {
-      const entries = seen.responses
+      const entries = (checked.ok || msg.kind !== "accept" ? seen.responses : [])
         .map((id) => this.state.outbox[id])
         .filter((e): e is OutboxEntry => Boolean(e));
       for (const { intent } of entries) if (intent) await this.refreshApprovalActors(intent);
@@ -11168,8 +11344,46 @@ export class AgentRuntime {
       admission.failIntegrity("capacity", "replay set is full; refusing new input");
       this.reject("capacity", "replay set is full; refusing new input");
     }
+    const earlierAcceptance = ownOffer && this.retainedMessageViews.get(msg.id);
+    const refuseChangedContent = () => {
+      if (earlierAcceptance && digestOf(earlierAcceptance) !== msgDigest) {
+        admission.failIntegrity("replay-conflict", "message id reused with different content");
+        this.reject("replay-conflict", "message id reused with different content");
+      }
+      // CORE-E-9: this comes before every question about the sender or its route.
+      const conflicting = Object.values(this.state.trustHolds).some(
+        ({ message }) =>
+          message.id === msg.id &&
+          message.from.actor === msg.from.actor &&
+          digestOf(message) !== msgDigest,
+      );
+      if (conflicting) {
+        const detail = "held message id reused with different bytes";
+        admission.failIntegrity("replay-conflict", detail);
+        this.reject("replay-conflict", detail);
+      }
+    };
     if (!checked.ok) {
+      // Without its adapter no answer can leave, and the acceptance may be fine once it is back.
+      if (ownOffer && !alternativeInstalled(this.options.gates ?? {}, msg.configuration)) {
+        const reason = "missing-context";
+        admission.failIntegrity(reason, checked.detail);
+        admission.refuse(reason, checked.detail);
+        this.persist();
+        return this.result("pending-approval", { reason, outbound: [] });
+      }
+      if (ownOffer) refuseChangedContent();
       admission.failIntegrity(checked.reason, checked.detail);
+      const other = await this.answerOtherAcceptance(msg, admission);
+      if (other) return other;
+      const settled = await this.refuseAcceptanceConfiguration(
+        msg,
+        admission,
+        replayIdentity,
+        true,
+      );
+      if (settled) return settled;
+      if (msg.kind === "accept") this.reject(checked.reason, checked.detail);
       return this.refuseConfiguration(
         msg,
         signedBy?.party ?? signedBy?.subject,
@@ -11178,50 +11392,9 @@ export class AgentRuntime {
         replayIdentity,
       );
     }
-    if (ownOffer && msg.kind === "accept") {
-      const offer = this.state.recordMessages[msg.body.proposal]!;
-      const reason = offer.settledAccept
-        ? offer.refusalReason
-          ? "conversation-closed"
-          : "protocol-violation"
-        : this.acceptanceWaiting(msg)
-          ? "missing-context"
-          : undefined;
-      if (reason) {
-        admission.passIntegrity(checked);
-        admission.refuse(reason, "The offer already has an acceptance.");
-        const temporary = !this.state.conversations[msg.conversation];
-        if (temporary) this.restoreClosedOffer(msg);
-        try {
-          const answer = await this.emit(
-            msg.conversation,
-            reason === "missing-context" ? "indeterminate" : "refuse",
-            { ref: msg.id, reason },
-            { inReplyTo: msg.id, force: true, provisional: true },
-          );
-          return this.result("accepted", { reason, outbound: [answer] });
-        } finally {
-          if (temporary) delete this.state.conversations[msg.conversation];
-        }
-      }
-    }
-    const earlierAcceptance = ownOffer && this.retainedMessageViews.get(msg.id);
-    if (earlierAcceptance && digestOf(earlierAcceptance) !== msgDigest) {
-      admission.failIntegrity("replay-conflict", "message id reused with different content");
-      this.reject("replay-conflict", "message id reused with different content");
-    }
-    // CORE-E-9: this comes before every question about the sender or its route.
-    const conflicting = Object.values(this.state.trustHolds).some(
-      ({ message }) =>
-        message.id === msg.id &&
-        message.from.actor === msg.from.actor &&
-        digestOf(message) !== msgDigest,
-    );
-    if (conflicting) {
-      const detail = "held message id reused with different bytes";
-      admission.failIntegrity("replay-conflict", detail);
-      this.reject("replay-conflict", detail);
-    }
+    refuseChangedContent();
+    const other = await this.answerOtherAcceptance(msg, admission, checked);
+    if (other) return other;
     const heldAs = [
       ...Object.entries(this.state.trustHolds)
         .filter(([, { message }]) => message.id === msg.id && digestOf(message) === msgDigest)
@@ -12008,9 +12181,7 @@ export class AgentRuntime {
     }
     this.state = state;
     this.inboundWindows = undefined;
-    this.seenByWireDigest.clear();
-    for (const [id, seen] of Object.entries(state.seen))
-      if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
+    this.indexDeliveries();
     publish?.();
     for (const present of trace) present();
     this.flushContinuity();
@@ -12095,22 +12266,26 @@ export class AgentRuntime {
     return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
   }
 
+  /** The proof of a signed message and the digest of its envelope, as the record keeps them. */
+  private signedEnvelope(wire: unknown) {
+    if (isMessagePacket(wire))
+      return { jws: encodeMessageProof(wire), envelopeDigest: digestBytes(wire.jsonld) };
+    if ((wire as WireMessage | undefined)?.format !== "awp-jws-compact/0.1") return;
+    const { jws } = wire as { jws: string };
+    return { jws, envelopeDigest: digestBytes(jws) };
+  }
+
   private rememberInbound(msg: AnyMessage, wire: unknown, recordedAt: string) {
-    if (
-      wire &&
-      typeof wire === "object" &&
-      ((wire as WireMessage).format === "awp-jws-compact/0.1" || isMessagePacket(wire))
-    )
+    const envelope = this.signedEnvelope(wire);
+    if (envelope)
       this.state.recordMessages[msg.id] = {
         direction: "in",
         conversation: msg.conversation,
         digest: digestOf(msg),
-        jws: isMessagePacket(wire) ? encodeMessageProof(wire) : (wire as { jws: string }).jws,
+        jws: envelope.jws,
         credentialsAdmitted: false,
         recordedAt,
-        envelopeDigest: isMessagePacket(wire)
-          ? digestBytes(wire.jsonld)
-          : digestBytes((wire as { jws: string }).jws),
+        envelopeDigest: envelope.envelopeDigest,
       };
     this.retainedMessageViews.set(msg.id, msg);
   }
@@ -12521,6 +12696,7 @@ export class AgentRuntime {
     const allowed =
       !this.stopped &&
       instantBefore(at, msg.expiresAt) &&
+      !(msg.kind === "accept" && this.ownOffer(msg) && this.lateAcceptance(msg)) &&
       this.mandateDecision(intent, at, new Map()).outcome === "approval-required";
     if (!allowed) return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
     if (decision?.digest === digest && decision.approve) {
@@ -12535,8 +12711,14 @@ export class AgentRuntime {
       if (
         Object.keys(holds).length >= this.limits.maxOpenConversations ||
         Object.keys(holds).length + Object.keys(refusals).length >= this.limits.maxSeenMessages
-      )
+      ) {
+        // A final answer would settle the offer. The same acceptance can be asked about later.
+        if (!ingress.settlement && msg.kind === "accept" && this.ownOffer(msg)) {
+          ingress.admission.refuse("missing-context", "There is no room for another question.");
+          return this.result("pending-approval", { reason: "missing-context", outbound: [] });
+        }
         return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
+      }
       const hold: ConfigurationHold = {
         intent,
         messageId: msg.id,
@@ -12579,12 +12761,16 @@ export class AgentRuntime {
     });
   }
 
-  private refuseConfigurationStepDown(
+  private async refuseConfigurationStepDown(
     msg: AnyMessage,
     ingress: ConfigurationIngress,
     party?: Iri,
     previous?: string,
   ): Promise<StepResult> {
+    const settled =
+      !ingress.settlement &&
+      (await this.refuseAcceptanceConfiguration(msg, ingress.admission, ingress.replay));
+    if (settled) return settled;
     if (!ingress.settlement)
       return this.refuseConfiguration(msg, party, msg.configuration, previous, ingress.replay);
     const reason = "unsupported-configuration";
@@ -12593,7 +12779,95 @@ export class AgentRuntime {
       "The offered configuration is outside the receiver’s acceptance policy.",
     );
     this.persist();
-    return Promise.resolve(this.result("rejected", { reason, outbound: [] }));
+    return this.result("rejected", { reason, outbound: [] });
+  }
+
+  /** An offer that is settled, or whose acceptance waits for a decision, takes no other one. */
+  private async answerOtherAcceptance(
+    msg: AnyMessage,
+    admission: Admission,
+    checked?: Extract<IntegrityResult, { ok: true }>,
+  ): Promise<StepResult | undefined> {
+    if (msg.kind !== "accept" || !this.ownOffer(msg)) return;
+    const offer = this.state.recordMessages[msg.body.proposal]!;
+    const reason = offer.settledAccept
+      ? offer.refusalReason
+        ? "conversation-closed"
+        : "protocol-violation"
+      : this.acceptanceWaiting(msg)
+        ? "missing-context"
+        : undefined;
+    if (!reason) return;
+    if (checked) admission.passIntegrity(checked);
+    admission.refuse(reason, "The offer already has an acceptance.");
+    // CORE-E-9: after a failed integrity check the only answer is a refusal. The acceptor sends
+    // its message again, and gets one once the offer is settled.
+    if (!checked && reason === "missing-context") {
+      this.persist();
+      return this.result("pending-approval", { reason, outbound: [] });
+    }
+    const temporary = !this.state.conversations[msg.conversation];
+    if (temporary) this.restoreClosedOffer(msg);
+    try {
+      const answer = await this.emit(
+        msg.conversation,
+        reason === "missing-context" ? "indeterminate" : "refuse",
+        { ref: msg.id, reason },
+        { inReplyTo: msg.id, force: true, provisional: true, reasonOnly: !checked || undefined },
+      );
+      return this.result("accepted", { messageId: msg.id, reason, outbound: [answer] });
+    } finally {
+      if (temporary) delete this.state.conversations[msg.conversation];
+    }
+  }
+
+  /** Why an acceptance of an own offer comes too late, whatever its configuration. */
+  private lateAcceptance(msg: Message<"accept">): ReasonCode | undefined {
+    const withdrawn = this.ledger
+      .entries()
+      .some(
+        ({ record }) =>
+          record.type === "offer-withdrawn" &&
+          record.by === "self" &&
+          record.offer === msg.body.proposal,
+      );
+    if (withdrawn) return "conversation-closed";
+    const terms = this.offeredTerms(msg.body.proposal, msg.body.termsDigest);
+    if (!instantBefore(this.now(), msg.expiresAt) || this.offerLapsed(terms)) return "expired";
+    const conv = this.state.conversations[msg.conversation];
+    if (!conv || isTerminal(conv.phase)) return "conversation-closed";
+  }
+
+  /** A verified acceptance of an own offer gets its one final answer, also for this reason. */
+  private async refuseAcceptanceConfiguration(
+    msg: AnyMessage,
+    admission: ConfigurationIngress["admission"],
+    replay: ConfigurationIngress["replay"],
+    refusedIntegrity?: true,
+  ): Promise<StepResult | undefined> {
+    if (
+      msg.kind !== "accept" ||
+      !this.ownOffer(msg) ||
+      this.state.recordMessages[msg.body.proposal]?.settledAccept
+    )
+      return;
+    // A stop decides nothing. The acceptor sends its message again until it has the answer.
+    if (this.stopped && !this.state.configurationRefusals?.[digestOf(msg)])
+      return this.result("pending-approval", { reason: "missing-context", outbound: [] });
+    const late = this.lateAcceptance(msg);
+    const reason = late ?? "unsupported-configuration";
+    admission.refuse(
+      reason,
+      late
+        ? "The acceptance came too late."
+        : "The offered configuration is outside the receiver’s acceptance policy.",
+    );
+    if (!this.state.conversations[msg.conversation]) this.restoreClosedOffer(msg);
+    const { outbound } = await this.releaseAnswer(
+      this.decideOffer(msg, reason, undefined, replay, refusedIntegrity),
+    );
+    this.persist();
+    return this.result("rejected", { messageId: msg.id, reason, outbound });
   }
 
   private async refuseConfiguration(
@@ -13682,7 +13956,7 @@ export class AgentRuntime {
         if (crossing) {
           this.voidAgreement(crossing, msg.id);
           if (msg.kind === "refuse" && msg.body.ref === crossing.acceptance) {
-            this.rememberAnswer(msg.id);
+            this.rememberAnswer(msg);
             conv = {
               ...conv,
               phase: "refused",
@@ -13963,7 +14237,7 @@ export class AgentRuntime {
       });
       if (refusal) return refusal;
       this.saveConversation({ ...conv, peerAcknowledgedAgreement: agreement.id });
-      this.rememberAnswer(msg.id);
+      this.rememberAnswer(msg);
       const state = this.currentAgreement(agreement.id, agreement.conversation);
       if (state?.status === "pending" && state.acceptDigest === msg.body.ref) {
         const accepted = this.state.outbox[agreement.acceptance]?.createdAt ?? agreement.formedAt;
@@ -18491,9 +18765,8 @@ export class AgentRuntime {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .flatMap((entry) => {
         const out = this.outboundFromEntry(entry);
-        return this.challengeRefusal(out.message) || this.handOffRefusal(entry, out.message, "list")
-          ? []
-          : [out];
+        const refused = this.offerEnd(entry, out.message) || this.challengeRefusal(out.message);
+        return refused || this.handOffRefusal(entry, out.message, "list") ? [] : [out];
       });
   }
 
@@ -19067,6 +19340,15 @@ export class AgentRuntime {
     entry: OutboxEntry,
     message: AnyMessage,
   ): { reason: string; detail: string } | undefined {
+    const offerEnd = this.offerEnd(entry, message);
+    if (offerEnd) {
+      const [reason, detail] = OFFER_NOT_OPEN;
+      const why = offerEnd === "not-open" ? { reason: reason as ReasonCode, detail } : offerEnd;
+      this.outbound.refuseQueuedRelease(message, why);
+      // The stop is on record now, so nothing records it again for the mark.
+      delete this.state.domain[`_agreementDue:${entry.id}`];
+      return why;
+    }
     const ended = this.repeatedCommitment(message) ? undefined : this.endedBasis(entry);
     const unshown = ended && this.statusAnswers?.entryRefusal(entry);
     if (unshown) {
@@ -19107,7 +19389,15 @@ export class AgentRuntime {
       const conv = this.state.conversations[entry.conversation];
       if (!conv || (entry.intent && !entry.intent.recipientKey))
         throw new MessageReleaseError(this.unsupportedRoots());
-      await this.prepareRecipient(conv, entry.intent, message.evidence, message, message.to);
+      await this.prepareRecipient(
+        conv,
+        entry.intent,
+        message.evidence,
+        message,
+        message.to,
+        entry.conveyance?.task,
+        entry.conveyance?.taskConfigured,
+      );
     }
     const refused = this.repeatRefusal(entry, message);
     if (refused)
@@ -19122,7 +19412,11 @@ export class AgentRuntime {
       this.commitmentsVersion02(message.configuration) &&
       (this.repeatedCommitment(message) || message.kind === "accept")
     ) {
-      // A compacted conversation has only its exact signed answer left.
+      // A compacted conversation has only its exact signed answer left, which passes no gate.
+      if (!alternativeInstalled(this.options.gates ?? {}, message.configuration))
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "missing-context", outbound: [] }),
+        );
       return this.outboundFromEntry(entry);
     }
     const authored = this.isAuthored(entry, message);
@@ -19209,12 +19503,13 @@ export class AgentRuntime {
   }
 
   /**
-   * Messages that waited for their agreement and that no binding has taken yet. The engine keeps
-   * them, so a host needs no queue of its own: after each step it transmits the `due` ones, and
-   * calls {@link recover} when one is `retry`. A message leaves the list when it is transmitted,
-   * handed off, refused, or held for an approval.
+   * Messages that waited for their agreement, and first offers of this agent's own operations,
+   * that no binding has taken yet. The engine keeps them, so a host needs no queue of its own:
+   * after each step it transmits the `due` ones, and calls {@link recover} when one is `retry`.
+   * A message leaves the list when it is transmitted, handed off, refused, or held for an approval.
+   * Pass false to list only the agreement work that already had recovery.
    */
-  agreementMessages(): readonly AgreementMessage[] {
+  agreementMessages(includeOwnOffers = true): readonly AgreementMessage[] {
     if (this.snapshotNotSynced) return [];
     const messages: AgreementMessage[] = [];
     // An expired message has nothing to wait for: the next try refuses it.
@@ -19233,12 +19528,13 @@ export class AgentRuntime {
           ...approvalOf(held?.intent ?? intent),
         });
       } else if (key.startsWith("_agreementDue:")) {
+        if (!includeOwnOffers && domainValue(value) === "own-offer") continue;
         const entry = this.state.outbox[key.slice("_agreementDue:".length)];
         if (!entry) continue;
         const { id, conversation } = entry;
         const message = this.outboundFromEntry(entry);
         const approval = entry.approval ? { approval: entry.approval } : approvalOf(entry.intent);
-        if (this.agreementDueRefusal(message.message)) {
+        if (this.dueEnd(message.message)) {
           messages.push({ id, conversation, state: "retry", expired: true, ...approval });
           continue;
         }
@@ -19266,6 +19562,29 @@ export class AgentRuntime {
         return [];
       const out = this.outboundFromEntry(entry);
       return this.repeatedCommitment(out.message) ? [out] : [];
+    });
+  }
+
+  /**
+   * This message to send, if the protocol asks for it again: an acceptance without its final
+   * answer, or such an answer, also when it went before.
+   */
+  commitment(id: Iri): OutboundMessage | undefined {
+    const entry = this.state.outbox[id];
+    const out = entry && this.outboundFromEntry(entry);
+    return out && this.repeatedCommitment(out.message) ? out : undefined;
+  }
+
+  /**
+   * The conversations whose present agreement was accepted by the peer, while this side's signed
+   * receipt is not made yet ({@link waitingAnswers}).
+   */
+  conversationsWithoutReceipt(): Iri[] {
+    const waiting = new Set(this.waitingAnswers());
+    if (waiting.size === 0) return [];
+    return Object.values(this.state.conversations).flatMap(({ id, agreement }) => {
+      const acceptance = agreement && this.state.agreements[agreement]?.acceptance;
+      return acceptance && waiting.has(acceptance) ? [id] : [];
     });
   }
 
@@ -19345,21 +19664,36 @@ export class AgentRuntime {
       if (type === "release-message" && message?.id === id)
         return { state: "asked", actionDigest: digest };
     }
-    const status = transmissions[id]?.status;
-    if (status === "sent" || (!status && outbox[id]?.handedOff)) return { state: "sent" };
-    return { state: status || outbox[id] ? "unconfirmed" : "absent" };
+    // Until a save has taken it along, a restart would forget that the message went.
+    if (this.wentOut(id) && this.savedSent?.has(id) !== false) return { state: "sent" };
+    return { state: transmissions[id] || outbox[id] ? "unconfirmed" : "absent" };
+  }
+
+  /** Whether this message was sent, also by another binding after an attempt that did not send it. */
+  private wentOut(id: Iri, { transmissions, outbox } = this.state): boolean {
+    const status = transmissions?.[id]?.status;
+    return status === "sent" || ((!status || status === "not-sent") && !!outbox[id]?.handedOff);
+  }
+
+  private noteSavedSent(state: RuntimeState): void {
+    if (!this.hasCommitments02()) return;
+    const ids = [...Object.keys(state.outbox), ...Object.keys(state.transmissions ?? {})];
+    this.savedSent = new Set(ids.filter((id) => this.wentOut(id, state)));
   }
 
   /** A binding confirms it durably took these outbound messages. */
   markHandedOff(ids: readonly Iri[]): Promise<void> {
     return this.exclusive(async () => {
-      const at = this.now();
+      const handedOff = this.now();
+      const outbox = { ...this.state.outbox };
+      const domain = { ...this.state.domain };
       for (const id of ids) {
-        const e = this.state.outbox[id];
-        if (e && !e.handedOff) this.state.outbox[id] = { ...e, handedOff: at };
-        delete this.state.domain[`_agreementDue:${id}`];
+        const e = outbox[id];
+        if (e && !e.handedOff) outbox[id] = { ...e, handedOff };
+        delete domain[`_agreementDue:${id}`];
       }
-      this.persist();
+      // Work can go after a receipt that arrived, so this counts only once it is saved.
+      this.persist({ outbox, domain });
     });
   }
 
@@ -19406,20 +19740,16 @@ export class AgentRuntime {
     // Only the response that a direct HTTP answer belongs to carries it.
     const unrecorded = response ? undefined : this.provisionalAnswers.get(req.messageId);
     if (unrecorded) return this.transmitUnrecorded(unrecorded, req, io);
-    let step = await this.exclusive(async () => {
-      const s = await this.transmitStart(req, io, provisional);
-      this.persist();
-      return s;
-    });
+    let step = await this.exclusive(() =>
+      this.beginAttempt(req, () => this.transmitStart(req, io, provisional)),
+    );
     if ("lookup" in step) {
       if (this.stopped) return this.stopTransmissionBeforeIo(req);
       const attempt = step.lookup;
       const found = await this.lookupOutside(io);
-      step = await this.exclusive(async () => {
-        const s = await this.transmitAfterLookup(req, io, attempt, found);
-        this.persist();
-        return s;
-      });
+      step = await this.exclusive(() =>
+        this.beginAttempt(req, () => this.transmitAfterLookup(req, io, attempt, found)),
+      );
     }
     if ("repeat" in step) return this.transmitUnrecorded(step.repeat, req, io);
     if ("result" in step) return step.result;
@@ -19434,6 +19764,70 @@ export class AgentRuntime {
       provisional,
       step.check,
     );
+  }
+
+  /**
+   * Decide on an attempt and save it before the provider sees anything. Only a saved attempt
+   * counts as being sent: when the save fails, nothing left, so the message and its record are
+   * again where they were before. After a save that may have reached the disk they stay.
+   */
+  private async beginAttempt(
+    req: TransmitRequest,
+    decide: () => Promise<TransmitStep>,
+  ): Promise<TransmitStep> {
+    const step = await decide();
+    if (!("send" in step)) {
+      this.persist();
+      return step;
+    }
+    try {
+      this.saveSends([req.messageId], () => {
+        this.noteTransmission(req, "attempting", step.note);
+      });
+    } catch (error) {
+      step.status?.close();
+      throw error;
+    }
+    this.inFlight.add(req.messageId);
+    return step;
+  }
+
+  /**
+   * Save what `note` records about these messages. When the save fails, they and their record are
+   * again where they were before. What it returns becomes visible only after the save.
+   */
+  private saveSends(ids: readonly Iri[], note: () => Partial<RuntimeState> | void): void {
+    const { transmissions, domain, ledgerAuditHead } = this.state;
+    const before = ids.map((id) => {
+      const due = `_agreementDue:${id}`;
+      return { id, due, sent: transmissions[id], mark: domain[due] };
+    });
+    // This count has a row of its own, which stays.
+    this.recordRateRefusals();
+    const head = this.ledger.head();
+    let prune: () => void;
+    try {
+      prune = this.saveThenPrune(note() ?? undefined);
+    } catch (error) {
+      if (this.snapshotNotSynced) throw error;
+      for (const { id, due, sent, mark } of before) {
+        if (sent) this.state.transmissions[id] = sent;
+        else delete this.state.transmissions[id];
+        if (mark !== undefined) this.state.domain[due] = mark;
+      }
+      this.state.ledgerAuditHead = ledgerAuditHead;
+      try {
+        this.takeBack(head);
+      } catch {
+        // The file cannot be changed now. The ledger takes the row back before the next one.
+      }
+      throw error;
+    }
+    try {
+      prune();
+    } catch {
+      // The snapshot names these rows, so they stay. The next save removes the old ones.
+    }
   }
 
   /**
@@ -19587,6 +19981,7 @@ export class AgentRuntime {
     approvalCurrent?: SendApprovalCheck,
     status?: ReturnType<MandateStatusGate["beginSending"]>,
     rootCheck?: ReturnType<OutboundRoots["snapshot"]>,
+    released = false,
   ): {
     sendRefusal?: [TransmissionRefusal, string];
     agreement?: ReturnType<AgentRuntime["messageAgreementRefusal"]>;
@@ -19599,8 +19994,22 @@ export class AgentRuntime {
         ...(closed.reason !== "pending-agreement" && { refusal: closed }),
       };
     const deadline = messageDeadline(message);
-    if (!instantBefore(at, deadline) && !this.repeatedCommitment(message))
-      return { sendRefusal: ["expired", `message expired at ${deadline}`] };
+    const offerEnd = this.offerEnd(entry, message);
+    if (offerEnd === "not-open") return { sendRefusal: OFFER_NOT_OPEN };
+    // Only the one that finds the mark records why the offer ends.
+    if (offerEnd)
+      return {
+        sendRefusal: ["expired", offerEnd.detail],
+        ...(released && { agreement: offerEnd }),
+      };
+    if (!instantBefore(at, deadline) && !this.repeatedCommitment(message)) {
+      const detail = `message expired at ${deadline}`;
+      // The gate had released this message, so its record also says why it does not go.
+      return {
+        sendRefusal: ["expired", detail],
+        ...(released && { agreement: { reason: "expired" as const, detail } }),
+      };
+    }
     const checkRelease = (unshown?: import("../gates/outbound.js").MandateStatusRefusal) => {
       const agreement = unshown ? undefined : this.messageAgreementRefusal(message);
       const refusal: ReleaseRefusal | undefined = unshown
@@ -19780,7 +20189,8 @@ export class AgentRuntime {
     const due = `_agreementDue:${req.messageId}`;
     this.markRefusedSend(req);
     if (reason === "pending-agreement") {
-      this.setDomain(due, true, this.state.outbox[req.messageId]?.conversation);
+      if (!this.state.domain[due])
+        this.setDomain(due, true, this.state.outbox[req.messageId]?.conversation);
       return { status: "waiting", reason, detail };
     }
     // A stop ends with a resume, a failed lookup can pass and an adapter can come back. A call for
@@ -19836,14 +20246,19 @@ export class AgentRuntime {
       // its record.
       const at = this.now();
       const { message } = this.outboundFromEntry(queued);
-      const expiresAt = messageDeadline(message);
-      if (!instantBefore(at, expiresAt)) {
+      if (message.kind === "challenge") {
         const closed = this.challengeRefusal(message, false, at);
-        if (closed && wireDigest(queued.wire) === req.wireDigest)
-          this.outbound.refuseQueuedRelease(message, closed);
-        return {
-          result: this.refuseTransmission(req, "expired", `message expired at ${expiresAt}`),
-        };
+        const expiresAt = messageDeadline(message);
+        if (!instantBefore(at, expiresAt)) {
+          if (closed && wireDigest(queued.wire) === req.wireDigest)
+            this.outbound.refuseQueuedRelease(message, closed);
+          return {
+            result: this.refuseTransmission(req, "expired", `message expired at ${expiresAt}`),
+          };
+        }
+      } else {
+        const ended = this.dueEnd(message);
+        if (ended) return { result: this.refuseTransmission(req, ...this.endDue(message, ended)) };
       }
     }
     const stopped = this.stoppedTransmission(req);
@@ -19871,6 +20286,14 @@ export class AgentRuntime {
       };
     }
     const message = queued && this.outboundFromEntry(queued).message;
+    // Another binding took this offer, and no attempt here sent it, so this copy is a second one.
+    if (
+      (!rec || rec.status === "not-sent") &&
+      queued?.handedOff &&
+      queued.kind === "propose" &&
+      this.commitments02(queued.conversation)
+    )
+      return { result: { status: "duplicate" } };
     // The protocol asks for an acceptance again until it has its final answer, and for that
     // answer each time the acceptance comes again.
     const repeats = io.idempotentResend && message && this.repeatedCommitment(message);
@@ -20011,18 +20434,17 @@ export class AgentRuntime {
     const approvalCurrent = checked && this.approvalAtSend(checked);
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
     const message = checked && this.outboundFromEntry(checked).message;
-    // Write-ahead: the attempt is durable before the provider sees anything.
-    this.noteTransmission(req, "attempting", {
+    const note = {
       attempts: attempts + 1,
       ...(message && { conversation: message.conversation, expiresAt: messageDeadline(message) }),
       ...(resend
         ? { detail: "identical resend after an unresolved attempt (receiver deduplicates)" }
         : {}),
-    });
-    this.inFlight.add(req.messageId);
+    };
     const path = this.outboundRoots?.snapshot();
     return {
       send: attempts + 1,
+      note,
       resend,
       approvalCurrent,
       status: checked && this.statusAnswers?.beginSending(checked),
@@ -20057,11 +20479,16 @@ export class AgentRuntime {
     } finally {
       // A timed-out send still owns its answer until its promise settles.
       if (!sending.pending) {
-        const current = this.state.transmissions[req.messageId];
-        if (!current || current.attempts === attempt) this.inFlight.delete(req.messageId);
+        this.landed(req, attempt);
         status?.close();
       }
     }
+  }
+
+  /** This attempt is over, unless a newer one has taken its place. */
+  private landed({ messageId }: TransmitRequest, attempt: number): void {
+    const current = this.state.transmissions[messageId];
+    if (!current || current.attempts === attempt) this.inFlight.delete(messageId);
   }
 
   private async sendWithChecks(
@@ -20075,7 +20502,11 @@ export class AgentRuntime {
     provisional?: ProvisionalReply,
     rootCheck?: ReturnType<OutboundRoots["snapshot"]>,
   ): Promise<TransmitResult> {
-    const due = this.state.domain[`_agreementDue:${req.messageId}`];
+    const marked = () => this.state.domain[`_agreementDue:${req.messageId}`];
+    const began = marked();
+    // Only a timeout of this attempt takes its mark away while the attempt can still be refused.
+    let timedOut = false;
+    const due = () => marked() ?? (timedOut ? began : undefined);
     const entry = provisional?.entry ?? this.state.outbox[req.messageId];
     const message = entry && this.outboundFromEntry(entry).message;
     const namedRequest = entry?.namedApproval;
@@ -20124,7 +20555,7 @@ export class AgentRuntime {
       if (answered) sendRefusal = ["no-agreement", "the acceptance no longer waits for its answer"];
       const release =
         !sendRefusal && entry && message
-          ? this.refusalAtSend(entry, message, at, approvalCurrent, status, rootCheck)
+          ? this.refusalAtSend(entry, message, at, approvalCurrent, status, rootCheck, !!due())
           : undefined;
       const { agreement, refusal } = release ?? {};
       if (!sendRefusal) {
@@ -20149,7 +20580,7 @@ export class AgentRuntime {
         req,
         { number: attempt, resend },
         reason === "stopped-by-principal" ? "Stopped before calling the provider." : detail,
-        due,
+        due(),
       );
       if (checked.answered) {
         delete this.state.domain[`_agreementDue:${req.messageId}`];
@@ -20223,6 +20654,7 @@ export class AgentRuntime {
     // A late answer still owns its attempt.
     const late = !!failure && !settled;
     if (late) {
+      timedOut = true;
       const ctx = { number: attempt, resend };
       call.then(
         (v) =>
@@ -20231,7 +20663,7 @@ export class AgentRuntime {
           this.settleLate(req, undefined, `provider error: ${String(e)}`, ctx, unsent),
       );
     }
-    const settle = async (): Promise<TransmitResult> => {
+    const record = async (): Promise<TransmitResult> => {
       // A closed runtime no longer owns the state: the durable record stays `attempting`
       // (unresolved) and is reconciled by the next owner.
       if (this.closed) {
@@ -20279,16 +20711,14 @@ export class AgentRuntime {
       this.persist();
       return result;
     };
-    return this.exclusive(async () => {
-      try {
-        return await settle();
-      } finally {
-        // Until here no other turn may end this message.
-        const current = this.state.transmissions[req.messageId];
-        if (!late && (!current || current.attempts === attempt))
-          this.inFlight.delete(req.messageId);
-      }
-    }, "settling");
+    // Until the outcome is on record, a turn in between must not end the message as unsent.
+    return this.exclusive(
+      () =>
+        record().finally(() => {
+          if (!late) this.landed(req, attempt);
+        }),
+      "settling",
+    );
   }
 
   private namedApprovalStillNeeded(
@@ -20462,7 +20892,15 @@ export class AgentRuntime {
       )
         return ["not-authorised", "No verified route for this release."];
       try {
-        await this.prepareRecipient(conv, entry.intent, message.evidence, message, message.to);
+        await this.prepareRecipient(
+          conv,
+          entry.intent,
+          message.evidence,
+          message,
+          message.to,
+          entry.conveyance?.task,
+          entry.conveyance?.taskConfigured,
+        );
       } catch (error) {
         if (!(error instanceof MessageReleaseError)) throw error;
         return [
@@ -20475,6 +20913,10 @@ export class AgentRuntime {
     await this.statusAnswers?.readEntries([entry]);
     const interrupted = this.stoppedTransmission(req, entry);
     if (interrupted) return interrupted;
+    // Without its mark, the record says already why the offer ended.
+    const ended = this.offerEnd(entry, message);
+    if (ended)
+      return this.endDue(message, ended, !!this.state.domain[`_agreementDue:${req.messageId}`]);
     const refusal = this.dispatchRefusal(entry, message);
     if (refusal) {
       if (
@@ -20616,6 +21058,14 @@ export class AgentRuntime {
     const closed = this.challengeRefusal(message);
     if (closed) return closed.reason === "pending-agreement" ? {} : { message, refusal: closed };
     const commitment = this.repeatedCommitment(message);
+    const offerEnd = this.offerEnd(entry, message);
+    if (offerEnd) {
+      const [reason, detail] = OFFER_NOT_OPEN;
+      return {
+        message,
+        refusal: offerEnd === "not-open" ? { reason: reason as ReasonCode, detail } : offerEnd,
+      };
+    }
     const deadline = messageDeadline(message);
     if (!commitment && !instantBefore(this.now(), deadline))
       return {
@@ -20680,6 +21130,8 @@ export class AgentRuntime {
     if (this.hasCommitments02()) {
       this.expireAcceptQuestions();
       this.pruneSeen(this.clock().getTime());
+      // The record says why such a message ends, before its conversation goes.
+      this.endDueMessages();
     }
     const protectedAgreements = this.hasCommitments02()
       ? this.recordedAgreements().pendingConversations()
@@ -20696,17 +21148,6 @@ export class AgentRuntime {
     for (const [key, value] of Object.entries(this.state.domain)) {
       const owner = domainOwner(value);
       if (!owner || !/^_agreement(?:Wait|After|Due):/.test(key)) continue;
-      const due = key.startsWith("_agreementDue:")
-        ? this.state.outbox[key.slice("_agreementDue:".length)]
-        : undefined;
-      // An expired message can no longer be sent, so it keeps nothing alive. A challenge keeps its
-      // exchange until its stop is recorded.
-      if (
-        due &&
-        due.kind !== "challenge" &&
-        !instantBefore(this.now(), this.outboundFromEntry(due).message.expiresAt)
-      )
-        continue;
       protectedAgreements.add(owner);
     }
     for (const { grant } of Object.values(this.state.pendingPodGrants)) {
@@ -22118,7 +22559,15 @@ export class AgentRuntime {
                         ? { kind: cont.type, body: cont }
                         : undefined;
               if (!payload) return this.unsupportedRoots();
-              await this.prepareRecipient(conv, pending.intent, evidence, payload);
+              await this.prepareRecipient(
+                conv,
+                pending.intent,
+                evidence,
+                payload,
+                conv.peer,
+                cont.type === "release-message" ? cont.bodyTask : undefined,
+                cont.type === "release-message" ? cont.bodyTaskConfigured : undefined,
+              );
             }
             if (actionDigest(pending.intent) !== pending.actionDigest)
               return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
@@ -22732,7 +23181,8 @@ export class AgentRuntime {
           ...(cont.conditions ? { conditions: cont.conditions } : {}),
           ...(cont.replyDigest ? { authoredText: true, replyDigest: cont.replyDigest } : {}),
           ...(cont.compactJws ? { compactJws: true } : {}),
-          ...(cont.bodyTask ? { bodyTask: cont.bodyTask } : {}),
+          bodyTask: cont.bodyTask,
+          bodyTaskConfigured: cont.bodyTaskConfigured,
         };
         if (durable) {
           this.waitForAgreement(message, opts);
@@ -23230,7 +23680,12 @@ export class AgentRuntime {
     body: object,
     kind: MessageKind,
     challenged?: OperationRef,
+    /** The task that a saved message was made for. */
+    savedTask?: string,
+    savedTaskConfigured?: boolean,
   ) {
+    const { gates } = this.options;
+    const task = savedTask ?? gates?.taskId ?? conv.id;
     const operation =
       (body as { operation?: OperationRef }).operation ??
       challenged ??
@@ -23252,11 +23707,16 @@ export class AgentRuntime {
       ...this.options.gates?.vocabulary,
     };
     const known = {
-      identifiers: this.gateMemory.knownIdentifiers(
-        this.options.gates?.taskId ?? conv.id,
-        conv.id,
-        { gate: this.options.gates, content },
-      ),
+      identifiers: this.gateMemory.knownIdentifiers(task, conv.id, {
+        gate:
+          savedTask === undefined
+            ? gates
+            : {
+                ...gates,
+                taskId: (savedTaskConfigured ?? savedTask !== conv.id) ? savedTask : undefined,
+              },
+        content,
+      }),
       terms: new Set(this.trust.data.keys.map((key) => key.kid)),
     };
     return { operation, content, vocabulary, known };
@@ -23265,22 +23725,28 @@ export class AgentRuntime {
   private async prepareRecipient(
     conv: ConversationState,
     intent: ActionIntent,
-    evidence: readonly EvidenceItem[] | undefined,
+    evidence: readonly EvidenceItem[] | false | undefined,
     payload: { kind: MessageKind; body: object },
   ): Promise<ActionIntent>;
   private async prepareRecipient(
     conv: ConversationState,
     intent: ActionIntent | undefined,
-    evidence: readonly EvidenceItem[] | undefined,
+    evidence: readonly EvidenceItem[] | false | undefined,
     payload: { kind: MessageKind; body: object },
     address?: ConversationState["peer"],
+    task?: string,
+    taskConfigured?: boolean,
   ): Promise<ActionIntent | undefined>;
   private async prepareRecipient(
     conv: ConversationState,
     intent: ActionIntent | undefined,
-    evidence: readonly EvidenceItem[] = [],
+    /** `false` when the message may carry none. */
+    evidence: readonly EvidenceItem[] | false = [],
     payload: { kind: MessageKind; body: object },
     address = conv.peer,
+    /** The task that a saved message was made for. */
+    task?: string,
+    taskConfigured?: boolean,
   ) {
     const roots = this.outboundRoots!;
     const operation = intent?.operation ?? this.operationOf(conv);
@@ -23295,18 +23761,42 @@ export class AgentRuntime {
       (conv.role === "responder" &&
         (!bound || sender.actor !== conv.peer.actor || sender.party !== party)) ||
       (intent && (intent.recipient !== party || intent.conversation !== conv.id));
-    const reason = mismatch
-      ? "sender-key-mismatch"
-      : await roots.prepare(
-          conv.id,
-          address,
-          operation,
-          purpose,
-          this.releaseEvidence(evidence),
-          intent?.recipient,
-          "actor",
-          { ...payload, ...this.releaseContent(conv, payload.body, payload.kind) },
-        );
+    if (mismatch)
+      throw new MessageReleaseError(
+        this.result("rejected", { reason: "sender-key-mismatch", outbound: [] }),
+      );
+    const content = this.releaseContent(
+      conv,
+      payload.body,
+      payload.kind,
+      undefined,
+      task,
+      taskConfigured,
+    );
+    const { known, vocabulary } = content;
+    if (
+      task === conv.id &&
+      taskConfigured === undefined &&
+      !known.identifiers.has(task) &&
+      !this.gateMemory.descriptionAddresses.has(task) &&
+      freeStrings(payload.body, vocabulary, {
+        ...known,
+        identifiers: new Set(known.identifiers).add(task),
+      }).length < freeStrings(payload.body, vocabulary, known).length
+    )
+      throw new MessageReleaseError(
+        this.result("rejected", { reason: "missing-context", outbound: [] }),
+      );
+    const reason = await roots.prepare(
+      conv.id,
+      address,
+      operation,
+      purpose,
+      evidence ? this.releaseEvidence(evidence) : [],
+      intent?.recipient,
+      "actor",
+      { ...payload, ...content },
+    );
     if (reason) throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     if (intent?.recipientKey && !roots.matches(intent)) {
       const refusal = roots.current()?.reason ?? "approval-mismatch";
@@ -23341,7 +23831,15 @@ export class AgentRuntime {
         opts.intent?.action === "pay"
       )
         throw new MessageReleaseError(this.unsupportedRoots());
-      await this.prepareRecipient(conv, opts.intent, evidence, { kind, body }, opts.resume?.to);
+      await this.prepareRecipient(
+        conv,
+        opts.intent,
+        opts.reasonOnly ? false : evidence,
+        { kind, body },
+        opts.resume?.to,
+        opts.again?.conveyance?.task ?? opts.bodyTask,
+        opts.again?.conveyance?.taskConfigured ?? opts.bodyTaskConfigured,
+      );
       if (opts.held && !this.outboundRoots.matches(opts.held.intent))
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
@@ -23497,6 +23995,8 @@ export class AgentRuntime {
       challengedRequest?: ChallengedRequest;
       /** A closing reply can answer an authenticated message that was refused at admission. */
       refusedInbound?: Iri;
+      /** The message carries no evidence of any kind (CORE-E-9). */
+      reasonOnly?: true;
       /** An acceptance receipt states the time of admission, including after recovery. */
       admittedAt?: string;
       evidence?: readonly EvidenceItem[];
@@ -23527,6 +24027,8 @@ export class AgentRuntime {
       after?: AgreementContinuation;
       /** Performance for the first agreement starts when we publish its acceptance. */
       acceptorPlan?: true;
+      /** The first offer of an operation that this agent started itself. */
+      ownOffer?: true;
       approved?: boolean;
       /** The approval that lets a held message go, and the checks to repeat after a wait. */
       held?: HeldRelease & {
@@ -23534,8 +24036,9 @@ export class AgentRuntime {
       };
       /** The saved reply that `resume` gives again. It is checked, and nothing else changes. */
       again?: OutboxEntry;
-      /** The task whose items the gate read for the body before the message was held. */
+      /** The task that a message was made for that was held or that waited. */
       bodyTask?: string;
+      bodyTaskConfigured?: boolean;
       /** This message opens an exchange. If the gate stops it, the conversation ends. */
       opens?: boolean;
       compactJws?: boolean;
@@ -23628,10 +24131,14 @@ export class AgentRuntime {
       body,
       kind,
       opts.challengedRequest?.operation,
+      opts.again?.conveyance?.task ?? opts.bodyTask,
+      opts.again?.conveyance?.taskConfigured ?? opts.bodyTaskConfigured,
     );
     if (
       (kind === "refuse" || kind === "unsupported" || kind === "indeterminate") &&
-      (body as { reason?: string }).reason === "unsupported-configuration"
+      (body as { reason?: string }).reason === "unsupported-configuration" &&
+      // The final answer to an acceptance settles the offer, so a list is of no use to the peer.
+      !(kind === "refuse" && this.settlement(replyTo ?? ""))
     ) {
       body = {
         ref: (body as { ref: Iri }).ref,
@@ -23823,12 +24330,14 @@ export class AgentRuntime {
       classify(document, "input");
     }
     const proposedEvidence = opts.evidence ?? [];
-    const supplementaryEvidence = [
-      // Under 0.2 a delivery is taken only when the mandate behind it is shown.
-      ...(this.statusAnswers && kind === "deliver" ? this.ownEvidence(operation?.id) : []),
-      ...proposedEvidence,
-      ...(this.options.gates?.supplementaryEvidence ?? []),
-    ];
+    const supplementaryEvidence = opts.reasonOnly
+      ? []
+      : [
+          // Under 0.2 a delivery is taken only when the mandate behind it is shown.
+          ...(this.statusAnswers && kind === "deliver" ? this.ownEvidence(operation?.id) : []),
+          ...proposedEvidence,
+          ...(this.options.gates?.supplementaryEvidence ?? []),
+        ];
     const assembledEvidence =
       !opts.resume &&
       profileVersion(activeConfiguration(this.options.gates), "usage-control") === "0.2"
@@ -24227,7 +24736,12 @@ export class AgentRuntime {
         );
     }
     let credentialMessage: MessageNode | undefined;
-    if (!this.stopped && !opts.resumePacket && this.options.gates?.agreementCredential) {
+    if (
+      !this.stopped &&
+      !opts.resumePacket &&
+      !opts.reasonOnly &&
+      this.options.gates?.agreementCredential
+    ) {
       const credentialKey = this.keysByAlg.get("EdDSA");
       if (!credentialKey) throw new Error("The agreement credential needs an Ed25519 actor key.");
       credentialMessage = agreementMessageNode(message)!;
@@ -24622,7 +25136,8 @@ export class AgentRuntime {
         ? { approved: true, ...(opts.held && { approvedRelease: opts.held.intent }) }
         : {}),
       ...(opts.again ? { again: true } : {}),
-      bodyTask: opts.again?.conveyance?.task ?? opts.bodyTask,
+      task: opts.again?.conveyance?.task ?? opts.bodyTask,
+      taskConfigured: opts.again?.conveyance?.taskConfigured ?? opts.bodyTaskConfigured,
       budgetExceeded:
         !opts.again &&
         !opts.intent &&
@@ -24637,7 +25152,8 @@ export class AgentRuntime {
               release.intent,
               {
                 type: "release-message",
-                bodyTask: release.bodyTask,
+                bodyTask: release.task,
+                bodyTaskConfigured: release.taskConfigured,
                 ...(release.undecidedUse ? { undecidedUse: true } : {}),
                 ...(release.heldByRule ? { heldByRule: true } : {}),
                 ...(opts.yesNeeded ? { yesNeeded: opts.yesNeeded } : {}),
@@ -25120,18 +25636,24 @@ export class AgentRuntime {
           !opts.provisional &&
           !entry.namedApproval &&
           (this.publishingStep?.conversation === entry.conversation || opts.after !== undefined);
-        // A change can overtake this step before a binding takes it, so a host must find it.
-        const follow =
+        const canFollow =
           !opts.provisional &&
-          !!conv.agreement &&
-          ["invoke", "deliver", "receipt", "challenge"].includes(message.kind) &&
           this.commitments02(entry.conversation) &&
           !(message.kind === "receipt" && this.acceptanceAnswer(message));
+        const ownOffer = canFollow && message.kind === "propose" && opts.ownOffer && !this.current;
+        const follow = ownOffer
+          ? !this.keeping?.keepers.some(({ retryOwnOffers }) => !retryOwnOffers)
+          : canFollow &&
+            !!conv.agreement &&
+            ["invoke", "deliver", "receipt", "challenge"].includes(message.kind);
+        // The caller can follow this release even when its carriage owns recovery.
+        if (ownOffer && !follow) this.keeping?.unlistedOffers.add(entry.id);
+        const due = `_agreementDue:${entry.id}`;
         const followed = (domain: RuntimeState["domain"]) =>
-          follow
+          follow && !domain[due]
             ? {
                 ...domain,
-                [`_agreementDue:${entry.id}`]: { owner: entry.conversation, value: true },
+                [due]: { owner: entry.conversation, value: ownOffer ? "own-offer" : true },
               }
             : domain;
         if (opened) {
@@ -25369,7 +25891,8 @@ export class AgentRuntime {
           conveyance: {
             ...(release.bodyClaims && {
               bodyClaims: [...release.bodyClaims],
-              task: release.bodyTask,
+              task: release.task,
+              taskConfigured: release.taskConfigured,
               ...(operation && { contentOperation: copyData(operation) }),
             }),
             purpose: release.intent.purpose,
@@ -26474,7 +26997,11 @@ export class AgentRuntime {
         conditions: opts.conditions,
         approved: opts.approved,
         compactJws: opts.compactJws,
-        bodyTask: opts.bodyTask,
+        bodyTask: opts.bodyTask ?? this.options.gates?.taskId ?? message.conversation,
+        bodyTaskConfigured:
+          opts.bodyTask === undefined
+            ? this.options.gates?.taskId !== undefined
+            : opts.bodyTaskConfigured,
         replyDigest: opts.replyDigest,
         document: opts.resumePacket,
         after: opts.after,
@@ -26561,20 +27088,7 @@ export class AgentRuntime {
       }
       this.persist();
     }
-    for (const key of Object.keys(this.state.domain)) {
-      // A released message that expired before a binding took it. What an earlier attempt left
-      // uncertain stays on its record.
-      if (!key.startsWith("_agreementDue:")) continue;
-      const id = key.slice("_agreementDue:".length);
-      const entry = this.state.outbox[id];
-      if (!entry || this.inFlight.has(id) || (only && !only.has(id))) continue;
-      const { message } = this.outboundFromEntry(entry);
-      const refusal = this.agreementDueRefusal(message);
-      if (!refusal) continue;
-      this.outbound.refuseQueuedRelease(message, refusal);
-      delete this.state.domain[key];
-      this.persist();
-    }
+    this.endDueMessages(only, () => this.persist());
     for (const key of Object.keys(this.state.domain)) {
       if (!key.startsWith("_agreementAfter:") || this.stopped) continue;
       if (only && !only.has(key.slice("_agreementAfter:".length))) continue;
@@ -26582,6 +27096,71 @@ export class AgentRuntime {
       await this.runSavedPlan(key, plan, agreement, agreement.conversation, run);
     }
     return run;
+  }
+
+  /**
+   * End the released messages that no binding took and that must not go any more. What an earlier
+   * attempt left uncertain stays on its record, and a message that is being sent is left alone.
+   */
+  private endDueMessages(only?: ReadonlySet<Iri>, save?: () => void): void {
+    for (const key of Object.keys(this.state.domain)) {
+      if (!key.startsWith("_agreementDue:")) continue;
+      const id = key.slice("_agreementDue:".length);
+      const entry = this.state.outbox[id];
+      if (!entry || this.inFlight.has(id) || (only && !only.has(id))) continue;
+      const { message } = this.outboundFromEntry(entry);
+      // A compaction leaves a challenge alone. It keeps its exchange until a host asks for it.
+      if (!save && message.kind === "challenge") continue;
+      const ended = this.dueEnd(message);
+      if (!ended) continue;
+      this.endDue(message, ended);
+      delete this.state.domain[key];
+      save?.();
+    }
+  }
+
+  /** Why a released message that no binding took must not go any more, if there is a reason. */
+  private dueEnd(
+    message: AnyMessage,
+  ): "not-open" | { reason: ReasonCode; detail: string } | undefined {
+    const conv = this.state.conversations[message.conversation];
+    if (message.kind === "propose") {
+      if (conv?.openProposal?.id !== message.id) return "not-open";
+      if (conv.closedReason === "ttl" || this.conversationIdle(conv))
+        return { reason: "expired", detail: "The conversation was idle for too long." };
+      if (isTerminal(conv.phase)) return "not-open";
+    }
+    // A challenge can also end with its exchange.
+    const refusal = this.agreementDueRefusal(message);
+    const reason = refusal?.reason;
+    if (refusal && reason && reason !== "pending-agreement")
+      return { reason, detail: refusal.detail };
+    if (
+      message.kind === "propose" &&
+      this.offerLapsed(this.offeredTerms(message.id, message.body.termsDigest))
+    )
+      return { reason: "expired", detail: "The offer has ended by its own terms." };
+  }
+
+  /** Record why a released message ends, if nothing else does, before its mark goes. */
+  private endDue(
+    message: AnyMessage,
+    ended: NonNullable<ReturnType<AgentRuntime["dueEnd"]>>,
+    record = true,
+  ): [TransmissionRefusal, string] {
+    // An offer that was answered, withdrawn or closed has rows of its own.
+    if (ended === "not-open") return OFFER_NOT_OPEN;
+    if (record) this.outbound.refuseQueuedRelease(message, ended);
+    return ["expired", ended.detail];
+  }
+
+  /** {@link dueEnd} for a saved offer under 0.2, which must not go once it has ended. */
+  private offerEnd(entry: OutboxEntry, message: AnyMessage) {
+    return message.kind === "propose" &&
+      this.commitments02(entry.conversation) &&
+      this.state.outbox[entry.id] === entry
+      ? this.dueEnd(message)
+      : undefined;
   }
 
   private recordedAgreements() {
@@ -26926,9 +27505,17 @@ export class AgentRuntime {
       return agreement;
   }
 
-  private rememberAnswer(id: Iri) {
-    const record = this.state.recordMessages[id];
-    if (record) this.state.recordMessages[id] = { ...record, acceptanceReceipt: true };
+  private rememberAnswer(message: AnyMessage) {
+    const record = this.state.recordMessages[message.id];
+    if (!record) return;
+    const { senderKid, documentDigest } = this.state.seen[message.id] ?? {};
+    const { actor } = message.from;
+    const answerDocument = documentDigest ?? compactPayloadDigest(record.jws);
+    this.state.recordMessages[message.id] = {
+      ...record,
+      acceptanceReceipt: true,
+      ...(senderKid && actor && answerDocument && { answerActor: actor, answerDocument }),
+    };
   }
 
   private repeatedAnswer(message: AnyMessage): boolean {
@@ -27059,6 +27646,7 @@ export class AgentRuntime {
       )
         continue;
       if (offer.answer) delete this.state.outbox[offer.answer];
+      if (offer.settledWire) this.seenByWireDigest.delete(offer.settledWire);
       delete this.state.recordMessages[id];
       this.retainedMessageViews.delete(id);
     }
@@ -27448,7 +28036,13 @@ export class AgentRuntime {
       this.pendingRateRefusals = undefined;
     }
   }
-  private persist(): void {
+  /** Save the state with these changes, which count in this process only once they are saved. */
+  private persist(changes?: Partial<RuntimeState>): void {
+    this.saveThenPrune(changes)();
+  }
+
+  /** Save, and give back the removal of old rows. That comes after the save and can fail alone. */
+  private saveThenPrune(changes?: Partial<RuntimeState>): () => void {
     this.assertOpen();
     this.throwIfSnapshotNotSynced();
     this.recordRateRefusals();
@@ -27460,8 +28054,10 @@ export class AgentRuntime {
             this.#implementationPending ? undefined : this.#implementation.digest,
           )
         : undefined;
-    this.saveState();
-    prune?.();
+    this.saveState(changes);
+    // Before the pruning, because a later save would undo them if that fails.
+    Object.assign(this.state, changes);
+    return () => prune?.();
   }
 
   private auditHeadToSave(): LedgerHead | undefined {
@@ -27487,6 +28083,8 @@ export class AgentRuntime {
       this.snapshotNotSynced ??= SnapshotNotSyncedError.find(error);
       throw error;
     }
+    this.noteKept(state);
+    this.noteSavedSent(state);
   }
 
   /** Save the state, with `changes` that become visible in it only after the save. */

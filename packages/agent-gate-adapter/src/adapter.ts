@@ -53,14 +53,21 @@ export interface Delivery {
   readonly binding: string;
 }
 /**
- * Carry one message and return the replies, `waiting` when its agreement is not in effect,
- * `duplicate` when it was sent before and did not go out again, so that this shows no reply, or
- * `uncertain` when the peer answered this one message with an error in place of a result.
+ * Carry one message and return the replies. A list, also an empty one, says that the peer took the
+ * message. It can also return `waiting` when the agreement of the message is not in effect,
+ * `duplicate` when it was sent before and did not go out again, so that this shows no reply,
+ * `not-sent` when it surely did not go, or `uncertain` when it may have arrived, or when the peer
+ * answered this one message with an error in place of a result.
+ *
+ * `transmits` opts in to first-offer recovery and says that every message under agreement rules
+ * 0.2 goes through the engine's `transmit`, which checks the send and saves each try.
  */
-export type Carriage = (
+export type Carriage = ((
   runtime: AgentRuntime,
   out: OutboundMessage,
-) => Promise<readonly Delivery[] | "waiting" | "duplicate" | "uncertain">;
+) => Promise<readonly Delivery[] | "waiting" | "duplicate" | "not-sent" | "uncertain">) & {
+  readonly transmits?: true;
+};
 export type Operation = (
   input: Record<string, unknown>,
   id: string,
@@ -103,8 +110,6 @@ type Status = {
   members?: Member[];
   /** Messages of its own that are being sent, or whose reply was not read. */
   exchanging?: string[];
-  /** Saved before the operation runs: the messages that the engine kept already. */
-  keptBefore?: string[];
 };
 type Member = {
   id: string;
@@ -115,7 +120,9 @@ type Member = {
   question?: string;
   reason?: string;
 };
-type Following = Pick<Status, "members" | "exchanging" | "keptBefore">;
+type Following = Pick<Status, "members" | "exchanging">;
+/** In `exchanging`: the engine has not saved these messages yet. */
+const UNSAVED = "unsaved";
 type Link = { digest: string; from?: number; heldFrom?: number };
 /**
  * What the committed record says about one hold of an approval request after `from`.
@@ -367,16 +374,12 @@ export class Adapter {
         const before = new Set(status.heldBefore);
         const held = pending.find((digest) => !before.has(digest));
         const from = held ? this.onlyHold(held, status.heldFrom ?? 0) : undefined;
-        // The operation may have made more than the engine still shows, so this proposal is
-        // followed but never reported as completed.
-        const kept = new Set(status.keptBefore);
-        const members = this.keptMessages().filter((message) => !kept.has(message));
-        const conversation =
-          (status.keptBefore && this.conversationOf(members, held)) ?? status.conversation;
-        const following: Following | undefined = status.keptBefore && {
-          members: this.withMembers(status.members, members),
-          exchanging: [...new Set([...(status.exchanging ?? []), "interrupted"])],
-        };
+        // Nothing saved says which messages the operation made, and another caller can have made
+        // those that the engine keeps. So the status names none of them, and stays unknown.
+        const following: Following | undefined = options.runtime.holdsForAgreement
+          ? { exchanging: [...new Set([...(status.exchanging ?? []), "interrupted"])] }
+          : undefined;
+        const conversation = (following && this.conversationOf([], held)) ?? status.conversation;
         if (held && from !== undefined)
           this.saveStatus(
             conversation,
@@ -436,7 +439,7 @@ export class Adapter {
     heldFrom = link?.from === undefined ? link?.heldFrom : undefined,
     following?: Following,
   ): Outcome {
-    const { members, exchanging, keptBefore } =
+    const { members, exchanging } =
       following ??
       (this.options.runtime.holdsForAgreement ? this.readStatus(result.id) : undefined) ??
       {};
@@ -449,7 +452,6 @@ export class Adapter {
       ...(heldFrom !== undefined ? { heldFrom } : {}),
       ...(members?.length ? { members } : {}),
       ...(exchanging?.length ? { exchanging } : {}),
-      ...(heldBefore && keptBefore ? { keptBefore } : {}),
     };
     writeLocal(join(this.statuses, result.id), JSON.stringify(status));
     if (link) this.awaiting.set(result.id, link);
@@ -467,16 +469,25 @@ export class Adapter {
     else this.following.delete(id);
   }
 
-  /** The messages that the engine keeps for their agreement, or until a binding takes them. */
-  private keptMessages(): string[] {
-    const { runtime } = this.options;
-    return runtime.holdsForAgreement ? runtime.agreementMessages().map(({ id }) => id) : [];
+  /**
+   * Run this work, and note in `kept` which messages the engine keeps from its own calls, and in
+   * `unsaved` which of them it could not save yet.
+   */
+  private collect<T>(kept: Set<string>, work: () => Promise<T>, unsaved?: Set<string>): Promise<T> {
+    const { runtime, carry } = this.options;
+    return runtime.holdsForAgreement
+      ? runtime.collectKept(kept, work, unsaved, carry.transmits === true)
+      : work();
   }
 
   /** The conversation of this hold or of these kept messages, when they name only one. */
   private conversationOf(messages: readonly string[], held?: string): string | undefined {
     const { runtime } = this.options;
     const found = new Set([
+      ...runtime
+        .conversations()
+        .filter(({ id }) => runtime.outboxMessages(id).some((out) => messages.includes(out.id)))
+        .map(({ id }) => id),
       ...runtime
         .agreementMessages()
         .filter(({ id }) => messages.includes(id))
@@ -880,7 +891,12 @@ export class Adapter {
         }
         // An earlier send can still have lost its reply, so its exchange stays as it was.
         if (replies === "duplicate") continue;
-        // The peer can be reached, so the other messages still go.
+        // One message that did not get through does not hold back the others.
+        if (replies === "not-sent") {
+          this.closeExchange(message.id, opened);
+          delivery = "unresolved";
+          continue;
+        }
         if (replies === "uncertain") {
           delivery = "unresolved";
           continue;
@@ -1012,8 +1028,8 @@ export class Adapter {
     }
     await this.dispatchOwed();
     // The stop is asked for again before each message, because it can come during a send.
-    for (let next = this.retries.nextDue(); next; next = this.retries.nextDue())
-      await this.dispatch([next]);
+    const nextDue = () => this.retries.nextDue(this.options.carry.transmits === true);
+    for (let next = nextDue(); next; next = nextDue()) await this.dispatch([next]);
     this.retries.prune();
     if (this.following.size === 0) return;
     await this.publishApprovals();
@@ -1081,8 +1097,11 @@ export class Adapter {
     ended?: { question: string; reason: string },
   ): Outcome | undefined {
     if (!status || status.link) return status?.result;
+    // What the engine could not save yet can still be lost.
+    if (status.exchanging?.includes(UNSAVED) && !this.committed()?.settled) return status.result;
     let members = (status.members ?? []).map((member) => this.standing(member));
-    const { conversation, exchanging = [] } = status;
+    const { conversation } = status;
+    const exchanging = (status.exchanging ?? []).filter((message) => message !== UNSAVED);
     const following = () => ({ members, exchanging });
     const asked = members.find(({ state, question }) => {
       return state === "open" && question !== undefined && this.isPending(question);
@@ -1258,45 +1277,64 @@ export class Adapter {
     }
     const { runtime } = this.options;
     const holds = !!runtime.holdsForAgreement;
-    const keptBefore = this.keptMessages();
+    const kept = new Set<string>();
+    /** Made by this operation too, but its save failed. */
+    const lingering = new Set<string>();
     this.saveStatus(
       id,
       { id, outcome: "unknown", reason: "interrupted" },
       undefined,
       [...before],
       heldFrom,
-      holds ? { keptBefore } : {},
+      {},
     );
     /** Everything this operation made: released, kept for its agreement, or held for a question. */
     const made = (step?: StepResult): string[] => {
       if (!holds) return [];
-      const known = new Set(keptBefore);
       const outbound = step?.outbound ?? [];
       // The engine keeps messages, and names the one it holds, only under version 0.2.
       const held = [
         ...(step && waitsForAgreement(step) ? [step.messageId] : []),
-        ...this.keptMessages().filter((message) => !known.has(message)),
-        ...runtime
-          .pendingApprovals()
-          .flatMap(({ actionDigest, message }) =>
-            message && !before.has(actionDigest) ? [message] : [],
-          ),
+        ...kept,
+        // The save of another turn can have taken these along already.
+        ...lingering,
       ];
       const under02 = outbound.some(({ message }) =>
         runtime.holdsForAgreementUnder(message.configuration),
       );
       return held.length > 0 || under02 ? [...outbound.map(({ id }) => id), ...held] : [];
     };
+    /** What the engine has not saved can be lost, so the outcome is open until it is. */
+    const unsaved = (conversation?: string, step?: StepResult) => {
+      if (!holds || this.committed()?.settled) return undefined;
+      // The next save of any caller takes them along. They are followed from then on.
+      const left = made(step);
+      return this.saveStatus(
+        conversation ?? this.conversationOf(left) ?? id,
+        { id, outcome: "unknown", reason: "interrupted" },
+        undefined,
+        undefined,
+        heldFrom,
+        { members: this.withMembers([], left), exchanging: [UNSAVED] },
+      );
+    };
     let step: StepResult;
     try {
-      step = await installed(input, id, (prior) => {
-        const status = this.readStatus(prior)?.result;
-        return status?.outcome === "go" ? status.receipt.conversation : undefined;
-      });
+      step = await this.collect(
+        kept,
+        () =>
+          installed(input, id, (prior) => {
+            const status = this.readStatus(prior)?.result;
+            return status?.outcome === "go" ? status.receipt.conversation : undefined;
+          }),
+        lingering,
+      );
     } catch {
+      const open = unsaved();
+      if (open) return open;
       const left = made();
       if (left.length === 0) return this.failed(id, id, before, heldFrom);
-      const following = { members: this.withMembers([], left), exchanging: ["interrupted"] };
+      const following = { members: this.withMembers([], left), exchanging: [] };
       const conversation = this.conversationOf(left) ?? id;
       const interrupted: Status = {
         conversation,
@@ -1309,7 +1347,9 @@ export class Adapter {
         this.failed(id, conversation, before, heldFrom, undefined, following)
       );
     }
-    const conversation = step.conversation ?? id;
+    const conversation = step.conversation ?? this.conversationOf(made(step)) ?? id;
+    const open = unsaved(conversation, step);
+    if (open) return open;
     const members = this.withMembers([], made(step)).map((member) => this.standing(member));
     // Persist the proposal-to-action association before any request is published.
     const questions = this.held(before, step);
@@ -1762,7 +1802,7 @@ export class Adapter {
       .filter(([, link]) => link.digest === digest && link.from === from)
       .map(([proposal]) => proposal);
     const before = new Set(this.pendingDigests());
-    const keptBefore = new Set(this.keptMessages());
+    const kept = new Set<string>();
     const asked = runtime
       .pendingApprovals()
       .find(({ actionDigest }) => actionDigest === digest)?.message;
@@ -1772,7 +1812,7 @@ export class Adapter {
     this.mark(markerName, digest, "in-flight");
     let step: StepResult | undefined;
     try {
-      step = await runtime.submitApproval(jws);
+      step = await this.collect(kept, () => runtime.submitApproval(jws));
     } catch {
       step = undefined;
     }
@@ -1813,12 +1853,10 @@ export class Adapter {
     const questions = runtime.pendingApprovals().filter((next) => !before.has(next.actionDigest));
     const waits = waitsForAgreement(result);
     const released = waits || evidence.kind === "released";
-    // When the approval let nothing through, a message that comes up now is another caller's.
     const made = released
       ? [
           ...(waits ? [result.messageId] : []),
-          ...this.keptMessages().filter((message) => !keptBefore.has(message)),
-          ...questions.flatMap(({ message }) => (message ? [message] : [])),
+          ...kept,
           ...(evidence.kind === "released" ? result.outbound.map(({ id }) => id) : []),
         ]
       : [];
