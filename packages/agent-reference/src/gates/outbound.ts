@@ -282,8 +282,13 @@ type RefusalDetails = {
   readonly detail: string;
   readonly block?: Resolution;
   readonly recipient?: boolean;
-  readonly check?: "mandate" | "limits-approval";
+  readonly check?: "mandate" | "limits-approval" | "disclosure" | "data-terms";
+  /** Where the check did not fail but could not be decided. */
+  readonly verdict?: "indeterminate";
+  /** A statement that the message carries decided it. */
   readonly carriedItem?: true;
+  /** What the body says decided it. Outside, the reason is `not-authorised`. */
+  readonly bodyClaim?: true;
   /** The path that decided it under trust roots. */
   readonly path?: FactRefusal["path"];
 };
@@ -314,6 +319,8 @@ export interface OutboundDeps {
   readonly roots?: OutboundRoots;
   readonly listedTool?: (kind: ToolKind, tool: string) => boolean;
   readonly stopped?: () => boolean;
+  /** Set by the runtime: do this under another configuration that it has installed. */
+  readonly withConfiguration?: <T>(id: string, run: () => T) => T;
   readonly recordStopped?: (subject: string, conversation?: Iri) => void;
   readonly settlement?: SettlementSuite;
   readonly referencePeer?: (conversation: string) => { actor: string; party: string } | undefined;
@@ -832,9 +839,24 @@ export class OutboundGate {
     } as const;
   }
 
+  /** A message can name another configuration than the one of the step in progress. */
+  private underConfiguration<T>({ configuration }: AnyMessage, run: () => T): T {
+    return this.deps.withConfiguration ? this.deps.withConfiguration(configuration, run) : run();
+  }
+
   refuseQueuedRelease(
     message: AnyMessage,
     refusal: RefusalDetails & { reason?: string; statusRule?: true },
+  ): void {
+    // What the body says was decided under the configuration that the message names.
+    if (refusal.bodyClaim)
+      this.underConfiguration(message, () => this.recordQueuedRefusal(message, refusal));
+    else this.recordQueuedRefusal(message, refusal);
+  }
+
+  private recordQueuedRefusal(
+    message: AnyMessage,
+    refusal: Parameters<OutboundGate["refuseQueuedRelease"]>[1],
   ): void {
     const gate = this.deps.gate;
     const reason = refusal.reason ?? "not-authorised";
@@ -847,9 +869,10 @@ export class OutboundGate {
       kind: "check",
       check,
       verdict:
-        reason === "lookup-failed" || (path && path.verdict === "indeterminate")
+        refusal.verdict ??
+        (reason === "lookup-failed" || (path && path.verdict === "indeterminate")
           ? "indeterminate"
-          : "fail",
+          : "fail"),
       ...(path && rootTrace(path)),
       messageId: message.id,
       recordSubject: this.recordSubject,
@@ -5280,8 +5303,17 @@ export class OutboundGate {
 
   /** The action that would go now is not the one that the principal approved. */
   unapproved(intent: ActionIntent): void {
+    this.beginMessageRun();
     this.setAction(intent);
     this.pendingGo.delete(actionDigest(intent));
+    this.verdict(
+      [],
+      actionDigest(intent),
+      "limits-approval",
+      "fail",
+      `The action that would go now is not the one that ${this.owner} approved.`,
+      { reason: "approval-mismatch" },
+    );
     this.decide("stop", `This is not the action that ${this.owner} approved.`, "approval-mismatch");
   }
 
@@ -5358,6 +5390,65 @@ export class OutboundGate {
     );
   }
 
+  /**
+   * Why the body of a saved message must not leave now (CORE-OUT-12). `claims` names the claim
+   * types that were found in it when it was made, and `task` the task whose items were read then.
+   * A version of a configuration keeps its vocabulary (CORE-L-17), so the body is not read again:
+   * only what the purpose and the terms allow for these types is decided again, under the
+   * configuration that the message names.
+   */
+  savedBodyRefusal(
+    message: AnyMessage,
+    saved: {
+      readonly claims: readonly string[];
+      readonly task?: string;
+      readonly content?: ContentProfile;
+      readonly purpose?: Iri;
+      readonly retentionDays?: number;
+    },
+  ): ReleaseRefusal | undefined {
+    return this.underConfiguration(message, () => {
+      const { claims, purpose, retentionDays } = saved;
+      const { gate, memory } = this.deps;
+      const needs = purpose ? { ...saved.content?.purposes, ...gate.purposes }[purpose] : undefined;
+      if (claims.some((claim) => !needs?.includes(claim)))
+        return {
+          reason: needs ? "excessive-scope" : "missing-context",
+          bodyClaim: true,
+          check: "disclosure",
+          verdict: "indeterminate",
+          detail: "The purpose no longer needs what the message says.",
+        };
+      let blocked: { terms: TermsVerdict; recipientBlock?: Resolution } | undefined;
+      for (const item of memory.context(saved.task ?? gate.taskId ?? message.conversation)) {
+        if (!claims.includes(item.claimType)) continue;
+        const checked = this.distributionTermsWithRecipient(item.terms, {
+          target: item.id,
+          purpose,
+          recipient: message.to?.party ?? message.to?.actor,
+          retentionDays,
+        });
+        const { terms } = checked;
+        if (
+          terms.verdict !== "pass" &&
+          (!blocked || termsVerdictPriority(terms) > termsVerdictPriority(blocked.terms))
+        )
+          blocked = checked;
+        if (terms.reason === "prohibited" || terms.prohibited) break;
+      }
+      if (!blocked) return;
+      const { terms, recipientBlock } = blocked;
+      return {
+        reason: terms.reason,
+        bodyClaim: true,
+        check: "data-terms",
+        ...(terms.verdict === "indeterminate" && { verdict: "indeterminate" as const }),
+        ...(recipientBlock && { block: recipientBlock }),
+        detail: "The terms of what the message says no longer allow this release.",
+      };
+    });
+  }
+
   private checkMessageRelease(
     message: AnyMessage,
     opts: {
@@ -5386,6 +5477,8 @@ export class OutboundGate {
       intentApprovedBy?: (rule: ApprovalsRule) => boolean;
       /** For a `describe`: the action it opens the way for. */
       opening?: ActionIntent;
+      /** The task whose items decide about the claims in the body, when it was saved before. */
+      bodyTask?: string;
     },
   ): {
     outcome: OutboundOutcome;
@@ -5393,6 +5486,9 @@ export class OutboundGate {
     detail?: string;
     digest: string;
     intent: ActionIntent;
+    bodyClaims?: readonly string[];
+    /** The task whose items decide about these claims. */
+    bodyTask: string;
     /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
     undecidedUse?: true;
     /** Held because a mandate rule lets a statement that the message carries go only on a yes. */
@@ -5472,17 +5568,23 @@ export class OutboundGate {
     const verdicts: CheckVerdict[] = [];
     this.setAction(opts.approved ? intent : (opts.intent ?? intent));
     this.bindMessage(message, digest, digestBasis);
+    /** The claim types that the vocabulary finds in the body. */
+    let bodyClaims: readonly string[] | undefined;
+    const bodyTask = opts.bodyTask ?? this.deps.gate.taskId ?? envelope.conversationId;
     const finish = (outcome: OutboundOutcome, reason?: string) => ({
       outcome,
       reason,
       digest,
       intent,
+      bodyTask,
+      ...(bodyClaims && { bodyClaims }),
     });
     if (!released.ok) {
       this.stopPurposeConflict(digest, verdicts);
       return finish("stop", "purpose-not-permitted");
     }
     const context = this.deps.memory.context(this.deps.gate.taskId ?? envelope.conversationId);
+    const bodyContext = this.deps.memory.context(bodyTask);
     const engine = this.deps.policyEngine ?? solidOdrlEngine;
     const request = {
       agent: this.deps.identity.actor,
@@ -6340,10 +6442,9 @@ export class OutboundGate {
       (itemStop.priority === prohibitionPriority || itemStop.reason === "evidence-invalid")
     )
       return stopForItem(itemStop);
-    let bodyHasPersonalData = false;
     const payload = claims.payload;
     if (payload) {
-      bodyHasPersonalData = payload.claims.length > 0;
+      bodyClaims = payload.claims;
       const needs = purpose ? purposes?.[purpose] : undefined;
       const reason =
         payload.claims.length > 0 && !needs
@@ -6383,7 +6484,7 @@ export class OutboundGate {
         return finish("stop", "missing-context");
       }
       let blocked: TermsVerdict | undefined;
-      for (const item of context) {
+      for (const item of bodyContext) {
         if (!payload.claims.includes(item.claimType)) continue;
         const { terms, recipientBlock } = this.distributionTermsWithRecipient(item.terms, {
           target: item.id,
@@ -6722,7 +6823,7 @@ export class OutboundGate {
       // The question about these statements is all that is left to decide.
     } else if (askAboutText) {
       // The question about the text is all that is left to decide.
-    } else if (!opts.intent && bodyHasPersonalData) {
+    } else if (!opts.intent && bodyClaims?.length) {
       this.verdict(
         verdicts,
         digest,
@@ -6929,7 +7030,8 @@ export class OutboundGate {
           name: this.deps.gate.name,
           recipientAllowed: (role) => {
             const resolution = this.recipientRole(scope.recipient, role);
-            if (resolution?.outcome === "blocked") recipientBlocks.set(role, resolution);
+            if (resolution && resolution.outcome !== "accepted")
+              recipientBlocks.set(role, resolution);
             return resolution?.outcome === "accepted";
           },
         },

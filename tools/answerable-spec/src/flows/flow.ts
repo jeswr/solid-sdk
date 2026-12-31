@@ -228,8 +228,8 @@ function run(
       continue;
     }
     const pair = [sender.value, recipient.value].sort().join(" ");
-    if (node.node("names") && node.node("namesAgreementFrom"))
-      fail("names a message and an agreement, and the body has one reference");
+    if (node.nodes("names").length + node.nodes("namesAgreementFrom").length > 1)
+      fail("names more than one message or agreement, and the body has one reference");
     const shown = (node.node("names")?.nodes("part") ?? [])
       .filter((part) => part.optional("messagePart") === "authority")
       .flatMap((part) => part.nodes("carries"));
@@ -287,6 +287,8 @@ type Recorded = Omit<MessageEvent, "direction"> & {
   /** The run of the gate that released it, and the digest of the action, where recorded. */
   readonly gateRun?: number;
   readonly actionDigest?: string;
+  /** Where the trace has its dispatch. */
+  readonly seq?: number;
 };
 /** The recorded messages that the steps of a flow were found in. */
 type Matched = ReadonlyMap<string, Recorded>;
@@ -382,6 +384,8 @@ export interface Comparison {
   readonly findings: readonly Finding[];
   /** The kinds of the messages between the same agents that the flow leaves out. */
   readonly omitted: readonly string[];
+  /** What the recording does not settle. It is no fault, and no match either. */
+  readonly unchecked: readonly Finding[];
 }
 
 /** Finds the messages of a flow in one conversation of the trace that recorded it, in order. */
@@ -399,6 +403,7 @@ export function compareWithTrace(data: Store, flow: string, trace: Trace): Compa
     const matched = new Map<string, Recorded>();
     const findings: Finding[] = [];
     const omitted: string[] = [];
+    const unchecked: Finding[] = [];
     for (const item of messages) {
       const kind = item.optional("kind");
       const agent = item.node("sender")?.texts("traceAgent")[0];
@@ -418,12 +423,15 @@ export function compareWithTrace(data: Store, flow: string, trace: Trace): Compa
       );
       if (kind === "challenge") {
         const purpose = challengePurpose(trace, found.event);
-        if (asksForMandate(item) !== (purpose === "mandate-approval"))
-          findings.push({
-            where: item.value,
-            what: `the recorded challenge asks for: ${purpose ?? "nothing known"}`,
-          });
+        if (!purpose) unchecked.push({ where: item.value, what: "what the challenge asks for" });
+        else if (asksForMandate(item) !== (purpose === "mandate-approval"))
+          findings.push({ where: item.value, what: `the recorded challenge asks for: ${purpose}` });
       }
+      if (classified(item).acknowledges && !found.message.acknowledges)
+        unchecked.push({
+          where: item.value,
+          what: "whether the receipt acknowledges the acceptance",
+        });
       findings.push(
         ...differences(item, found.event, found.message, matched).map((what) => ({
           where: item.value,
@@ -433,16 +441,18 @@ export function compareWithTrace(data: Store, flow: string, trace: Trace): Compa
       const { gateRun, actionDigest } = found.event;
       matched.set(item.value, {
         ...found.message,
+        seq: found.event.seq,
         ...(gateRun !== undefined && { gateRun }),
         ...(actionDigest !== undefined && { actionDigest }),
       });
     }
     omitted.push(...rest.map(({ message }) => message.kind));
-    return { findings, omitted, matched };
+    return { findings, omitted, unchecked, matched };
   });
   const none = {
     findings: [{ where: flow, what: `${trace.name} has no message` }],
     omitted: [],
+    unchecked: [],
     matched: new Map<string, Recorded>(),
   };
   const best = attempts.reduce<Comparison & { readonly matched: Matched }>(
@@ -450,8 +460,13 @@ export function compareWithTrace(data: Store, flow: string, trace: Trace): Compa
     none,
   );
   const approvals = compareApprovals(data, node, trace, best.matched);
-  if (messages.length === 0) return { findings: approvals, omitted: [] };
-  return { omitted: best.omitted, findings: [...best.findings, ...approvals] };
+  const unchecked = [...best.unchecked, ...approvals.unchecked];
+  if (messages.length === 0) return { findings: approvals.findings, omitted: [], unchecked };
+  return {
+    omitted: best.omitted,
+    findings: [...best.findings, ...approvals.findings],
+    unchecked,
+  };
 }
 
 /**
@@ -459,8 +474,14 @@ export function compareWithTrace(data: Store, flow: string, trace: Trace): Compa
  * order. One answer can cover several actions: each has a digest of its own and is released with
  * the same approval.
  */
-function compareApprovals(data: Store, flow: Node, trace: Trace, matched: Matched): Finding[] {
+function compareApprovals(
+  data: Store,
+  flow: Node,
+  trace: Trace,
+  matched: Matched,
+): Pick<Comparison, "findings" | "unchecked"> {
   const findings: Finding[] = [];
+  const unchecked: Finding[] = [];
   let from = 0;
   const next = (node: Node, what: string, fits: (event: TraceEvent) => boolean) => {
     const agent = (node.node("agent") ?? node.node("sender"))?.texts("traceAgent")[0];
@@ -522,6 +543,11 @@ function compareApprovals(data: Store, flow: Node, trace: Trace, matched: Matche
       );
     } else if (question) {
       const message = matched.get(node.value);
+      // The question has the digest of one action. That of another is known only for a message.
+      if (!message && question.released.some(({ digest }) => digest === question.digest)) {
+        unchecked.push({ where: node.value, what: "which recorded action this is" });
+        continue;
+      }
       const gone = next(
         node,
         "such action that went ahead",
@@ -532,6 +558,7 @@ function compareApprovals(data: Store, flow: Node, trace: Trace, matched: Matche
           event.actionDigest !== undefined &&
           (message
             ? event.messageId === message.id &&
+              (message.seq === undefined || event.seq < message.seq) &&
               (message.gateRun === undefined || event.gateRun === message.gateRun) &&
               (message.actionDigest === undefined || event.actionDigest === message.actionDigest)
             : event.actionDigest === question.digest),
@@ -566,5 +593,5 @@ function compareApprovals(data: Store, flow: Node, trace: Trace, matched: Matche
     if (new Set(released.map((one) => one.approval)).size > 1)
       fail("the actions of the question were released with different approvals");
   }
-  return findings;
+  return { findings, unchecked };
 }

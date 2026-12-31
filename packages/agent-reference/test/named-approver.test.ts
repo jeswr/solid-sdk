@@ -27,6 +27,7 @@ import {
   SyntheticCalendar,
 } from "../src/domains/scheduling.js";
 import { verifyCoreRecord } from "../src/engine/core-record.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import {
@@ -85,6 +86,7 @@ import { required } from "./helpers/runtime-controls.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const end = "2026-11-13T10:00:00.000Z";
+const later = (instant: string) => new Date(Date.parse(instant) + 3600_000).toISOString();
 const person = "https://reviewer.example/profile#me";
 const reviewerActor = "urn:reviewer:agent";
 const org = "urn:publisher";
@@ -372,7 +374,10 @@ async function fixture({
   const store = new MemoryStateStore();
   const open = async (
     state = store,
-    extra: Pick<AgentRuntimeOptions, "recordPolicy" | "earlierClaims" | "limits"> = {},
+    extra: Pick<
+      AgentRuntimeOptions,
+      "recordPolicy" | "earlierClaims" | "limits" | "retainApprovalPrompts"
+    > = {},
   ) =>
     AgentRuntime.create({
       identity: publisher.identity,
@@ -445,12 +450,13 @@ async function fixture({
     on = runtime,
     params = adapterInput ?? parameters,
     about = conversation,
+    key = `${task}:effect`,
   ) =>
     on.runTask({
       taskId: task,
       kind: "publish-note",
       plan: {
-        key: `${task}:effect`,
+        key,
         adapter,
         activityType: "urn:activity:publish-note",
         intent: {
@@ -603,8 +609,13 @@ async function fixture({
     ledger,
     pending,
     reviewer,
-    openReviewer: async (saved = { store: new MemoryStateStore(), ledger: new MemoryLedger() }) =>
-      (await cast.runtime("reviewer", [], [], [configuration], saved)).runtime,
+    openReviewer: async (
+      saved = { store: new MemoryStateStore(), ledger: new MemoryLedger() },
+      keys = cast.trust.get("reviewer")?.keys ?? [],
+    ) => {
+      cast.trust.set("reviewer", { ...required(cast.trust.get("reviewer")), keys });
+      return (await cast.runtime("reviewer", [], [], [configuration], saved)).runtime;
+    },
     other,
     roleKey,
     profiles,
@@ -922,6 +933,8 @@ it.each([
     const state = store.load();
     const { jws } = await compactForm(f, messageId);
     state.recordMessages[messageId] = { ...required(state.recordMessages[messageId]), jws };
+    const { documentDigest: _document, ...seen } = required(state.seen[messageId]);
+    state.seen[messageId] = seen;
     store.save(state);
   }
   const later = await f.openReviewer(saved);
@@ -929,6 +942,65 @@ it.each([
   const answer = await later.approveNamedApproval(messageId);
   if (compact) expect(answer).toBeUndefined();
   else expect(answer).toBeDefined();
+});
+
+it.each([
+  ["before the answer", CONFIG_AUTHENTICITY_DI, false],
+  ["after the answer", CONFIG_AUTHENTICITY_DI, true],
+  ["before the answer", CONFIG_ED25519, false],
+  ["after the answer", CONFIG_ED25519, true],
+])("keeps a question whose sender has no local key after a restart %s (%s)", async (_, configuration, answered) => {
+  const f = await fixture({ configuration });
+  const saved = { store: new MemoryStateStore(), ledger: new MemoryLedger() };
+  const reviewer = await f.openReviewer(saved);
+  const { messageId } = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+  const { wire } = required(f.store.load().outbox[messageId]);
+  await reviewer.receive(wire);
+  const first = answered ? await reviewer.approveNamedApproval(messageId) : undefined;
+  const later = await f.openReviewer(saved, []);
+  expect(later.pendingIncomingNamedApprovals()).toHaveLength(answered ? 0 : 1);
+  const answer = required(await later.approveNamedApproval(messageId));
+  if (answered) expect(answer).toBe(first);
+  expect(await later.approveNamedApproval(messageId)).toBe(answer);
+});
+
+it("looks up an interrupted compact request and then sends it in the required form", async () => {
+  const f = await fixture({ configuration: CONFIG_AUTHENTICITY_DI });
+  const [first] = await f.runtime.pendingNamedApprovalRequests();
+  const { messageId } = required(first);
+  const wire = await compactForm(f, messageId);
+  const state = f.store.load();
+  state.outbox[messageId] = { ...required(state.outbox[messageId]), wire };
+  f.store.save(state);
+  const request = { ...required(first), wireDigest: wireDigest(wire) };
+  expect(await (await f.open()).checkTransmission(request)).toMatchObject({
+    status: "refused",
+    reason: "configuration-mismatch",
+  });
+  state.transmissions[messageId] = {
+    messageId,
+    binding: "named-approval",
+    externalId: messageId,
+    wireDigest: request.wireDigest,
+    status: "attempting",
+    attempts: 1,
+    createdAt: at,
+    updatedAt: at,
+  };
+  f.store.save(state);
+  const runtime = await f.open();
+  const io = {
+    send: vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "unused" })),
+    lookup: vi.fn(async () => ({ outcome: "absent" as const })),
+    finalAbsence: true as const,
+    idempotentResend: true as const,
+  };
+  expect(await runtime.transmit(request, io)).toMatchObject({ status: "refused" });
+  expect(io.lookup).toHaveBeenCalledOnce();
+  expect(io.send).not.toHaveBeenCalled();
+  const next = required((await runtime.pendingNamedApprovalRequests())[0]);
+  expect(next.messageId).not.toBe(messageId);
+  expect((await sendRequest(runtime, next)).result.status).toBe("sent");
 });
 
 it("refuses only the request that is larger than the document limit", async () => {
@@ -3493,6 +3565,31 @@ it.each([
   }
 });
 
+it("sends its approval request whatever the agent's own words say about the count", async () => {
+  const f = await fixture({ webId: true });
+  try {
+    const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+    const { outbox } = f.runtime["state"];
+    expect(outbox[request.messageId]?.conveyance).toMatchObject({
+      bodyClaims: [],
+      task: outbox[request.messageId]?.conversation,
+    });
+    Object.assign(f.runtime["options"].gates as object, {
+      vocabulary: { "input.count": { type: "number", claimType: "fictional" } },
+    });
+    expect(
+      await f.runtime.transmit(request, {
+        send: async (_, lastCheck) => {
+          lastCheck();
+          return { outcome: "accepted", providerRef: "named-request" };
+        },
+      }),
+    ).toMatchObject({ status: "sent" });
+  } finally {
+    f.runtime.close();
+  }
+});
+
 it.each([
   true,
   false,
@@ -3601,6 +3698,23 @@ it("gives a question that is asked again after its end a request of its own", as
   }
 });
 
+it.each([
+  [false, true],
+  [true, false],
+])("asks once when the words shown are kept or no longer kept (%s, then %s)", async (before, after) => {
+  const f = await fixture({ reply: true, manualReply: true });
+  f.runtime.close();
+  const first = await f.open(f.store, { retainApprovalPrompts: before });
+  await sendNote(f, [paper(f, "first")], first);
+  const [asked] = await first.pendingNamedApprovalRequests();
+  expect((await sendRequest(first, required(asked))).result.status).toBe("sent");
+  first.close();
+  const later = await f.open(f.store, { retainApprovalPrompts: after });
+  await sendNote(f, [paper(f, "first")], later);
+  expect(await later.pendingNamedApprovalRequests()).toEqual([]);
+  later.close();
+});
+
 it("keeps a request that was saved before questions had an identifier", async () => {
   const f = await fixture({ reply: true, manualReply: true });
   await sendNote(f, [paper(f, "first")]);
@@ -3638,6 +3752,7 @@ it("an approved opening is refused as approval-mismatch when its handler states 
     expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
       expect.objectContaining({ reason: "approval-mismatch" }),
     );
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
     expect(Object.values(reopened["state"].outbox).map(({ kind }) => kind)).not.toContain("invoke");
   } finally {
     reopened.close();
@@ -3673,6 +3788,7 @@ it("an approved proposal is refused as approval-mismatch when its handler states
   expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({ reason: "approval-mismatch" }),
   );
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
   f.runtime.close();
 });
 
@@ -3684,6 +3800,26 @@ it("the wait for the record ends with the owner's answer when that answer counts
   expect(ready.mock.calls.flatMap(([, ends]) => ends)).toContain(
     f.runtime["state"].approvals[f.pending.actionDigest]?.validUntil,
   );
+  f.runtime.close();
+});
+
+it("the wait for the record ends with an answer that ended after it was counted", async () => {
+  const f = await fixture({ reply: true, manualReply: true, rules: [permission] });
+  await sendNote(f, []);
+  const question = required(f.runtime.pendingApprovals()[0]);
+  const approval = await f.ownerApproval(question);
+  const outbound = f.runtime["outbound"];
+  const check = outbound.webIdRecipient.bind(outbound);
+  let ended: string | undefined;
+  using _check = vi.spyOn(outbound, "webIdRecipient").mockImplementation(async (...args) => {
+    ended = f.runtime["state"].approvals[question.actionDigest]?.validUntil;
+    if (ended) f.advance(ended);
+    return check(...args);
+  });
+  using ready = vi.spyOn(f.runtime["outbound"], "ensureRecord");
+  await f.runtime.submitApproval(approval).catch(() => undefined);
+  expect(ready).toHaveBeenCalled();
+  expect(ready.mock.calls.flatMap(([, ends]) => ends)).toContain(required(ended));
   f.runtime.close();
 });
 
@@ -3723,4 +3859,37 @@ it("a closed question leaves no unused answer without a record policy", async ()
     { status: "concluded", conclusion: "not-executed" },
   ]);
   f.runtime.close();
+});
+
+it("asks no named approver about a question that has ended (sst-ans.417)", async () => {
+  const f = await fixture({ recordPolicy: { period: "P30D" } });
+  f.advance("2026-12-13T08:59:59.000Z");
+  const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+  f.advance("2026-12-13T09:00:00.000Z");
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  const send = vi.fn();
+  expect(await f.runtime.transmit(request, { send })).toMatchObject({ status: "refused" });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  undefined,
+  { period: "P30D" },
+])("takes a fresh answer after one that had expired (policy %s)", async (recordPolicy) => {
+  const f = await fixture({ recordPolicy });
+  const answer = await f.sign({ id: "urn:approval:slow" });
+  f.advance(end);
+  expect(await f.runtime.submitOrganisationApproval(answer)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(f.ledger.entries().map(({ record }) => record.type)).not.toContain("approval-refused");
+  expect(f.released()).toBe(0);
+  const fresh = await f.submit({
+    id: "urn:approval:fresh",
+    issuedAt: end,
+    validUntil: "2026-11-13T11:00:00.000Z",
+  });
+  expect(fresh.disposition).toBe("accepted");
 });

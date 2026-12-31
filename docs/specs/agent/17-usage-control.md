@@ -217,12 +217,14 @@ has the word of the sender, whose own message is signed and in the record.
 
 ## Profiles
 
+<!-- generated:profiles-17 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `odrl-rules` | ODRL terms, rules only | Baseline | ODRL 2.2, a stated subset, three-valued evaluation | Standard | `https://answerableagents.org/ns/profile/usage-control/odrl-rules` |
 | `odrl-model-tighten` | Rules, and a model that may tighten | Sketch | ODRL 2.2 plus a model that can only narrow | Research | `https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten` |
 | `human-approval` | Human approval | Defined | ODRL 2.2 plus approvals bound to the exact action | This work | `https://answerableagents.org/ns/profile/usage-control/human-approval` |
 | `solid-access-control` | Solid access control | Sketch | Web Access Control or Access Control Policy; Linked Web Storage access grants | Community draft | `https://answerableagents.org/ns/profile/usage-control/solid-access-control` |
+<!-- /generated:profiles-17 -->
 
 ### `odrl-rules`
 

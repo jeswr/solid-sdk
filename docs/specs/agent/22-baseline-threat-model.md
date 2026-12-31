@@ -10,9 +10,9 @@ weak?**
 ## 1. How to read this
 
 The [threat model of the architecture](07-threat-model.md) covers what holds whatever is chosen:
-the adversaries (ADV), the assumptions (ASM), the guarantees (G) and 46 threats (TH). Of those
-threats, 26 vary with the profile chosen in some layer. This document answers those 26 for the
-profiles the baseline selects. The other 20 are answered there, and are the same here.
+the adversaries (ADV), the assumptions (ASM), the guarantees (G) and 55 threats (TH). Of those
+threats, 30 vary with the profile chosen in some layer. This document answers those 30 for the
+profiles the baseline selects. The other 25 are answered there, and are the same here.
 
 `baseline/0.1` selects version 0.1 of each profile, and that text does not change. Later versions
 of some profiles close gaps, but the registry does not yet describe them, so no configuration can
@@ -87,6 +87,9 @@ marked † uses the baseline's profiles except for the one named beside it.
 | TH-9 Moved to something weaker | Prevented | The configuration is named inside the signature (CORE-M-3). The lookup order is fixed, and a lookup that fails gives no acceptance (TF-7) | The order among several roots the principal accepts. A principal's policy that accepts a weaker configuration in a new conversation | None |
 | TH-11 An address its sender chose is fetched | Does not arise for keys and registers. Open for a mandate's status | Keys are never fetched at verification. Lookups start from the principal's root, not from the message | The mandate names the place to check its status. It is read after the signature is verified, but a dishonest sender can still point it inside the receiver's network (open question 1) | None |
 | TH-12 A wrong reading of prose or a picture | Bounded | Messages use fixed terms. A model's reading is labeled as one, and counts only where the domain profile accepts that method | The core can still be influenced by what it reads | `benefit-claim--branch-1`, a self-reported claim refused for its method |
+| TH-47 Something that matters is left out | Bounded | `precedence-rules` marks a result `partial` when a rule needs complete inputs and nobody signed that they are. The domain profile says whether a task accepts one | A statement shown by itself. Nothing makes the sender mention another account | None |
+| TH-50 Shown by someone it was not given to | Prevented for a mandate. Evidenced for a statement, once the misuse comes to light | The mandate names the agent's key, and another key cannot use it. A statement comes with signed terms | A signed statement is shown whole, and anyone who holds it can show it again | None |
+| TH-55 Kept or used too long | Evidenced | `odrl-rules` states a duty to delete, and the record shows whether it was done in time | The record is the agent's own. What the core has read stays in its context until the task ends | None |
 <!-- /generated:configuration-arrives -->
 
 ### 3.2 What leaves
@@ -117,7 +120,8 @@ marked † uses the baseline's profiles except for the one named beside it.
 | TH-41 Two records | Open | Each receipt fixes a digest with one party | Nobody compares the digests that different parties hold | None |
 | TH-42 Denial | Evidenced | Each side holds both signed messages of an agreement, and can show them without the other | Which person used the key. Until the offeror's receipt arrives, TH-46 | `mortgage-claim` † (`regulator-claim`) |
 | TH-44 The record exposes people | Open | Entries refer to messages by digest | The digests, lookup paths and keys in an entry can still point to people. Version 0.1 of the profile does not say who may read the record or when it ends (section 1). If the record is lost or blocked, the agent stops | None |
-| TH-46 An acknowledgement is withheld or lost | Open | The offeror answers an acceptance with a receipt | Until the receipt arrives, the side that accepted cannot show that its acceptance was admitted, and the offeror can still withdraw. An offeror can wait to see which it prefers | None |
+| TH-46 An acknowledgement is withheld or lost | Open | The offeror answers an acceptance with a receipt | Until the receipt arrives, the side that accepted cannot tell or show whether its acceptance was admitted. Until the offeror admits the acceptance or withdraws, it can wait to see which it prefers | None |
+| TH-48 A stop or a withdrawal is held back | Open for a stop. Bounded for a withdrawal | Receivers check a mandate's status before an action with lasting effect | What TH-7 leaves: an older status answer that has not expired. A stop that does not arrive changes nothing until the mandate ends | None |
 <!-- /generated:configuration-people-keys-record -->
 
 ## 4. Where the baseline is weakest
