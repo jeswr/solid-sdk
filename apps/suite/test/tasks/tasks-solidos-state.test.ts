@@ -7,7 +7,9 @@ import {
   issueComments,
 } from "../../src/apps/tasks/lib/issues/model";
 import { IssuesTaskStore } from "../../src/apps/tasks/lib/issues/store";
-import { NS, node, Store, serialize } from "../../src/apps/tasks/lib/model/rdf";
+import { DataFactory, NS, node, Store, serialize } from "../../src/apps/tasks/lib/model/rdf";
+import { taskDetails } from "../../src/apps/tasks/lib/model/task";
+import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
 import { toTaskView } from "../../src/apps/tasks/lib/views/types";
 import { changeTask } from "../../src/apps/tasks/state/mutations";
 import { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
@@ -353,4 +355,56 @@ it("rejects a mismatched link, an unrecognised fragment and a changed permission
     status: 403,
   });
   expect(pod.mutations()).toEqual([]);
+});
+
+it("reads details by the full issue IRI and only unlinks the chosen attachment", async () => {
+  const {store, project} = await setup(`${captured}\n${extra}`);
+  const item = await store.readTask(parcel);
+  expect(taskDetails(item.url,item.dataset)).toMatchObject({
+    title:"Collect parcel", allDay:"2027-01-01", attachments:[attachment],
+  });
+  const result = await store.updateTask(item,t => {t.attachments = []});
+  expect(result.task.attachments).toEqual([]);
+  const links = [...node(parcel,result.dataset).nodes(`${NS.WF}attachment`)];
+  expect(links).toHaveLength(1);
+  expect(links[0]?.termType).toBe("BlankNode");
+  expect(links[0]?.text(`${NS.RDFS}label`)).toBe("Other attachment");
+  expect(store.canEdit(project,result)).toBe(true);
+});
+
+it("rejects a colliding comment id, keeping both the old message and unrelated data", async () => {
+  const {store,pod}=await setup(`${captured}
+    <#Iss1798673926575> wf:message <#msg-shared>.
+    <#msg-shared> <http://rdfs.org/sioc/ns#content> "A sibling comment".
+    <#msg-label> rdfs:label "Unrelated".`);
+  const item=await store.readTask(parcel);
+  const before=pod.files.get(state);
+  for(const id of ["shared","label"]){
+    await expect(store.updateTask(item,t=>addIssueComment(t,"Keep milk cold",webId,id,now))).rejects.toThrow(/in use/);
+  }
+  expect(pod.files.get(state)).toBe(before);
+  const saved=await store.updateTask(item,t=>addIssueComment(t,"Keep milk cold",webId,"new",now));
+  const after=pod.files.get(state);
+  expect(await store.updateTask(saved,t=>addIssueComment(t," Keep milk cold ",webId,"new",new Date()))).toBe(saved);
+  expect(pod.files.get(state)).toBe(after);
+  await expect(store.updateTask(saved,t=>addIssueComment(t,"Other text",webId,"new",now))).rejects.toThrow(/in use/);
+});
+
+it("edits the selected description on a SolidOS tracker without discarding translations",async()=>{
+  const {store, project}=await setup(captured,`${config}
+    <#this> wf:description "Shopping"@en, "Courses"@fr.`);
+  expect(project.tracker.description).toBe("Shopping");
+  const updated=await store.updateProject(project,b=>{b.description="Market"});
+  expect(updated.tracker.description).toBe("Market");
+  const values=[...node(tracker,updated.dataset).nodes(`${NS.WF}description`)];
+  expect(values.map(v=>v.value).sort()).toEqual(["Courses","Market"]);
+  expect(await serialize(updated.dataset)).toContain('"Market"@en');
+});
+
+it("uses a fallback name at the pod origin", async () => {
+  const doc = "https://example.com/index.ttl";
+  const data = new Store();
+  node(`${doc}#this`, data).setIri(`${NS.WF}stateStore`,"https://example.com/state.ttl");
+  const board = new TaskTracker(`${doc}#this`, data, DataFactory);
+  expect(board.title).toBe("Issues");
 });

@@ -210,3 +210,42 @@ it("links older projects once when an Inbox with folder registrations is reopene
   expect(pod.mutations()).toEqual([]);
   expect(pod.requests.map((r) => r.url)).not.toContain(bread.url);
 });
+
+it("does not add a task to the wrong tracker or rewrite the index on a missing link", async () => {
+  const { pod,store } = await issuesFixture();
+  const inbox = await store.bootstrapInbox();
+  const legacy = new TaskStore({ storage,webId,fetch:pod.fetch,typeIndex:false });
+  const a=await legacy.createTask(inbox,{title:"Legacy",state:"open"},"a");
+  const b=await legacy.createTask(inbox,{title:"Linked elsewhere",state:"open"},"b");
+  const before=pod.files.get(privateIndex);
+  await store.updateTask(b,t=>{t.project=tracker});
+  await store.deleteTask(a);
+  expect(pod.files.get(privateIndex)).toBe(before);
+});
+
+it("opens and edits a linked issue in its own file even without a wf:Task type",async()=>{
+  const {store,pod,project}=await issuesFixture();
+  const container=project.tracker.stateStore as string;
+  const url=`${container}existing.ttl`;
+  const id=`${url}#issue`;
+  pod.seed(url,`@prefix wf:<http://www.w3.org/2005/01/wf/flow#>.
+    @prefix dc:<http://purl.org/dc/elements/1.1/>.
+    <#issue> wf:tracker <${project.tracker.id}>; dc:title "One"@en, "Un"@fr; a wf:Open;
+      wf:attachment <${container}ticket.txt>.
+    <#it> wf:tracker <https://other.example/t#this>; dc:title "Other"; a wf:Open.
+    <#log> wf:tracker <${project.tracker.id}>.
+    <https://other.example/i#it> wf:tracker <${project.tracker.id}>; dc:title "External".`);
+  const item=await store.readTask(url);
+  expect(item.task.id).toBe(id);
+  expect(item.task.title).toBe("One");
+  expect((await store.listTasks(container)).map(t=>t.task.id)).toContain(id);
+  const updated=await store.updateTask(item,t=>{
+    t.title="Two";
+    t.attachments=[`${container}picture.png`];
+  });
+  expect(updated.task.title).toBe("Two");
+  expect(updated.task.attachments).toEqual([`${container}picture.png`]);
+  expect(await serialize(updated.dataset)).toContain('"Un"@fr');
+  const unrelated=node(`${url}#it`,updated.dataset);
+  expect(unrelated.iri(`${NS.WF}tracker`)).toBe("https://other.example/t#this");
+});
