@@ -5,9 +5,14 @@ import Answerable.G1
 # G-7. Stop and withdrawal
 
 > After a stop reaches the gate, no action goes out, except that the agent may still end access it
-> gave itself. That only takes access away, and no other party can cause it by asking. After a
-> mandate is withdrawn, an action with lasting effect fails at the agent's own gate and at any
-> receiver that checks a fresh status.
+> gave itself. That only takes access away, and no other party can cause it by asking. Once a checker has
+> verified a withdrawal, it refuses at once. Before that, an action with lasting effect whose decision
+> begins or resumes after the withdrawal fails at the agent's own gate and at any receiver, where the
+> authority profile asks for a fresh status and the answer reports the withdrawal (ASM-16).
+
+The sentence on a verified withdrawal has no result of its own. In G-1, the mandate that is found in force
+has no accepted status event recording its withdrawal, but it need not be the one the gate noted as the
+basis of the action.
 
 A stop reaches the gate when the gate verifies it. A mandate is withdrawn when somebody signs the
 withdrawal with a key that may, the status key or the key that the mandate verifies with, whether or
@@ -67,7 +72,7 @@ theorem fresh_answer_sees_withdrawal (ord : Ordered run) (a14 : Unforgeable run)
   · exact absurd hw (nw tw qw kw skw)
   · exact Nat.le_trans fresh (Nat.le_trans hm hw)
 
-/-- The second half of G-7 at the agent's own gate, for a whole run. Take a release marked as having
+/-- The last sentence of G-7 at the agent's own gate, for a whole run. Take a release marked as having
 lasting effect, based on a mandate or an approval under it, with a signature over a withdrawal of that
 mandate before it, by a key that may. Before that release there is a proposal of the same action with the
 release's modeled decision ID, and every proposal before the release with that ID is timestamped no later
