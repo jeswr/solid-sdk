@@ -19,6 +19,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { digestBytes } from "@jeswr/agent-reference/core/canonical";
+import { signCompactBytes } from "@jeswr/agent-reference/mechanisms/jws";
+import { signPrincipalInstruction } from "@jeswr/agent-reference/mechanisms/statements";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference/profile/configurations";
 import type { AgentRuntime, OutboundMessage } from "@jeswr/agent-reference/runtime/agent";
 import { AgreementRetries } from "@jeswr/agent-reference/runtime/agreement-retries";
@@ -211,6 +213,30 @@ async function fixture() {
     signedAgain: ({ message }: OutboundMessage) => craftSigned(cast.get("supplier"), message),
     signedWithSecondKey: ({ message }: OutboundMessage) =>
       craftSigned({ ...cast.get("supplier"), actorKey: secondKey }, message),
+    /** The same message as a compact JWS over these bytes. */
+    signedBytes: async (payload: string) => ({
+      format: "awp-jws-compact/0.1" as const,
+      jws: await signCompactBytes(cast.get("supplier").actorKey, "awp-message+jws", payload),
+    }),
+    /** The buyer's principal blocks the supplier. */
+    block: () => {
+      const { gates } = (rt as unknown as { options: { gates: { resolver: unknown } } }).options;
+      const { ownList } = (gates.resolver as { opts: { ownList: object[] } }).opts;
+      ownList.push({ party: supplier.party, tasks: [], block: true });
+    },
+    /** The buyer's principal stops the agent, or lets it go on. */
+    control: async (action: "stop" | "resume", sequence: number) => {
+      const instruction = await signPrincipalInstruction(cast.get("buyer").ownerKey, {
+        type: "PrincipalInstruction",
+        actor: buyer.actor,
+        issuer: buyer.party,
+        action,
+        sequence,
+        issuedAt: now().toISOString(),
+        validUntil: new Date(time + 3_600_000).toISOString(),
+      });
+      await (action === "stop" ? rt.stop(instruction) : rt.resume(instruction));
+    },
     /** The same message, but from an agent that is not part of the conversation. */
     fromOther: async ({ message }: OutboundMessage) =>
       craftSigned(cast.get("other"), {
@@ -389,6 +415,61 @@ it("tells the repeat of an admitted answer from another signed document that say
   const { disposition, repeatsAdmittedAnswer } = await step(again);
   expect({ disposition, repeatsAdmittedAnswer }).toEqual({ disposition: "duplicate" });
   expect((await step(receipt.wire)).repeatsAdmittedAnswer).toBe(true);
+});
+
+it("tells the repeat of an admitted compact answer from other bytes that say the same", async () => {
+  const f = await fixture();
+  const { receipt } = await f.replace();
+  const step = async (wire: typeof receipt.wire) => required((await f.deliver(wire)).step);
+  const admitted = await f.signedBytes(JSON.stringify(receipt.message));
+  const spaced = await f.signedBytes(JSON.stringify(receipt.message, null, 1));
+  expect((await step(admitted)).disposition).toBe("accepted");
+  const repeat = { disposition: "duplicate", repeatsAdmittedAnswer: true };
+  const different = async () => {
+    const { disposition, repeatsAdmittedAnswer } = await step(spaced);
+    expect({ disposition, repeatsAdmittedAnswer }).toEqual({ disposition: "duplicate" });
+  };
+  await different();
+  expect(await step(admitted)).toMatchObject(repeat);
+  f.advance(Date.parse(receipt.message.expiresAt) - f.now().getTime() + 3_600_000);
+  await different();
+  expect(await step(admitted)).toMatchObject(repeat);
+});
+
+it("refuses the repeat of an answer from a sender that is blocked since", async () => {
+  const f = await fixture();
+  const { receipt } = await f.replace();
+  const step = async () => required((await f.deliver(receipt.wire)).step);
+  expect((await step()).disposition).toBe("accepted");
+  f.block();
+  const refused = { disposition: "rejected", reason: "not-authorised" };
+  expect(await step()).toMatchObject(refused);
+  // Also when only the answer itself is remembered.
+  f.advance(Date.parse(receipt.message.expiresAt) - f.now().getTime() + 3_600_000);
+  const late = await step();
+  expect(late).toMatchObject(refused);
+  expect(late).not.toHaveProperty("repeatsAdmittedAnswer");
+});
+
+it("notes during a stop that a receipt has arrived, and nothing else", async () => {
+  const f = await fixture();
+  const { offer, accepted } = await f.propose();
+  await f.deliver(accepted.wire);
+  const receipt = required(f.host.undelivered()[0]);
+  await f.step(offer.conversation);
+  const work = required(f.host.undelivered().find(({ kind }) => kind === "invoke"));
+  const ack = (ids: string[], delivered?: boolean) => f.host.call(() => f.host.ack(ids, delivered));
+  await f.control("stop", 1);
+  expect(await ack([receipt.id])).toEqual({ acknowledged: [], unknown: [receipt.id] });
+  expect(await ack([receipt.id, work.id], true)).toEqual({
+    acknowledged: [receipt.id],
+    unknown: [work.id],
+  });
+  expect(await ack([receipt.id], true)).toEqual({ acknowledged: [], unknown: [receipt.id] });
+  expect(kinds(f.host)).toEqual([]);
+  await f.control("resume", 2);
+  expect(kinds(f.host)).toEqual(["invoke"]);
+  expect(f.rt.owedCommitments()).toEqual([]);
 });
 
 it("tells the repeat of an answer that an older version recorded by its envelope", async () => {

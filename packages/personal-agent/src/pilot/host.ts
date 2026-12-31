@@ -520,6 +520,10 @@ export class AgentHost {
   ): Promise<{ acknowledged: string[]; unknown: string[]; waiting?: string[] }> {
     const { rt, retries } = this.agent;
     const pending = new Map(this.undelivered().map((m) => [m.id, m]));
+    // The principal's stop sends nothing. That a receipt arrived is still noted.
+    if (delivered)
+      for (const m of rt.owedCommitments())
+        if (m.kind === "receipt" && !pending.has(m.id)) pending.set(m.id, m);
     const waits = waitsForReceipt(rt);
     const known: string[] = [];
     const waiting: string[] = [];
