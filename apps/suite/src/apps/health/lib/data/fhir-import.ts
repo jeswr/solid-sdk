@@ -2,16 +2,10 @@
 import { mapConcurrent } from "@/lib/parallel";
 import { fingerprint } from "../browser/chunks";
 import { localZone } from "../diary-time";
-import type {
-  FhirResource,
-  MedicationStatementResource,
-  ObservationInput,
-  ObservationResource,
-} from "../fhir";
+import type { FhirResource, ObservationInput, ObservationResource } from "../fhir";
 import { readHealthBackup } from "../fhir/check";
 import { METRIC_CODES } from "../fhir/codes";
-import { FHIR_DAYS, readTiming } from "../fhir/timing";
-import { validateSchedule } from "../medication";
+import { readTiming } from "../fhir/timing";
 import {
   addMeasurement,
   type HealthDocument,
@@ -24,8 +18,9 @@ import {
 import { pause } from "../pause";
 import { type AllergyDraft, currentAllergies, loadAllergies, saveAllergy } from "./allergies";
 import { allergyDraft, allergyExportId, allergySource } from "./allergy-file";
-import { SIMPLE, schedule, toFhirRecords } from "./export";
+import { SIMPLE, toFhirRecords } from "./export";
 import { byKnownMonth, MOST_IN_A_MONTH } from "./import";
+import { medicineDraft } from "./medicine-file";
 import { changeShard, type HealthStore } from "./metrics";
 import {
   type ClinicalKind,
@@ -33,7 +28,6 @@ import {
   loadRecords,
   type RecordDraft,
   saveRecord,
-  scheduleFor,
 } from "./records";
 
 interface Reading {
@@ -148,81 +142,6 @@ function reading(resource: ObservationResource, counts: Map<string, number>): Re
   };
 }
 
-/** Only the schedule suffix Health writes is reversible. Never infer a schedule from clinical text. */
-function medicine(resource: MedicationStatementResource, draft: RecordDraft): boolean {
-  const text = resource.dosage[0].text;
-  if (text.length > 4096) return false;
-  const repeatData = resource.dosage[0].timing?.repeat;
-  if (repeatData) {
-    const { boundsPeriod, period, periodUnit, dayOfWeek, timeOfDay } = repeatData;
-    draft.date = boundsPeriod?.start ?? draft.date;
-    draft.endDate = boundsPeriod?.end ?? resource.effectivePeriod.end;
-    draft.times = timeOfDay.map((t) => t.slice(0, 5)).sort();
-    if (dayOfWeek) {
-      draft.frequency = "weekdays";
-      draft.weekdays = dayOfWeek.map((d) => FHIR_DAYS.indexOf(d) + 1);
-    } else if (periodUnit === "mo") draft.frequency = "monthly";
-    else if (period === 1) draft.frequency = periodUnit === "wk" ? "weekly" : "daily";
-    else {
-      draft.frequency = periodUnit === "wk" ? "weeks" : "days";
-      draft.interval = period;
-    }
-    const zone = /\(([^()]+)\)$/.exec(text)?.[1];
-    if (zone) {
-      // A one-day or one-week interval shares FHIR timing with the daily and
-      // weekly presets. Keep the original choice only for our exact readback.
-      if (period === 1 && periodUnit !== "mo") {
-        const rule = {
-          frequency: periodUnit === "wk" ? ("weeks" as const) : ("days" as const),
-          interval: 1,
-        };
-        const intervalLabel = schedule({ ...draft, ...rule, timeZone: zone });
-        if (text === intervalLabel || text.endsWith(`, ${intervalLabel}`))
-          Object.assign(draft, rule);
-      }
-      const label = schedule({ ...draft, timeZone: zone });
-      if (text === label || text.endsWith(`, ${label}`)) {
-        draft.timeZone = zone;
-        draft.dose = text.slice(0, Math.max(0, text.length - label.length - 2));
-      } else draft.dose = text;
-    } else draft.dose = text;
-    try {
-      validateSchedule(scheduleFor(resource.id, draft));
-      new Intl.DateTimeFormat("en", { timeZone: draft.timeZone });
-      return (
-        draft.date >= resource.effectivePeriod.start &&
-        (!resource.effectivePeriod.end ||
-          (!!draft.endDate && draft.endDate <= resource.effectivePeriod.end))
-      );
-    } catch {
-      return false;
-    }
-  }
-  if (text.endsWith(", Schedule in words only")) {
-    draft.frequency = "other";
-    draft.dose = text.slice(0, -", Schedule in words only".length);
-    draft.endDate = resource.effectivePeriod.end;
-    return true;
-  }
-  const match = /(?:^|, )(?:As needed|(Daily|Weekly) at ([\d:, and]+) \(([^()]+)\))$/.exec(text);
-  if (!match) return false;
-  const [, repeat, times, zone] = match;
-  draft.dose = text.slice(0, match.index);
-  draft.endDate = resource.effectivePeriod.end;
-  if (repeat && times && zone) {
-    draft.frequency = repeat === "Daily" ? "daily" : "weekly";
-    draft.timeZone = zone;
-    draft.times = times.split(/, | and /);
-  }
-  try {
-    validateSchedule(scheduleFor(resource.id, draft));
-    new Intl.DateTimeFormat("en", { timeZone: draft.timeZone });
-    return [draft.dose, schedule(draft)].filter(Boolean).join(", ") === text;
-  } catch {
-    return false;
-  }
-}
-
 type Clinical = Exclude<
   FhirResource,
   { resourceType: "Observation" | "MedicationAdministration" | "AllergyIntolerance" }
@@ -248,19 +167,8 @@ function record(
       kind: "immunisations",
       draft: draftFor(resource.vaccineCode.text, resource.occurrenceDateTime),
     };
-  const draft = draftFor(resource.medicationCodeableConcept.text, resource.effectivePeriod.start);
-  if (!unsupportedTiming && medicine(resource, draft)) return { kind: "medications", draft };
-  if (unsupportedTiming || resource.dosage[0].timing)
-    return {
-      kind: "medications",
-      draft: {
-        ...draftFor(resource.medicationCodeableConcept.text, resource.effectivePeriod.start),
-        endDate: resource.effectivePeriod.end,
-        frequency: "other",
-        dose: resource.dosage[0].text,
-      },
-    };
-  return undefined;
+  const draft = medicineDraft(resource, timeZone, unsupportedTiming);
+  return draft ? { kind: "medications", draft } : undefined;
 }
 
 const recordKey = ({ date, name }: Pick<RecordDraft, "date" | "name">) =>
@@ -308,7 +216,7 @@ export function previewHealthFile(json: string): HealthFile {
       const dose = r?.dosage?.[0];
       if (r?.resourceType === "MedicationStatement" && dose?.timing !== undefined) {
         try {
-          readTiming(dose.timing);
+          readTiming(dose.timing, true);
         } catch {
           unsupported.add(r.id);
           delete dose.timing;

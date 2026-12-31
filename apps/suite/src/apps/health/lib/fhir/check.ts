@@ -235,7 +235,9 @@ function checkedBundle(input: unknown, restoring: boolean): FhirBundle {
         dosage: [
           {
             text: dosage.text,
-            ...(dosage.timing !== undefined ? { timing: readTiming(dosage.timing) } : {}),
+            ...(dosage.timing !== undefined
+              ? { timing: readTiming(dosage.timing, restoring) }
+              : {}),
           },
         ],
       };
