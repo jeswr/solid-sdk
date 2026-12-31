@@ -41,7 +41,7 @@ it("preserves RDF policy parties, constraints and duty actions", () => {
           {
             leftOperand: "dateTime",
             operator: "gteq",
-            rightOperand: "2026-10-26",
+            rightOperand: "2026-10-26T00:00:00Z",
             datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
           },
           { leftOperand: "count", operator: "isAnyOf", rightOperand: [1, 2] },

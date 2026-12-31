@@ -70,9 +70,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:1f95c32ce0e2b9284a27a3f00b818e804555fe0ab59f76b509065fcd5b4b3ab2"
+    "statement": "sha-256:8e6c1b64b95233194f4ad4f64bdd541edc1e30dce970cabfdbb266d80aa19a09"
   },
   "standIns": [
     {
@@ -242,7 +242,7 @@
       "caption": "The tenant's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f8b3ecd7c2a299ed36e6cbe03316c7be905507fab80c71eac078361ebdc50e87"
+        "sha-256:93ec3ef31d8936d4efa2abc13c3cdd768a87c2842750bbb0e51b1326b4ee0872"
       ]
     },
     {
@@ -666,7 +666,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:875bfab31142657682948da9e6dc763ae6a19fc0f74aafcce8233d6c9e403694"
+        "sha-256:a08fa47a984b383eeefc6ab97063afe3840f8238bca899f397c0f2c10e7e9de6"
       ]
     },
     {
@@ -1269,7 +1269,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ca1cbb458342ef7d1d0281eb2966865a1b336521833a0c095b8d607fadffc086"
+        "sha-256:d16a594db66fb03f504813d7c37394935b303c25a8e5fda2f0a79f5c475317de"
       ]
     },
     {
@@ -1711,7 +1711,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:11b1f1d8d7aa9642ea61263911f55091f71e05faefcf22122065ed491fdc70e4"
+        "sha-256:05ac36a84b9c0978d86e067dde3f41928b74b67894f86136686dbf97bb6da720"
       ]
     },
     {
@@ -2314,7 +2314,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:93d2dea662b3fbafd7799d1d7d94c6413d210812425706316d983956dcccbade"
+        "sha-256:79c34ae8a8e3e09d3c450699e709fe386670125b8cd20292e6db5420a6154d66"
       ]
     },
     {
@@ -2861,7 +2861,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ff00c39f8561d0d82c1cd83eb2f75a1fa01d2a3fe03bb400da91f0730f9804ed"
+        "sha-256:3931f09cbd371a076d9529643f945aef6d38dd9bb60c608921d8943f22625136"
       ]
     },
     {
@@ -2878,7 +2878,7 @@
       },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The tenant for Repair request?\nThank you for the report. An inspector will visit on Tuesday 17 November at 10:00."
+        "text": "May I send this exact text to The tenant for Repair request?\n\nProposed text:\n> Thank you for the report. An inspector will visit on Tuesday 17 November at 10:00.\n\nIt goes with text/plain (urn:awp:engine-repair-reply-answer-declined:receiver-agent:0001). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:80ec895788b9aa3a96f6b06e037658177689679d27c33c2bf5feeeb732202586."
     },
@@ -2918,7 +2918,7 @@
       "caption": "The landlord declined; the action is stopped.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4728b82a02a86752cf685e9eba6400000806c51ac0b3bc63f8f9d939d9ff04ac"
+        "sha-256:79ccac453a80e0065708f5568d29b7a9b4204aafcb7fc2f5efe6ba27a839f39f"
       ]
     }
   ],

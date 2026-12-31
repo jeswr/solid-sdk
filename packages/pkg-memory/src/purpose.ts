@@ -1,6 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { evaluate, type OdrlConstraint, type OdrlPolicy, OPERATOR_IRI } from "@jeswr/solid-odrl";
+import {
+  classifyPolicyTimes,
+  couldApply,
+  evaluate,
+  type OdrlConstraint,
+  type OdrlPolicy,
+  OPERATOR_IRI,
+  policyInstantMilliseconds,
+} from "@jeswr/solid-odrl";
 import { SPECIAL_CATEGORIES } from "./categories.js";
 import type { Nanopublication } from "./model.js";
 import { dateTime, iri, NS } from "./rdf.js";
@@ -41,22 +49,23 @@ function evaluableConstraint(constraint: OdrlConstraint): boolean {
   return rights.every((value) => {
     if (typeof value !== "string" || value.length === 0) return false;
     if (leftOperand === "purpose") return true;
-    // The delegated evaluator uses Date.parse and compares milliseconds only.
-    // Deny unsupported precision before it can erase a prohibition's boundary.
+    // The memory policy profile allows only millisecond precision.
     if (/\.\d{4}/.test(value)) return false;
     try {
       dateTime(value);
-      return Number.isFinite(Date.parse(value));
+      return Number.isFinite(policyInstantMilliseconds(value));
     } catch {
       return false;
     }
   });
 }
 
-function evaluablePolicy(policy: OdrlPolicy): boolean {
+function evaluablePolicy(
+  policy: OdrlPolicy & Required<Pick<OdrlPolicy, "permissions" | "prohibitions">>,
+): boolean {
   // The core evaluator cannot interpret profiles or verify delegation authority.
   if (policy.profile !== undefined || policy.delegatedUnder !== undefined) return false;
-  const rules = [...(policy.permissions ?? []), ...(policy.prohibitions ?? [])];
+  const rules = [...policy.permissions, ...policy.prohibitions];
   const duties = [...(policy.obligations ?? []), ...rules.flatMap((rule) => rule.duties ?? [])];
   return [...rules, ...duties].every((rule) => (rule.constraints ?? []).every(evaluableConstraint));
 }
@@ -72,20 +81,27 @@ export function purposeFilter(
     const now = new Date();
     return (
       fact.categories.length > 0 &&
-      evaluablePolicy(policy) &&
-      fact.categories.every(
-        (category) =>
-          evaluate(
-            policy,
-            {
-              agent: clientId,
-              action: "read",
-              target: categoryIri(category),
-              attributes: { purpose: MEMORY_PURPOSES[purpose] },
-            },
-            { requireDuties: true, now },
-          ).decision === "permit",
-      )
+      fact.categories.every((category) => {
+        const request = {
+          agent: clientId,
+          action: "read",
+          target: categoryIri(category),
+          attributes: { purpose: MEMORY_PURPOSES[purpose] },
+        } as const;
+        const times = classifyPolicyTimes(policy, (rule, side) =>
+          couldApply(rule, policy, request, side, { now }),
+        );
+        if (times.blockedDuty || times.blockedProhibition) return false;
+        const readable = {
+          ...policy,
+          permissions: times.permissions,
+          prohibitions: times.prohibitions,
+        };
+        return (
+          evaluablePolicy(readable) &&
+          evaluate(readable, request, { requireDuties: true, now }).decision === "permit"
+        );
+      })
     );
   };
 }

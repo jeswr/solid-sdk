@@ -86,6 +86,7 @@
     "@jeswr/rdf-engine",
     "@jeswr/storage-conformance",
     "@jeswr/concord-models",
+    "@jeswr/answerable-spec",
     "@jeswr/pkg-memory",
     "@jeswr/pkg-health",
     "@jeswr/mcp-oauth",
@@ -139,7 +140,13 @@
     "@jeswr/solid-mail",
     "@jeswr/solid-photos",
     "@jeswr/pod-media-store",
-    "@jeswr/site-model"
+    "@jeswr/site-model",
+    "@jeswr/site-executor",
+    "@jeswr/test-shop",
+    "@jeswr/site-profiler",
+    "@jeswr/agent-vault",
+    "@jeswr/agent-browser",
+    "@jeswr/webarena-bench"
   ],
   "applications": [
     {

@@ -21,7 +21,7 @@ the functions that move between them:
 | `readSiteModel(input, { baseIRI?, format? })` | Turtle (or quads) to a `SiteModel`. |
 | `writeSiteModel(model)` | `SiteModel` to Turtle via `n3.Writer`: stable order, prefixes, inline lists. |
 | `parseActionRequest(input, { format?, baseIRI? })` | A planner's RDF action to an `ActionRequest`. |
-| `renderCatalogue(model)` | The compact action listing a planner sees. |
+| `renderCatalogue(model)` | The compact action listing a planner sees. Labels and options stand inside `untrusted(...)`. |
 | `validateSiteModel(model)` | Structural problems SHACL cannot express. |
 | `canonicalSiteModel(model)` | The normalised form `readSiteModel` returns. |
 
@@ -143,9 +143,9 @@ import { parseActionRequest, readSiteModel, renderCatalogue, validateSiteModel }
 const model = readSiteModel(readFileSync("shop.ttl", "utf8"));
 validateSiteModel(model); // []
 renderCatalogue(model);
-// buy  BuyAction  payment  inputs: object/sku(schema:Product, required)  "Buy a product"
-// add-to-cart  AddToCartAction  reversible-write  inputs: object/sku(xsd:string, required)  "Add to cart"
-// checkout  PayAction  payment  inputs: none  "Place order"
+// buy  BuyAction  payment  inputs: object/sku(schema:Product, required)  untrusted("Buy a product")
+// add-to-cart  AddToCartAction  reversible-write  inputs: object/sku(xsd:string, required)  untrusted("Add to cart")
+// checkout  PayAction  payment  inputs: none  untrusted("Place order")
 
 const request = parseActionRequest(`
   @prefix schema: <http://schema.org/> .

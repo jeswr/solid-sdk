@@ -20,6 +20,7 @@ import {
 } from "../src/reference/main-fixtures.js";
 import { Cast, craftSigned, newIssuer, signClaim } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { TraceRecorder } from "../src/trace/recorder.js";
 import { required } from "./helpers/runtime-controls.js";
 
 const recordPolicy = { period: "P30D" };
@@ -44,6 +45,7 @@ async function challenged(
     claimTypes: ["identity.approval"],
     subjects: "any",
   });
+  const trace = new TraceRecorder();
   const gates = {
     ...MORTGAGE_CONTENT,
     vocabulary: {
@@ -54,7 +56,7 @@ async function challenged(
   };
   const requester = new BalanceRequestHandler();
   const { runtime, ledger } = await cast.runtime(SAM.name, [requester], [], undefined, {
-    gates,
+    gates: { ...gates, sink: trace.sink(SAM.name) },
     recordPolicy: policy,
   });
   const { runtime: bank } = await cast.runtime(
@@ -115,6 +117,10 @@ async function challenged(
     await bus.run();
     expect(bus.trace.map(({ kind }) => kind)).toEqual(["invoke", "challenge"]);
   }
+  const received = required(bank.conversation(conversation));
+  expect(received.history.map((row) => row.kind)).toEqual(["challenge"]);
+  expect(received.invocation).toBeUndefined();
+  expect(received.requests).toBeUndefined();
   const pending = required((await runtime.retryChallenge(conversation)).pendingApproval);
   const challenge = required(runtime.conversation(conversation)?.challenge);
   const expiresAt = challenge.expiresAt;
@@ -160,11 +166,13 @@ async function challenged(
     });
   return {
     runtime,
+    trace,
     ledger,
     conversation,
     actionDigest: pending.actionDigest,
     statement,
     attest,
+    mandate: owner.mandateJws,
     approval,
     shortApproval,
     expiresAt,
@@ -219,6 +227,14 @@ it.each(
     );
     expect(rows.filter((r) => r.type === "question-dropped")).toHaveLength(policy ? 1 : 0);
     const refusals = rows.filter(({ type }) => type === "approval-refused");
+    if (path !== "retry") {
+      const shown = f.trace
+        .events()
+        .filter((e) => e.part === "principal" && e.kind === "record" && e.outcome === "refuse");
+      expect(shown).toEqual([
+        expect.objectContaining({ reason: "expired", actionDigest: f.actionDigest }),
+      ]);
+    }
     expect(refusals).toEqual([
       expect.objectContaining({
         reason: "expired",
@@ -335,6 +351,17 @@ it("permits the exact admitted face attestation with the caller's approval", asy
   expect(
     (await f.runtime.submitApproval(await f.approval(), { evidence: [evidence] })).outbound,
   ).toHaveLength(1);
+});
+
+it("carries a face attestation and supporting evidence supplied with the answer", async () => {
+  const f = await challenged();
+  const evidence = [
+    await f.attest(),
+    { role: "authorisation" as const, format: "jws-compact", value: f.mandate },
+  ];
+  const result = await f.runtime.submitApproval(await f.approval(), { evidence });
+  expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "invoke" }] });
+  expect(result.outbound[0]?.message.evidence?.slice(-2)).toEqual(evidence);
 });
 
 it("refuses a copy of the admitted attestation with another signature (sst-ans.84)", async () => {

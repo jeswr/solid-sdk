@@ -3,11 +3,14 @@
 /** Which mandate a later message rests on, and withdrawals that a peer's principal hands over. */
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
-import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
+import { actionDigest, type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime, AgentRuntimeOptions } from "../src/runtime/agent.js";
 import type { MandateStatusGate } from "../src/runtime/mandate-status-gate.js";
+import { craftSigned } from "../src/scenarios/common.js";
 import { APPLY, ASK, statusFixture, type Who } from "./helpers/mandate-status.js";
 import { required } from "./helpers/runtime-controls.js";
 
@@ -74,6 +77,64 @@ const keptBy = (r: AgentRuntime, conversation: string) => {
 
 describe("another mandate shown later in a conversation", () => {
   it.each([
+    ["withdrawn", "refuse", "refused"],
+    ["unreachable", "indeterminate", "indeterminate"],
+  ] as const)("answers an acceptance with %s status without forming an agreement", async (status, reply, phase) => {
+    const f = await statusFixture();
+    const [sam, bank] = [await f.make("sam"), await f.make("bank")];
+    const proposed = f.first(await f.propose(sam));
+    const accepted = await bank.receive(proposed.wire);
+    f.places.bank = () =>
+      status === "withdrawn" ? f.answer("bank", { withdrawn: true }) : Promise.resolve(undefined);
+    const r = await sam.receive(f.first(accepted).wire);
+    expect([kinds(r), r.phase]).toEqual([[reply], phase]);
+    expect(sam.agreements()).toEqual([]);
+    expect(sam.conversation(required(accepted.conversation))?.agreement).toBeUndefined();
+  });
+
+  it("checks the recorded scope before asking for status after a restart", async () => {
+    const f = await statusFixture();
+    const limited = await second(f, "sam", [APPLY.id]);
+    const sam = await f.make("sam", { representationJws: limited.rep });
+    const bank = await f.make("bank");
+    answerFor(f, "sam", limited.digest, []);
+    const accepted = await bank.receive(f.first(await f.propose(sam)).wire);
+    await sam.receive(f.first(accepted).wire);
+    const conversation = required(accepted.conversation);
+    const sender = await f.make("sam", { representationJws: undefined });
+    const asked = await askUnder(sender, conversation);
+    bank.close();
+    const reopened = await f.make("bank");
+    const before = f.asked.bank.length;
+    const r = await reopened.receive(f.first(asked).wire);
+    expect([kinds(r), r.reason]).toEqual([["refuse"], "representation-out-of-scope"]);
+    expect(f.asked.bank.slice(before)).toEqual([]);
+    expect(f.seen).toEqual(["proposal"]);
+  });
+
+  it("asks about the latest accepted presentation, even if the saved copy is older", async () => {
+    const f = await statusFixture();
+    const { bank, conversation } = await agreed(f);
+    const next = await second(f, "sam", [APPLY.id, ASK.id]);
+    answerFor(f, "sam", next.digest, []);
+    const sam = await f.make("sam", { representationJws: next.rep });
+    const key = `_peerMandate:${conversation}`;
+    const original = structuredClone(domainOf(bank)[key]);
+    expect(kinds(await bank.receive(f.first(await askUnder(sam, conversation)).wire))).toEqual([
+      "deliver",
+    ]);
+    domainOf(bank)[key] = original;
+    const sender = await f.make("sam", { representationJws: undefined });
+    const asked = await askUnder(sender, conversation);
+    answerFor(f, "sam", next.digest, ["second"]);
+    const before = f.asked.bank.length;
+    const r = await bank.receive(f.first(asked).wire);
+    expect([kinds(r), r.reason]).toEqual([["refuse"], "mandate-withdrawn"]);
+    expect(f.asked.bank.slice(before)).toEqual(["https://sam.example/second"]);
+    expect(f.verdicts("bank", "authority").at(-1)).toBe("fail: mandate-withdrawn");
+  });
+
+  it.each([
     ["neither the request nor the agreement", [NOTICE]],
     ["the request and not the agreement", [ASK.id]],
     ["the agreement and not the request", [APPLY.id]],
@@ -90,7 +151,7 @@ describe("another mandate shown later in a conversation", () => {
       if (!askNeedsRepresentation)
         expect([kinds(r), r.reason]).toEqual([["refuse"], "mandate-withdrawn"]);
       // An operation that needs the statement itself does nothing without one that covers it.
-      else expect([kinds(r), r.disposition]).toEqual([[], "rejected"]);
+      else expect([kinds(r), r.phase]).toEqual([["refuse"], "refused"]);
       expect(f.seen).toEqual(["proposal"]);
       // Nor is it kept, so the bank's own later messages rest on the withdrawn one too.
       expect(keptBy(bank, conversation)).toBe(digestOf(f.mandates.sam.mandate));
@@ -207,6 +268,83 @@ it("a mandate is not taken for a message in a conversation that no key signed", 
     expect(await inbound.assessRepresentation(f.mandates.sam.rep, expected)).toMatchObject({
       outcome,
     });
+});
+
+describe("a receipt under a mandate accepted earlier", () => {
+  const receipt = async (f: F, conversation: string, agreement: string, n: number, rep?: string) =>
+    craftSigned(f.cast.get("sam"), {
+      id: `urn:msg:receipt:${n}`,
+      conversation,
+      profile: PILOT_PROFILE,
+      configuration: CONFIG_ED25519,
+      kind: "receipt",
+      from: { actor: f.people.sam.actor, onBehalfOf: f.people.sam.party },
+      to: { actor: f.people.bank.actor, party: f.people.bank.party },
+      createdAt: f.now().toISOString(),
+      expiresAt: new Date(f.now().getTime() + 60_000).toISOString(),
+      body: { ref: agreement, activity: agreement, outcome: "completed", final: false },
+      ...(rep ? { evidence: [{ role: "representation", format: "jws-compact", value: rep }] } : {}),
+    });
+
+  it.each([
+    false,
+    true,
+  ])("rests on the last saved answer and asks nobody (restarted: %s)", async (restarts) => {
+    const f = await statusFixture();
+    const { bank, conversation } = await agreed(f);
+    const agreement = required(bank.agreements()[0]).id;
+    f.advance(1);
+    const asked = f.asked.bank.length;
+    // The place now says withdrawn. Nobody is asked, so the saved answer still decides.
+    f.places.sam = () => f.answer("sam", { withdrawn: true });
+    expect(await bank.receive(await receipt(f, conversation, agreement, 1))).toMatchObject({
+      admitted: true,
+    });
+    expect(f.asked.bank).toHaveLength(asked);
+    // A new statement with the same mandate shows no other mandate (AU-7).
+    const again = await signStatement(f.cast.get("sam").ownerKey, TYP.representation, {
+      ...payload(f.mandates.sam.rep),
+      id: "urn:representation:again-sam",
+    });
+    expect(await bank.receive(await receipt(f, conversation, agreement, 6, again))).toMatchObject({
+      admitted: true,
+    });
+    expect(f.asked.bank).toHaveLength(asked);
+    // Nobody was asked, so the trace does not say that the mandate is in force.
+    for (const { caption } of f.trace
+      .events()
+      .filter((e) => e.check === "authority")
+      .slice(-2))
+      expect(caption).not.toContain("in force");
+    // The principal hands the withdrawal over, so it is saved.
+    expect(await bank.submitMandateWithdrawal(await f.answer("sam", { withdrawn: true }))).toBe(
+      true,
+    );
+    const receiver = restarts ? await f.make("bank") : bank;
+    const before = structuredClone(receiver.conversation(conversation));
+    // The mandate shown again is the same one, so it changes nothing.
+    for (const [n, rep] of [
+      [2, undefined],
+      [3, f.mandates.sam.rep],
+      [7, again],
+    ] as const) {
+      const refused = await receiver.receive(await receipt(f, conversation, agreement, n, rep));
+      expect(refused.reason).toBe("mandate-withdrawn");
+      expect(refused.outbound).toEqual([]);
+      expect(f.verdicts("bank", "authority").at(-1)).toBe("fail: mandate-withdrawn");
+    }
+    expect(f.asked.bank).toHaveLength(asked);
+    expect(receiver.conversation(conversation)).toEqual(before);
+    expect(receiver.agreements().map(({ id }) => id)).toEqual([agreement]);
+    // Another mandate from the same principal takes its place.
+    const next = await second(f, "sam", [APPLY.id]);
+    answerFor(f, "sam", next.digest, ["first"]);
+    const counted = await receiver.receive(await receipt(f, conversation, agreement, 4, next.rep));
+    expect(counted, counted.reason).toMatchObject({ admitted: true });
+    expect(await receiver.receive(await receipt(f, conversation, agreement, 5))).toMatchObject({
+      admitted: true,
+    });
+  });
 });
 
 describe("answering what a peer proposed", () => {
@@ -692,4 +830,95 @@ describe("one slow place", () => {
     expect(await bank.checkedOutbound()).toHaveLength(20);
     for (const wire of wires) expect(kinds(await bank.receive(wire))).toEqual(["accept"]);
   });
+});
+
+it.each([
+  ["public", undefined],
+  ["represented", "lookup-failed"],
+] as const)("a %s request that names nobody after a describe for a principal", async (kind, reason) => {
+  const f = await statusFixture({ publicAsk: true });
+  const bank = await f.make("bank");
+  const { actor, party } = f.people.sam;
+  const send = async (n: number, message: object) =>
+    bank.receive(
+      await craftSigned(f.cast.get("sam"), {
+        id: `urn:msg:nobody:${n}`,
+        conversation: "urn:conversation:nobody",
+        profile: PILOT_PROFILE,
+        configuration: CONFIG_ED25519,
+        from: { actor },
+        to: { actor: f.people.bank.actor, party: f.people.bank.party },
+        createdAt: f.now().toISOString(),
+        expiresAt: new Date(f.now().getTime() + 60_000).toISOString(),
+        ...message,
+      }),
+    );
+  const described = await send(1, {
+    kind: "describe",
+    from: { actor, onBehalfOf: party },
+    body: {},
+  });
+  expect(described.disposition).toBe("accepted");
+  const result = await send(2, {
+    kind: "invoke",
+    body: { operation: ASK, input: {}, basis: { kind } },
+  });
+  expect(result.reason).toBe(reason);
+  // The bank asks for its own mandate before it answers, and never for Sam's.
+  expect(f.asked.bank).not.toContainEqual(expect.stringContaining("sam"));
+});
+
+it.each([
+  ["nobody", false, undefined],
+  ["a principal", true, "lookup-failed"],
+  ["nobody, in a state that doesn't say so", false, "lookup-failed"],
+] as const)("acts after a public request that named %s before the checks began", async (named, principal, reason) => {
+  const f = await statusFixture({ publicAsk: true });
+  const { actor, party } = f.people.sam;
+  const sign = (n: number, message: object) =>
+    craftSigned(f.cast.get("sam"), {
+      id: `urn:msg:earlier:${n}`,
+      conversation: "urn:conversation:earlier",
+      profile: PILOT_PROFILE,
+      configuration: CONFIG_ED25519,
+      from: { actor },
+      to: { actor: f.people.bank.actor, party: f.people.bank.party },
+      createdAt: f.now().toISOString(),
+      expiresAt: new Date(f.now().getTime() + 60_000).toISOString(),
+      ...message,
+    });
+  const bank = await f.make("bank", OLD);
+  await bank.receive(
+    await sign(1, { kind: "describe", from: { actor, onBehalfOf: party }, body: {} }),
+  );
+  const request = await sign(2, {
+    kind: "invoke",
+    ...(principal && { from: { actor, onBehalfOf: party } }),
+    body: { operation: ASK, input: {}, basis: { kind: "public" } },
+  });
+  expect((await bank.receive(request)).outbound).toHaveLength(1);
+  bank.close();
+  if (named.includes("state")) {
+    const { store } = f.agents.bank;
+    const state = structuredClone(store.load());
+    for (const { requests } of Object.values(state.conversations))
+      for (const saved of Object.values(requests ?? {})) delete (saved as { named?: false }).named;
+    store.save(state);
+  }
+  const checked = await f.make("bank");
+  const { statusAnswers } = checked as unknown as { statusAnswers: MandateStatusGate };
+  statusAnswers.beginTurn();
+  const conversation = "urn:conversation:earlier";
+  const action = {
+    action: "use",
+    operation: ASK.id,
+    target: ASK.id,
+    recipient: party,
+    conversation,
+    parameters: {},
+  } as const;
+  await statusAnswers.readAction(action, conversation);
+  expect(statusAnswers.refusal(actionDigest(action))).toEqual(
+    reason && expect.objectContaining({ reason, party }),
+  );
 });

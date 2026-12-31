@@ -100,6 +100,7 @@ async function provision() {
       join(root, `${r.name}.card.json`),
       `--party-kid=${String(init.partyKid)}`,
       `--actor-kid=${String(init.actorKid)}`,
+      "--default-lifetime-days=365",
       ...common,
     ]);
     await cli([

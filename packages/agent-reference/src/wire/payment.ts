@@ -110,6 +110,7 @@ import { PaymentAgreementNode, PaymentOfferNode } from "../model/payment.js";
 import { alternativeWireId } from "../profile/configurations.js";
 import { type AgreementCredentialProtocol, agreementMessageNode } from "./agreement-credential.js";
 import { verifyCompact } from "./jws-compact.js";
+import type { LocalConfigurations } from "./message-packet.js";
 import { verifyRecordedMessage } from "./recorded-message.js";
 /** Independently check both carried message proofs and the acceptance's mandate/approval. */
 export async function verifyPaymentProofs(
@@ -119,12 +120,13 @@ export async function verifyPaymentProofs(
   credentialProtocol?: AgreementCredentialProtocol,
   requireCredential = false,
   schema: typeof mandateSchema | typeof statusMandateSchema = mandateSchema,
+  local?: LocalConfigurations,
 ): Promise<boolean> {
   const agreement = facts.heldAgreement;
   if (!agreement?.offerProof || !agreement.acceptanceProof) return false;
   const [offered, accepted] = await Promise.all(
     [agreement.offerProof, agreement.acceptanceProof].map((proof) =>
-      verifyRecordedMessage(proof, trust, now),
+      verifyRecordedMessage(proof, trust, now, undefined, local),
     ),
   );
   if (
@@ -161,6 +163,7 @@ export async function verifyPaymentProofs(
     offer.from.onBehalfOf !== facts.payee ||
     acceptance.from.onBehalfOf !== facts.payer ||
     offer.to?.actor !== acceptance.from.actor ||
+    (offer.to.party !== undefined && offer.to.party !== acceptance.from.onBehalfOf) ||
     acceptance.to?.actor !== offer.from.actor ||
     acceptance.body.proposal !== offer.id ||
     acceptance.body.termsDigest !== offer.body.termsDigest ||
@@ -183,7 +186,7 @@ export async function verifyPaymentProofs(
   };
   let offerNode: PaymentOfferNode;
   try {
-    offerNode = await readPaymentOffer(offer.body.terms);
+    offerNode = await readPaymentOffer(offer.body.terms, acceptance.from.onBehalfOf);
   } catch {
     return false;
   }
@@ -345,6 +348,7 @@ export async function withPaymentOffer(
 }
 export async function readPaymentOffer(
   terms: import("../core/types.js").JsonObject,
+  payer?: string,
 ): Promise<PaymentOfferNode> {
   const parsed = await readDocument(JSON.stringify(terms.payment), "application/ld+json");
   if (!parsed.ok) throw new TypeError("The signed RDF offer is invalid");
@@ -360,6 +364,9 @@ export async function readPaymentOffer(
     offer.duty?.constraint?.currency !== due.currency ||
     offer.duty?.payee !== due.payee ||
     offer.service !== terms.service ||
+    // The document may leave these out, but it cannot say something else than what is around it.
+    (offer.purpose !== undefined && offer.purpose !== terms.purpose) ||
+    (offer.payer !== undefined && payer !== undefined && offer.payer !== payer) ||
     offer.validUntil !== terms.validUntil ||
     offer.validFrom !== terms.validFrom ||
     offer.instalment !== (due.instalment ?? 1)

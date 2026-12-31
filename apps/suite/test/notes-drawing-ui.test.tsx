@@ -3,11 +3,8 @@ import "./drive-ui-dom";
 import { SCENE_PALETTE } from "@jeswr/excalidraw-scene";
 import { Editor } from "@tiptap/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import {
-  CapturedDrawing,
-  DrawingDialog,
-  useNoteDrawing,
-} from "../src/apps/notes/components/drawing";
+import { CapturedDrawing, DrawingDialog } from "../src/apps/notes/components/drawing";
+import { useNoteDrawing } from "../src/apps/notes/components/drawing/note-drawing";
 import { notesExtensions } from "../src/apps/notes/editor/extensions";
 import { noteViewExtensions } from "../src/apps/notes/editor/recordings";
 import { DRAWING_BYTES, strokesIn, withStrokes } from "../src/apps/notes/lib/drawing/png";

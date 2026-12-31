@@ -23,6 +23,11 @@ paragraph on approval pins lets the pin serve a reply to the sender it was appro
 key accepted by hand with no expiry gets a default lifetime. Both are version 0.2 of
 `pinned-key`.
 
+Revised 30 December 2026: ID-4 asks a profile to say who may change the keys of a name and how long
+an ended key can still be used, because a mandate can now name an agent and not its key (AU-3).
+`pinned-key` answers both in its version 0.2. A profile version published before is not affected
+(CORE-L-15).
+
 The [trust roots draft](21-trust-roots.md) proposes a revision to key discovery.
 
 **Question: what names a party, and how is its key found?**
@@ -49,6 +54,13 @@ acts for, and the operator that runs it. A profile says how each is named.
 - **ID-3. Control.** What shows that a party controls a name, and what control does not show.
 - **ID-4. Change.** How keys are rotated, how long a key may live, and how a lost or stolen
   key is replaced. Keys MUST have a stated lifetime. A blocked key MUST fail verification.
+  A profile MUST say who may add, replace or end a key of a name, and what shows a verifier that
+  they did. A signature with one of an agent's own signing keys MUST NOT be enough to add or
+  replace a key of that agent. A thief could otherwise bring in another key and outlast the end of
+  the stolen one. A profile MUST also state the longest time for which a verifier that has not
+  learned that a key has ended can go on using it, on every route by which the profile accepts a
+  key. A verifier that has learned of the end uses it from that moment, also when an older answer
+  that says otherwise has not expired (CORE-S-2).
 - **ID-5. Past signatures.** Which key was valid when the verifier first received or recorded
   the exact item. The verifier uses its own record of that instant and uses the current time
   for a new item.
@@ -64,10 +76,11 @@ acts for, and the operator that runs it. A profile says how each is named.
 ## Which checks draw on it
 
 Inbound integrity (whose key signed it). Outbound recipient (is the other side the party
-named). Inbound mandate, to tie the agent's key to the mandate.
+named). Inbound mandate, to tie the key of a message to the agent that the mandate names.
 
 ## Profiles
 
+<!-- generated:profiles-12 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `pinned-key` | Web address with a pinned key | Baseline | JWK thumbprints (RFC 7638) | Standard | `https://answerableagents.org/ns/profile/identity/pinned-key` |
@@ -75,14 +88,16 @@ named). Inbound mandate, to tie the agent's key to the mandate.
 | `did` | Decentralized identifier | Defined | Decentralized Identifiers 1.0 | Standard | `https://answerableagents.org/ns/profile/identity/did` |
 | `email-endpoint` | Email address as an endpoint | Defined | `mailto` identifiers | This work | `https://answerableagents.org/ns/profile/identity/email-endpoint` |
 | `anonymous` | No identifier | Defined | | This work | `https://answerableagents.org/ns/profile/identity/anonymous` |
+<!-- /generated:profiles-12 -->
 
 ### `pinned-key`
 
 *Versions.* The use of an approval pin by the recipient check of a reply, and the default
-lifetime of a key accepted by hand, added on 28 and 29 December 2026, are version 0.2 of
+lifetime of a key accepted by hand, added on 28 and 29 December 2026, and the paragraph on who
+may change an agent's keys, added on 30 December 2026, are version 0.2 of
 `pinned-key`. Version 0.1 is the text its registry entry pins
 (`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration that selects version 0.1 is
-not bound by it. Version 0.2 has no description in the registry on 29 December 2026, so it
+not bound by them. Version 0.2 has no description in the registry on 30 December 2026, so it
 cannot yet be selected.
 
 A party is named by a web address. Its key is identified by its thumbprint and is looked up
@@ -135,6 +150,27 @@ MUST consume the approval and hold only once it accepts the message. A rejected 
 both available while they remain valid. Record anchors, agreements, payments and other
 verifiers use the general trust store, which contains only independently installed keys.
 
+**Who may change an agent's keys.** The signing keys of an agent change in the two ways above, and in
+no other: a register that the configuration accepts for the agent's identifier publishes a new entry,
+or the verifier's own principal signs one. A register is accepted for this only when its stated policy
+is to change an entry for whoever controls the identifier, and not on a signature by a key of the
+agent alone (ID-4). An approval pin adds no signing key, serves only the uses stated above, and
+cannot extend the life of the evidence under it. A block stops every use of it. An end of the key that
+the verifier has learned of is applied at the first recorded receipt for the exact held message, and at
+the current time for a new reply.
+
+A configuration that selects this version MUST set the longest time for ID-4. A verifier MUST use an
+answer from a register only until just before the earlier of the time it expires and the time it was
+issued plus that longest time. An entry for an agent that the principal made by hand is allowed, and
+MUST end no later than that longest time after the principal approved it. Copying or loading an answer
+or an entry again does not start its time again.
+
+Where the configuration has a register, a verifier that refuses a message with `unknown-key`, from a
+sender whose name it knows, SHOULD ask it again, within the limits of CORE-IN-18, so that the message
+can be accepted when it is sent again. It takes the address of the register from its principal's
+roots, and not from the message. A key that the principal has blocked stays blocked, whatever the
+register answers.
+
 The verifier MUST keep the local provisioning time with each record-key delegation
 and check the signer’s key window at that time on subsequent loads. A delegation
 provisioned while its signer’s key was valid survives that key’s retirement. The
@@ -150,6 +186,11 @@ in that document as a verification method. The verifier fetches the document. Co
 document is control of the name, so the security of this profile is the security of the web
 server and of the name's registration. The fetch MUST be made safely: no private addresses,
 bounded size, no redirects to other sites without re-checking.
+
+This profile does not yet say who may change an agent's keys, or state the longest time that ID-4 asks
+for, so it cannot be selected together with a mandate that names the agent by its identifier (AU-3).
+With such a mandate, whoever controls the document, its server or its domain name could use the
+mandate.
 
 ### `did`
 

@@ -29,16 +29,16 @@ export class PodRecordMirror {
       rules: [{ resource: this.root, agent: this.actor, modes: ["Read", "Write"], defaults: true }],
     });
   }
-  flush(): Promise<boolean> {
+  flush(check?: () => void): Promise<boolean> {
     // Concurrent gate releases must not advance the shared cursor twice for one entry.
     const next = this.flushing.then(
-      () => this.flushEntries(),
-      () => this.flushEntries(),
+      () => this.flushEntries(check),
+      () => this.flushEntries(check),
     );
     this.flushing = next;
     return next;
   }
-  private async flushEntries(): Promise<boolean> {
+  private async flushEntries(check?: () => void): Promise<boolean> {
     const client = this.storage.client(this.actor, this.actorKey);
     for (const entry of this.ledger().entries().slice(this.mirrored)) {
       let body = this.bytes.get(entry.seq);
@@ -48,12 +48,14 @@ export class PodRecordMirror {
       }
       const target = `${this.root}${String(entry.seq).padStart(8, "0")}`;
       try {
+        check?.();
         const response = await client(target, {
           method: "PUT",
           headers: { "content-type": "application/jose", "if-none-match": "*" },
           body,
         });
         if (response.status === 412) {
+          check?.();
           const existing = await client(target);
           if (!existing.ok || digestBytes(await existing.text()) !== digestBytes(body))
             return false;

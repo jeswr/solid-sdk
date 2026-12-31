@@ -68,9 +68,9 @@
     }
   ],
   "generated": {
-    "commit": "2615ecaffd015701a77e6d1e63fe945d98eeb438",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:37234eff04d452c0a783f5a710fff80a5aa33f25c61b3d80cad46994fa6c83b8"
+    "statement": "sha-256:ba549c22ee6cd4610bac1546fb04642427ffc9825be8ac780fc6cbdc5401b985"
   },
   "standIns": [
     {
@@ -244,7 +244,7 @@
       "caption": "The company's personal data copy statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:273c69b9aefcc2bae606422c5dca45011cd800cc8f6418ac8e66671bb60f16ec"
+        "sha-256:26beed1916195691ee6cd1f19cf0eee398eba52f15c1d5d504ffe464d1ab81ac"
       ]
     },
     {
@@ -540,7 +540,7 @@
       "caption": "The invoke message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ed95fc0fc752f2ed30441d1def64913d7b1ecf5cc778153e33bcc5905ed68d50"
+        "sha-256:0218ca46f6b95c78384a38081b23c597bbb6ba149a421bb3f0708df470774c7f"
       ]
     },
     {
@@ -956,7 +956,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:03f579b6218ed8db87960d8fb1b551b232e498c13ebfda953fb086c86b08ca37"
+        "sha-256:cafe7f0640760d85eba72d2abd2d4233915bc50d347ede7c52d3e0edcb91cc34"
       ]
     },
     {
@@ -1261,7 +1261,7 @@
       "caption": "The deliver message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e42b34eace4c271809bb513884d2d169131af91044aa633e0ea8ea2b2f0ede3c"
+        "sha-256:dba21a447e8d899d9fec7a2bf785de6b857910d6efa635c1002afadbacf04437"
       ]
     },
     {
@@ -1724,7 +1724,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -1732,8 +1732,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -1808,7 +1808,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:681fae9eb6dff2453d5175024b9ff6414b19b26b7399b4e3721849da6724af29"
+        "sha-256:40d18ebf0dadb2e093c2e13ff4c99e5243c8e875b496a7c7ccd8ea5d7b271505"
       ]
     },
     {
@@ -1845,7 +1845,7 @@
       "kind": "record",
       "caption": "24 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:c0afa83dffedf5895a56523be77d055f4ef535629991d3d200aaacbcd81c0541"
+        "sha-256:dfa22b6beb728cbd0a2a96bb2b3de0d66961891840903ec0bec5f3e3d23c9f3b"
       ]
     }
   ],

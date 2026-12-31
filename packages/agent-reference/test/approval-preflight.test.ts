@@ -269,7 +269,21 @@ it.each([
       messageId: message.id,
     });
     expect(restored.pendingApprovals()).toEqual([]);
-    expect(f.store.load().usedApprovals[decodeJwt<OwnerApproval>(approval).id]).toBe(true);
+    const { id } = decodeJwt<OwnerApproval>(approval);
+    expect(f.store.load().usedApprovals[id]).toBe(true);
+    expect(
+      f.ledger
+        .entries()
+        .filter(({ record }) => record.type === "approval-consumed" && record.id === id),
+    ).toEqual([
+      expect.objectContaining({
+        record: expect.objectContaining({
+          actionDigest,
+          actionId: expect.any(String),
+          configuration: expect.any(String),
+        }),
+      }),
+    ]);
   } else {
     expect(await restored.submitApproval(approval)).toMatchObject({
       disposition: "rejected",

@@ -998,23 +998,25 @@ describe("prohibition probes match the evaluator's reads (Codex round 2)", () =>
     expect(r.code).toBe("POLICY_DENIED");
   });
 
-  it("an xsd:date bound applies as an instant, but one with an offset (compared as text) denies", async () => {
+  it("only explicit UTC xsd:date bounds apply as instants", async () => {
     const until = (bound: string) =>
       prohibit([
         { leftOperand: "dateTime", operator: "lt", rightOperand: bound, datatype: XsdDate },
       ]);
-    expect((await verifyInternalWith(until("2026-09-01"), today())).authorized).toBe(false);
-    const past = await verifyInternalWith(until("2026-07-01"), today());
+    expect((await verifyInternalWith(until("2026-09-01Z"), today())).authorized).toBe(false);
+    const bare = await verifyInternalWith(until("2026-07-01"), today());
+    expect(bare.code).toBe("POLICY_DENIED");
+    expect(bare.authorized).toBe(false);
+    const past = await verifyInternalWith(until("2026-07-01Z"), today());
     expect(past.code).toBeUndefined();
     expect(past.authorized).toBe(true);
-    expect((await verifyInternalWith(until("2026-07-01Z"), today())).authorized).toBe(true);
     const offset = await verifyInternalWith(until("2026-08-01-12:00"), today());
     expect(offset.authorized).toBe(false);
     expect(offset.code).toBe("POLICY_DENIED");
   });
 
   it("an xsd:date bound denies under operators that would read it as midnight UTC", async () => {
-    const day = base.now.toISOString().slice(0, 10);
+    const day = `${base.now.toISOString().slice(0, 10)}Z`;
     for (const [operator, rightOperand] of [
       ["eq", day],
       ["neq", day],
@@ -1043,7 +1045,7 @@ describe("prohibition probes match the evaluator's reads (Codex round 2)", () =>
         {
           leftOperand: "dateTime",
           operator: "gteq",
-          rightOperand: "2026-12-01",
+          rightOperand: "2026-12-01Z",
           datatype: XsdDate,
         },
       ]),

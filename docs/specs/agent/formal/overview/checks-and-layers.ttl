@@ -1,0 +1,39 @@
+# AUTHORED-BY Claude Opus 5.6
+# The table "How the layers and the checks fit together" of ../../00-overview.md. The checks, their
+# order and their names come from ../answerable-decision-semantics.ttl, and the layers from
+# vocab/answerable-profiles.ttl. The term is a DRAFT, NOT PUBLISHED (see ../terms.ttl).
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix check: <https://w3id.org/jeswr/awp#check/> .
+@prefix layer: <https://answerableagents.org/ns/layer/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
+
+ans:drawsOn a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Draws on" ;
+    rdfs:comment "The layers that a check mainly draws on, in the order in which the overview prints them. The order has no other meaning, and the list is not complete: a check can use a layer that it does not name." ;
+    rdfs:domain skos:Concept ; rdfs:range rdf:List .
+
+check:integrity ans:drawsOn ( layer:identity layer:authenticity layer:transport ) .
+check:source ans:drawsOn ( layer:authenticity layer:trust ) .
+check:authority ans:drawsOn ( layer:identity layer:authority layer:trust ) .
+check:terms ans:drawsOn ( layer:meaning layer:usage-control ) .
+check:fitness ans:drawsOn ( layer:meaning layer:reliance ) .
+check:mandate ans:drawsOn ( layer:authority layer:usage-control layer:commitments ) .
+check:recipient ans:drawsOn ( layer:identity layer:trust ) .
+check:disclosure ans:drawsOn ( layer:authenticity layer:usage-control layer:data-access ) .
+check:data-terms ans:drawsOn ( layer:usage-control ) .
+check:evidence ans:drawsOn ( layer:authenticity layer:reliance layer:accountability ) .
+
+# The order of the table of section 8.1 of ../../01-core.md.
+layer:identity ans:position 1 .
+layer:meaning ans:position 2 .
+layer:authority ans:position 3 .
+layer:authenticity ans:position 4 .
+layer:trust ans:position 5 .
+layer:reliance ans:position 6 .
+layer:usage-control ans:position 7 .
+layer:commitments ans:position 8 .
+layer:accountability ans:position 9 .
+layer:transport ans:position 10 .
+layer:data-access ans:position 11 .

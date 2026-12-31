@@ -1,0 +1,268 @@
+# AUTHORED-BY Claude Opus 5.6
+# The two columns of the profile tables that vocab/answerable-profiles.ttl doesn't have: what a
+# profile builds on, in the words of its document, and how mature that is. A profile that builds on
+# nothing published has no ans:buildsOn. Each ans:SpecTable at the end has the rows of one table in
+# their order, and the tool writes that table into its document. The terms are a DRAFT, NOT PUBLISHED
+# (see ../terms.ttl).
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix profile: <https://answerableagents.org/ns/profile/> .
+@prefix table: <https://answerableagents.org/ns/table/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+
+ans:buildsOn a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Builds on" ;
+    rdfs:comment "What a layer profile builds on, verbatim from the table of its document. The standards themselves are the objects of prof:isProfileOf." ;
+    rdfs:domain ans:LayerProfile ; rdfs:range xsd:string .
+ans:maturity a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Maturity" ;
+    rdfs:comment "How mature that is, verbatim from the table of its document." ;
+    rdfs:domain ans:LayerProfile ; rdfs:range xsd:string .
+
+<https://answerableagents.org/ns/profile/transport/direct-http> ans:buildsOn "HTTP";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/transport/a2a> ans:buildsOn "A2A 1.0 data parts";
+    ans:maturity "Industry specification".
+
+<https://answerableagents.org/ns/profile/transport/mcp> ans:buildsOn "Model Context Protocol tool calls";
+    ans:maturity "Industry specification".
+
+<https://answerableagents.org/ns/profile/transport/email> ans:buildsOn "Internet mail, MIME";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/transport/solid-inbox> ans:buildsOn "Solid Protocol, Linked Web Storage";
+    ans:maturity "Community draft, working draft".
+
+<https://answerableagents.org/ns/profile/data-access/by-value> ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/data-access/by-reference-solid> ans:buildsOn "Solid access grants, Linked Web Storage";
+    ans:maturity "Community draft, working draft".
+
+<https://answerableagents.org/ns/profile/data-access/by-query> ans:buildsOn "SPARQL, DCAT catalog records";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/data-access/aggregate-mpc> ans:buildsOn "Additive secret sharing, signed input attestations";
+    ans:maturity "Research".
+
+<https://answerableagents.org/ns/profile/identity/pinned-key> ans:buildsOn "JWK thumbprints (RFC 7638)";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/identity/webid> ans:buildsOn "WebID, Controlled Identifiers 1.0";
+    ans:maturity "Community draft, standard".
+
+<https://answerableagents.org/ns/profile/identity/did> ans:buildsOn "Decentralized Identifiers 1.0";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/identity/email-endpoint> ans:buildsOn "`mailto` identifiers";
+    ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/identity/anonymous> ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/meaning/fixed-vocabulary> ans:buildsOn "Versioned RDF vocabularies";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/meaning/registry-lookup> ans:buildsOn "A term and mapping registry";
+    ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/meaning/negotiated> ans:buildsOn "A deliberation platform for standards";
+    ans:maturity "Research".
+
+<https://answerableagents.org/ns/profile/meaning/plain-language-upgrade> ans:maturity "Research".
+
+<https://answerableagents.org/ns/profile/authority/mandate-signed> ans:buildsOn "ODRL 2.2 in a JWS; RFC 9470; WebAuthn";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/authority/mandate-credential> ans:buildsOn "Verifiable Credentials 2.0; Bitstring Status List";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/authority/authorization-server> ans:buildsOn "RFC 9396, RFC 8693, or GNAP (RFC 9635)";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/authority/agent-registry> ans:buildsOn "Agent registries";
+    ans:maturity "Draft".
+
+<https://answerableagents.org/ns/profile/authenticity/jws> ans:buildsOn "JWS (RFC 7515), EdDSA or ES256, JCS (RFC 8785)";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/authenticity/data-integrity> ans:buildsOn "W3C Data Integrity 1.0, EdDSA and ECDSA cryptosuites";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/authenticity/origin-hosted> ans:buildsOn "HTTPS, a register that anchors sources to addresses";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/authenticity/selective-disclosure> ans:buildsOn "SD-JWT VC, `ecdsa-sd-2023`; BBS";
+    ans:maturity "Standard; BBS is a candidate".
+
+<https://answerableagents.org/ns/profile/authenticity/zk-query-proof> ans:buildsOn "Proofs of query results over signed credentials";
+    ans:maturity "Research".
+
+<https://answerableagents.org/ns/profile/trust/register-chain> ans:buildsOn "Modeled on trusted lists, trust framework registers, vLEI chains, federation trust chains";
+    ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/trust/pinned-list> ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/trust/federation> ans:buildsOn "OpenID Federation 1.0";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/trust/trusted-index> ans:buildsOn "SCITT (RFC 9943), DCAT 3";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/trust/reputation> ans:maturity "Research".
+
+<https://answerableagents.org/ns/profile/reliance/precedence-rules> ans:buildsOn "PROV-O for sources; ranked statements";
+    ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/reliance/stated-confidence> ans:buildsOn "Data Quality Vocabulary; RDF 1.2 annotations";
+    ans:maturity "Draft".
+
+<https://answerableagents.org/ns/profile/reliance/corroboration> ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/reliance/quality-certificate> ans:buildsOn "Data Quality Vocabulary certificates and policies";
+    ans:maturity "Draft".
+
+<https://answerableagents.org/ns/profile/usage-control/odrl-rules> ans:buildsOn "ODRL 2.2, a stated subset, three-valued evaluation";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten> ans:buildsOn "ODRL 2.2 plus a model that can only narrow";
+    ans:maturity "Research".
+
+<https://answerableagents.org/ns/profile/usage-control/human-approval> ans:buildsOn "ODRL 2.2 plus approvals bound to the exact action";
+    ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/usage-control/solid-access-control> ans:buildsOn "Web Access Control or Access Control Policy; Linked Web Storage access grants";
+    ans:maturity "Community draft".
+
+<https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance> ans:buildsOn "ODRL Offer and Agreement; JWS over the terms digest";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/commitments/agreement-credential> ans:buildsOn "Verifiable Credentials 2.0 with two proofs";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/settlement/rdf-order> ans:buildsOn "ODRL `compensate` duties; schema.org `Invoice` and `PayAction`";
+    ans:maturity "Standard".
+
+<https://answerableagents.org/ns/profile/settlement/x402> ans:buildsOn "x402 version 2, scheme `exact` with EIP-3009";
+    ans:maturity "Industry specification".
+
+<https://answerableagents.org/ns/profile/settlement/mpp> ans:buildsOn "The \"Payment\" HTTP authentication scheme, draft 01; intent `charge`";
+    ans:maturity "Internet draft".
+
+<https://answerableagents.org/ns/profile/settlement/ap2> ans:buildsOn "AP2 version 0.2 checkout and payment mandates";
+    ans:maturity "Industry specification".
+
+<https://answerableagents.org/ns/profile/settlement/acp> ans:buildsOn "ACP version 2026-04-17 checkout sessions and delegated payment";
+    ans:maturity "Industry specification".
+
+<https://answerableagents.org/ns/profile/settlement/x402-onchain> ans:buildsOn "x402 version 2, scheme `exact` with EIP-3009; a signed `receipt` message; CAIP-2; Ethereum JSON-RPC";
+    ans:maturity "Industry specifications".
+
+<https://answerableagents.org/ns/profile/accountability/local-ledger> ans:buildsOn "Hash-chained signed entries";
+    ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/accountability/pod-mirror> ans:buildsOn "Solid or Linked Web Storage";
+    ans:maturity "Community draft".
+
+<https://answerableagents.org/ns/profile/accountability/regulator-claim> ans:buildsOn "Sector complaint routes; logging and oversight duties in the EU AI Act";
+    ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/accountability/vendor-fault> ans:buildsOn "Product liability and contract terms";
+    ans:maturity "This work".
+
+<https://answerableagents.org/ns/profile/accountability/reputation-post> ans:maturity "Research".
+
+table:profiles-10 a ans:SpecTable; rdfs:label "Profiles of 10-transport";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/transport/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/transport/direct-http>
+        <https://answerableagents.org/ns/profile/transport/a2a>
+        <https://answerableagents.org/ns/profile/transport/mcp>
+        <https://answerableagents.org/ns/profile/transport/email>
+        <https://answerableagents.org/ns/profile/transport/solid-inbox>
+    ).
+
+table:profiles-11 a ans:SpecTable; rdfs:label "Profiles of 11-data-access";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/data-access/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/data-access/by-value>
+        <https://answerableagents.org/ns/profile/data-access/by-reference-solid>
+        <https://answerableagents.org/ns/profile/data-access/by-query>
+        <https://answerableagents.org/ns/profile/data-access/aggregate-mpc>
+    ).
+
+table:profiles-12 a ans:SpecTable; rdfs:label "Profiles of 12-identity";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/identity/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/identity/pinned-key>
+        <https://answerableagents.org/ns/profile/identity/webid>
+        <https://answerableagents.org/ns/profile/identity/did>
+        <https://answerableagents.org/ns/profile/identity/email-endpoint>
+        <https://answerableagents.org/ns/profile/identity/anonymous>
+    ).
+
+table:profiles-13 a ans:SpecTable; rdfs:label "Profiles of 13-shared-meaning";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary>
+        <https://answerableagents.org/ns/profile/meaning/registry-lookup>
+        <https://answerableagents.org/ns/profile/meaning/negotiated>
+        <https://answerableagents.org/ns/profile/meaning/plain-language-upgrade>
+    ).
+
+table:profiles-14 a ans:SpecTable; rdfs:label "Profiles of 14-delegated-authority";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/authority/mandate-signed>
+        <https://answerableagents.org/ns/profile/authority/mandate-credential>
+        <https://answerableagents.org/ns/profile/authority/authorization-server>
+        <https://answerableagents.org/ns/profile/authority/agent-registry>
+    ).
+
+table:profiles-15 a ans:SpecTable; rdfs:label "Profiles of 15-authenticity";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/authenticity/jws>
+        <https://answerableagents.org/ns/profile/authenticity/data-integrity>
+        <https://answerableagents.org/ns/profile/authenticity/origin-hosted>
+        <https://answerableagents.org/ns/profile/authenticity/selective-disclosure>
+        <https://answerableagents.org/ns/profile/authenticity/zk-query-proof>
+    ).
+
+table:profiles-16 a ans:SpecTable; rdfs:label "Profiles of 16-trust-framework";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/trust/register-chain>
+        <https://answerableagents.org/ns/profile/trust/pinned-list>
+        <https://answerableagents.org/ns/profile/trust/federation>
+        <https://answerableagents.org/ns/profile/trust/trusted-index>
+        <https://answerableagents.org/ns/profile/trust/reputation>
+    ).
+
+table:profiles-16b a ans:SpecTable; rdfs:label "Profiles of 16b-reliance";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/reliance/precedence-rules>
+        <https://answerableagents.org/ns/profile/reliance/stated-confidence>
+        <https://answerableagents.org/ns/profile/reliance/corroboration>
+        <https://answerableagents.org/ns/profile/reliance/quality-certificate>
+    ).
+
+table:profiles-17 a ans:SpecTable; rdfs:label "Profiles of 17-usage-control";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/usage-control/odrl-rules>
+        <https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten>
+        <https://answerableagents.org/ns/profile/usage-control/human-approval>
+        <https://answerableagents.org/ns/profile/usage-control/solid-access-control>
+    ).
+
+table:profiles-19 a ans:SpecTable; rdfs:label "Profiles of 19-accountability";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/accountability/local-ledger>
+        <https://answerableagents.org/ns/profile/accountability/pod-mirror>
+        <https://answerableagents.org/ns/profile/accountability/regulator-claim>
+        <https://answerableagents.org/ns/profile/accountability/vendor-fault>
+        <https://answerableagents.org/ns/profile/accountability/reputation-post>
+    ).

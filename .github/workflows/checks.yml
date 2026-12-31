@@ -89,7 +89,7 @@ jobs:
     steps:
       - *checkout
       - uses: ./.github/actions/setup
-      - name: Install the agent daemon's Chromium
+      - name: Install Chromium for the projects whose tests drive it
         if: matrix.browser
         run: pnpm --filter @jeswr/app-agent-daemon exec playwright install chromium
       - name: Build, check the types, test and lint

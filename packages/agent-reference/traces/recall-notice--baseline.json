@@ -70,9 +70,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:33bc2e79c924891b875f3e6ea2acad2a6a2cabd6fa9515f30850e509d14c4190"
+    "statement": "sha-256:4d145686ea5637a74f1a89ab1e8423401f23e9a9900febe1216e3f07db507c08"
   },
   "standIns": [
     {
@@ -250,7 +250,7 @@
       "caption": "The manufacturer's product recall statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bd63b705817e5fbd9cb6f6ac4c5fad7733f9e4e46a95155d2cfd677dec8bf9dc"
+        "sha-256:26f3d7198b3cdd4ec7e922c2592bf15080bcb363464ba4abce2268166593ffd3"
       ]
     },
     {
@@ -546,7 +546,7 @@
       "caption": "The invoke message goes to The manufacturer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b3f230238f5c6519e21b30fc287f551ce79ce800919f8cceb1f3211893b59fbb"
+        "sha-256:1e1ad9b9da505990ed68849a567d99bae5134acd9c001a17ac191e6db5cb4bcd"
       ]
     },
     {
@@ -962,7 +962,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:14a49a829208de3633d4e650119c95c4a778083e5f9dbc4852426aeea050249e"
+        "sha-256:378f7b7fa8d316a6a73ac67f520ac0af5507f766f2c5a23cfd31c64c49f2508a"
       ]
     },
     {
@@ -1297,7 +1297,7 @@
       "caption": "The invoke message goes to The product owner’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4f80bdfb578c8663e555fa8b911ead382d01817b73515fcd379af4082c3a818b"
+        "sha-256:73a9a691940a7ae607b4ce6eb8510bda49da3ad1ee85c6c48163fd68b7f28b25"
       ]
     },
     {
@@ -1872,7 +1872,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:48085408d9bffb0419b3c9afb6f9b547609f3645f07d0546b79927f11944795c"
+        "sha-256:6b97189f70649db538070ecc08eaea89f7d15ed59f397848485bc3e57e544a01"
       ]
     },
     {
@@ -2131,7 +2131,7 @@
       "caption": "The deliver message goes to The manufacturer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c89413ffca41dadbeb3ded6e6f0e2bc2fb0d1f4c85a5057074153be95ffc936a"
+        "sha-256:4f747f411d9806dc5a625089e2aa4d516b0a6606f981e516ca48f473999d7a84"
       ]
     },
     {
@@ -2441,7 +2441,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -2449,8 +2449,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 3
     },
     {
@@ -2509,7 +2509,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:87457b82372667285ea0585be64653884d066025c689682b26056ea858f7e5e8"
+        "sha-256:47c6356e70ed572f439663097fec9c1e1f3f57c49f4c6f1c7680ea89c20acd02"
       ]
     },
     {
@@ -2520,7 +2520,7 @@
       "kind": "record",
       "caption": "36 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:cbc2f9d55d6133f65f9c2e0d0a5aaae3e3ea2f278e1ebe65b86734af66269734"
+        "sha-256:4cb6ffaf94a417bb9a02ee6b6f02207f1688aa1435255c04e9b540eada0553c5"
       ]
     }
   ],
