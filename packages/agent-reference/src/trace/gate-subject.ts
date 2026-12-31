@@ -58,6 +58,8 @@ export type GateSubject = (
    * and is now superseded is named as its `statement-superseded` row does, by its content.
    */
   readonly statementDigest?: string;
+  /** The offer whose terms a check read, by the digest of its terms (MG-8). */
+  readonly termsDigest?: string;
 };
 
 export function messageSubject(

@@ -954,6 +954,14 @@ awp:RecordedStatementDigestShape sh:path awp:recordStatementDigest;
     sh:maxCount 1;
     sh:pattern "^sha-256:[a-f0-9]{64}$".
 
+# AUTHORED-BY Claude Opus 5.6
+awp:GateCheckRecordShape sh:property awp:RecordedOfferTermsShape.
+awp:RecordedOfferTermsShape sh:path awp:termsDigest;
+    sh:name "termsDigest";
+    sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:pattern "^sha-256:[a-f0-9]{64}$".
+
 # AUTHORED-BY OpenAI Codex GPT-6
 awp:AgreementRecordShape a sh:NodeShape;
     sh:targetClass awp:AgreementRecord;
