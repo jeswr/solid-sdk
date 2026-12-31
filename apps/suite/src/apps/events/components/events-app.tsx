@@ -184,7 +184,7 @@ function EventsWorkspace() {
       clearInterval(timer);
     };
   }, []);
-  const invited = useInvited(session, !loading, now);
+  const inbox = useInvited(session, !loading, now);
   const fetch = ownEventFetch(session);
   const go = useCallback((next: Place) => router.push(eventsHref(next)), [router]);
   // An event that is deleted elsewhere while it is being edited stays until its form is closed.
@@ -194,7 +194,8 @@ function EventsWorkspace() {
       (editing?.url === place.event ? editing : undefined))
     : undefined;
   const all = [...events, ...work.rows.map(invitationOf)];
-  const { saved, offers } = hostingLists(work, invited.offers ?? []);
+  const { saved, offers, guests } = hostingLists(work, inbox.offers ?? [], inbox.rows);
+  const invited = { ...inbox, rows: guests };
   const lists = {
     upcoming: filterInvitations(all, "upcoming", now),
     past: filterInvitations(all, "past", now),

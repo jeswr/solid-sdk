@@ -41,8 +41,15 @@ export const detailName: Record<string, string> = {
   address: "Address",
   times: "Start and end",
 };
+/** A path-based pod can share a hostname with everyone else at the event.
+ * Use the visible pod name locally, without fetching a proposed WebID. */
+export function accountLabel(webId: string) {
+  const site = shortWebId(webId);
+  const slug = /^https:\/\/[^/]+\/([a-zA-Z0-9._-]+)\/profile\/card#me$/.exec(webId)?.[1];
+  return slug ? `${slug} · ${site}` : site;
+}
 export function nameOf(contacts: Contacts, webId: string) {
-  return contacts.people.find((c) => c.webId === webId)?.displayName || shortWebId(webId);
+  return contacts.people.find((c) => c.webId === webId)?.displayName || accountLabel(webId);
 }
 
 export function useWriting(session: PodSession, url: string) {

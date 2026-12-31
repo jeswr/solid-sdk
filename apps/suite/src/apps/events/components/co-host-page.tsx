@@ -10,7 +10,6 @@ import {
 import { Badge, Button } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
-import { shortWebId } from "@/lib/profile/display-name";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { moment } from "../lib/format";
@@ -19,6 +18,7 @@ import { sessionGuard } from "../lib/reply-session";
 import { type VerifiedOffer, verifyOffer } from "../state/hosting";
 import {
   ActionValue,
+  accountLabel,
   Confirmation,
   CopyButton,
   detailName,
@@ -265,7 +265,7 @@ export function CoHostPage({
         </h1>
         {host && (
           <p className="ev-muted">
-            {view ? "Hosted by" : "From"} <bdi>{shortWebId(host)}</bdi>
+            {view ? "Hosted by" : "From"} <bdi>{accountLabel(host)}</bdi>
           </p>
         )}
       </div>

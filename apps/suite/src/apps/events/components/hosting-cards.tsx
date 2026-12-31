@@ -4,12 +4,12 @@ import { currentDate, type HostView } from "@jeswr/solid-events";
 import { Badge, IconButton } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { coHostHref } from "@/lib/event-invitation";
-import { shortWebId } from "@/lib/profile/display-name";
 import { period } from "../lib/format";
-import type { Claim } from "../lib/invitations";
+import type { Claim, InvitedRow } from "../lib/invitations";
 import { repeatText } from "../lib/repeat-text";
 import { Card } from "./event-cards";
 import { statusOf } from "./event-view";
+import { accountLabel } from "./hosting-controls";
 import { type HostingWorkspace, invitationOf } from "./hosting-workspace";
 
 export function HostedCard({ card, href, now }: { card: HostView; href: string; now: Date }) {
@@ -66,7 +66,7 @@ export function HostingLink({
       {view && <p>{period(view.event ? currentDate(view.event, now) : view, now, false)}</p>}
       {host && (
         <p>
-          {hide && !view ? "From" : "Hosted by"} <bdi>{shortWebId(host)}</bdi>
+          {hide && !view ? "From" : "Hosted by"} <bdi>{accountLabel(host)}</bdi>
         </p>
       )}
       <p className="ev-card-foot">
@@ -89,13 +89,19 @@ export function HostingLink({
 
 /** Never let an unverified claim hide a different assignment. When a later
  * one is confirmed, its failed or retired links remain removable separately. */
-export function hostingLists(work: HostingWorkspace, claims: Claim[]) {
+export function hostingLists(work: HostingWorkspace, claims: Claim[], rows: InvitedRow[]) {
+  const active = new Set<string>();
   const saved = work.saved.map(({ contact }) => contact);
   const visible = new Map(saved.map((c) => [c.brief, c]));
   for (const view of work.views.values()) {
+    if (view.stage === "active") active.add(view.contact.eventUrl);
     if (view.stage === "active" || view.request?.operation === "accept")
       visible.set(view.contact.brief, view.contact);
   }
   const offers = new Map(claims.filter((c) => !visible.has(c.url)).map((c) => [c.url, c]));
-  return { saved: [...visible.values()], offers: [...offers.values()] };
+  return {
+    saved: [...visible.values()],
+    offers: [...offers.values()],
+    guests: rows.filter((row) => !active.has(row.url)),
+  };
 }

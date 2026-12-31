@@ -190,3 +190,56 @@ it("never reports a declined or departing co-host as removed, and asks before re
   expect(send).toHaveBeenLastCalledWith(waiting, { operation: "leave" }, true);
   expect(next.host.textContent).toContain("Waiting for host to remove access");
 });
+
+it("merges the active co-host view by invitation URL, leaving failed links and unverified claims separate", async () => {
+  const { hostingLists } = await import("../../src/apps/events/components/hosting-cards");
+  const oldId = "z".repeat(32);
+  const old = { ...contact, assignmentId: oldId, ...paths.assignment(oldId) };
+  const previous = {
+    ...work,
+    saved: [{ contact: old, url: "https://helper.example/settings/old", etag: '"old"' }],
+    denied: new Set([old.brief]),
+  };
+  const claim = { url: brief, sender: owner, hosting: paths.eventUrl, received: undefined };
+  const another = { ...claim, url: paths.assignment("x".repeat(32)).brief };
+  const oldReply = {
+    url: paths.eventUrl,
+    senders: [],
+    known: undefined,
+    received: undefined,
+    response: undefined,
+    over: false,
+  };
+  const other = { ...oldReply, url: "https://other.example/events/dinner/index.ttl" };
+  const before = hostingLists(previous, [claim], [oldReply, other]);
+  expect(before.guests).toEqual([oldReply, other]);
+  expect(before.offers).toEqual([claim]);
+  expect(before.saved).toEqual([old]);
+  const after = hostingLists(
+    { ...previous, views: new Map([[brief, active]]) },
+    [claim, another],
+    [oldReply, other],
+  );
+  expect(after.guests).toEqual([other]);
+  expect(after.offers).toEqual([another]);
+  expect(after.saved).toEqual([old, contact]);
+});
+it("keeps host accounts on the same site distinguishable without looking anyone up", async () => {
+  const { accountLabel, nameOf } = await import(
+    "../../src/apps/events/components/hosting-controls"
+  );
+  const id = "https://pod.example/sam/profile/card#me";
+  expect(accountLabel(id)).toBe("sam · pod.example");
+  expect(accountLabel("https://pod.example/jo/profile/card#me")).toBe("jo · pod.example");
+  expect(accountLabel(owner)).toBe("host.example");
+  expect(
+    nameOf(
+      {
+        status: "ready",
+        people: [{ webId: id, displayName: "Sam Taylor", emails: [] }],
+        withoutAccount: [],
+      },
+      id,
+    ),
+  ).toBe("Sam Taylor");
+});
