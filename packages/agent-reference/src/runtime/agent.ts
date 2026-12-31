@@ -24230,8 +24230,10 @@ export class AgentRuntime {
     let approvalBindingRecord:
       | ({ readonly approval: string } & Record<string, unknown>)
       | undefined;
+    let heldUntil: string | undefined;
     if (opts.held && opts.approved) {
       const held = this.currentOwnerAnswer(opts.held.intent, this.now(), !!opts.again);
+      heldUntil = held?.validUntil;
       if (!held || held.decision !== "approve")
         this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
       link(held.id, opts.held.intent);
@@ -24610,7 +24612,8 @@ export class AgentRuntime {
       {
         ends: opts.held
           ? [
-              this.currentOwnerAnswer(opts.held.intent, this.now(), true)?.validUntil,
+              // Also when the approval has ended since it was chosen, so that no wait outlasts it.
+              heldUntil ?? this.currentOwnerAnswer(opts.held.intent, this.now(), true)?.validUntil,
               !opts.again
                 ? this.statusAnswers?.validUntil(actionDigest(opts.held.intent))
                 : undefined,
