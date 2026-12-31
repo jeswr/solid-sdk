@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
 /** Task lists and tasks, on the shared task model and the Tasks app's own folders. */
@@ -8,6 +9,7 @@ import {
   parseTracker,
   Task,
   type TaskData,
+  Tracker,
   taskSubject,
   trackerSubject,
 } from "@jeswr/solid-task-model";
@@ -82,6 +84,8 @@ export interface TaskList {
   name: string;
   tasks: string;
   archived: boolean;
+  /** Present for a SolidOS list with all its issues in one document. */
+  shared?: Tracker;
 }
 
 /** Every list the Tasks app shows: registered ones and those in its usual folder. */
@@ -106,7 +110,16 @@ export async function readLists(pod: PodPort, reader: AppReader): Promise<TaskLi
       const tracker = parseTracker(url, dataset);
       if (!tracker) return undefined;
       const tasks = tracker.stateStore && reader.allowed(tracker.stateStore);
-      if (!tasks?.endsWith("/")) return undefined;
+      if (!tasks) return undefined;
+      const shared = tasks.endsWith("/")
+        ? undefined
+        : new Tracker(trackerSubject(url), dataset, DataFactory);
+      if (
+        shared &&
+        (shared.stateDocument !== tasks ||
+          new URL(".", url).href === new URL(FOLDER, pod.root).href)
+      )
+        return undefined;
       const node = new MemoryNode(trackerSubject(url), dataset, DataFactory);
       // Half-made and half-deleted lists, which the Tasks app is still cleaning up.
       const state = [
@@ -116,7 +129,10 @@ export async function readLists(pod: PodPort, reader: AppReader): Promise<TaskLi
       if (state.includes("cleanup") || state.includes("pending")) return undefined;
       return {
         url,
-        name: line(tracker.title),
+        name:
+          line(tracker.title) ||
+          (shared ? new URL("./", url).pathname.split("/").at(-2) || "Issues" : ""),
+        ...(shared ? { shared } : {}),
         tasks,
         archived: node.terms(`${NS.PROV}invalidatedAtTime`).size > 0,
       };
@@ -132,12 +148,17 @@ export async function readLists(pod: PodPort, reader: AppReader): Promise<TaskLi
   );
 }
 
+/** The full issue IRI is the subject. A separate task file uses its usual #it. */
+function subject(url: string): string {
+  return url.includes("#") ? url : taskSubject(url);
+}
+
 /**
  * The date-only marker beside `wf:dateDue`, which makes a task due on a day, not at a time. Any
  * program may have written it, so only a real calendar date counts.
  */
 function dueDay(dataset: Store, url: string): string | undefined {
-  const node = new MemoryNode(taskSubject(url), dataset, DataFactory);
+  const node = new MemoryNode(subject(url), dataset, DataFactory);
   for (const base of SCHEDULING)
     for (const term of node.terms(`${base}dueTime`))
       if (
@@ -146,7 +167,7 @@ function dueDay(dataset: Store, url: string): string | undefined {
         isDay(term.value)
       )
         return term.value;
-  return undefined;
+  return new Task(subject(url), dataset, DataFactory).dueDay;
 }
 
 function setDue(
@@ -154,9 +175,13 @@ function setDue(
   url: string,
   due: { day: string; at: Date; timed: boolean } | undefined,
 ): void {
-  const task = new Task(taskSubject(url), dataset, DataFactory);
-  const node = new MemoryNode(taskSubject(url), dataset, DataFactory);
+  const task = new Task(subject(url), dataset, DataFactory);
+  const node = new MemoryNode(subject(url), dataset, DataFactory);
   for (const base of SCHEDULING) node.terms(`${base}dueTime`).clear();
+  if (url.includes("#") && due && !due.timed) {
+    task.dueDay = due.day;
+    return;
+  }
   task.dueDate = due?.at;
   if (due && !due.timed)
     node
@@ -165,7 +190,7 @@ function setDue(
 }
 
 function schedulingLinks(dataset: Store, url: string, name: string): boolean {
-  const node = new MemoryNode(taskSubject(url), dataset, DataFactory);
+  const node = new MemoryNode(subject(url), dataset, DataFactory);
   return SCHEDULING.some((base) => node.terms(base + name).size > 0);
 }
 
@@ -213,7 +238,11 @@ function describe(
     priority: data.priority,
     notes: block(data.description, 500),
     repeats: schedulingLinks(dataset, url, "recurrence") || undefined,
-    subtaskOf: data.parent && linkedId(pod, data.parent),
+    subtaskOf:
+      data.parent &&
+      (url.includes("#") && data.parent.startsWith(url.slice(0, url.indexOf("#") + 1))
+        ? itemId(pod, data.parent)
+        : linkedId(pod, data.parent)),
     completed:
       done && data.endedAt && Number.isFinite(+data.endedAt)
         ? isoLocal(data.endedAt, at.timeZone)
@@ -241,18 +270,34 @@ export async function readTasks(
   at: Clock,
   query: readonly string[] = [],
 ): Promise<TaskItem[]> {
-  const files = await Promise.all(lists.map((list) => reader.files(list.tasks)));
-  const owner = new Map(
-    lists.flatMap((list, index) => (files[index] ?? []).map((url) => [url, list.name] as const)),
+  const files = await Promise.all(
+    lists.map((list) => (list.shared ? [list.tasks] : reader.files(list.tasks))),
   );
-  return reader.each(owner.keys(), (document) => {
-    const data = parseTask(document.url, document.dataset);
-    if (!data) return undefined;
-    // The whole text counts, not only the part an answer shows.
-    const text = query.length ? fold(`${data.title} ${data.description ?? ""}`) : "";
-    if (!query.every((word) => text.includes(word))) return undefined;
-    return describe(pod, document, data, owner.get(document.url) ?? "", at);
+  const owners = new Map<string, TaskList[]>();
+  for (const [index, list] of lists.entries())
+    for (const url of files[index] ?? []) {
+      const entries = owners.get(url) ?? [];
+      entries.push(list);
+      owners.set(url, entries);
+    }
+  const groups = await reader.each(owners.keys(), ({ url, dataset }) => {
+    const tasks: TaskItem[] = [];
+    for (const list of owners.get(url) ?? []) {
+      const subjects = list.shared
+        ? Task.issueSubjects(dataset, list.shared.id).filter((id) => id.startsWith(`${url}#`))
+        : [url];
+      for (const id of subjects) {
+        const data = parseTask(id, dataset, list.shared);
+        if (!data) continue;
+        // The whole text counts, not only the part an answer shows.
+        const text = query.length ? fold(`${data.title} ${data.description ?? ""}`) : "";
+        if (query.every((word) => text.includes(word)))
+          tasks.push(describe(pod, { url: id, dataset }, data, list.name, at));
+      }
+    }
+    return tasks;
   });
+  return groups.flat();
 }
 
 function findList(lists: readonly TaskList[], name: string, closed: string | undefined): TaskList {
@@ -455,7 +500,9 @@ export function taskTools(
             );
             list = { url, name: "Inbox", tasks, archived: false };
           }
-          const url = new URL(`${crypto.randomUUID()}.ttl`, list.tasks).href;
+          const url = list.shared
+            ? `${list.tasks}#Iss${crypto.randomUUID()}`
+            : new URL(`${crypto.randomUUID()}.ttl`, list.tasks).href;
           const data: TaskData = {
             title: input.title,
             state: "open",
@@ -467,14 +514,49 @@ export function taskTools(
             ...(input.priority ? { priority: input.priority } : {}),
             ...(due ? { dueDate: due.at } : {}),
           };
-          const dataset = buildTask(url, data);
-          if (due) setDue(dataset, url, due);
-          await createDocument(pod, url, dataset, {
+          const destination = {
             place: `the list ${quoted(list.name)}`,
             app: "Tasks",
             listTool: "tasks_list",
             allowShared: input.allowShared,
-          });
+          };
+          let dataset: Store;
+          if (list.shared) {
+            const target = list;
+            const saved = await updateDocument(
+              pod,
+              async () =>
+                withAppReader(pod, async (reader) => {
+                  const current = (await readLists(pod, reader)).find(
+                    (entry) =>
+                      entry.url === target.url &&
+                      !entry.archived &&
+                      entry.shared &&
+                      entry.tasks === target.tasks,
+                  );
+                  if (!current?.shared) throw new EverydayToolError(MISSING);
+                  const document = await reader.document(current.tasks, "follow");
+                  if (document?.url !== current.tasks) throw new EverydayToolError(MISSING);
+                  const id = DataFactory.namedNode(url);
+                  if (
+                    document.dataset.match(id).size ||
+                    document.dataset.match(null, null, id).size
+                  )
+                    throw new EverydayToolError("This task already exists. Check tasks_list.");
+                  const added = Task.buildIssue(url, current.shared, data);
+                  if (due) setDue(added, url, due);
+                  document.dataset.addAll(added);
+                  return document;
+                }),
+              { ...destination, missing: MISSING },
+              (document) => ({ dataset: document.dataset, newText: true }),
+            );
+            dataset = saved.dataset;
+          } else {
+            dataset = buildTask(url, data);
+            if (due) setDue(dataset, url, due);
+            await createDocument(pod, url, dataset, destination);
+          }
           return jsonResult({
             added: describe(pod, { url, dataset }, data, list.name, at),
             hint: hintOf(created && "This pod had no Inbox yet, so one was created."),
@@ -532,11 +614,13 @@ export function taskTools(
           const initial = await findTask(pod, input.id);
           if (done && !input.stopRepeating) {
             const document = initial;
-            const task = parseTask(document.url, document.dataset);
-            if (
-              task?.state === "open" &&
-              schedulingLinks(document.dataset, document.url, "recurrence")
-            ) {
+            const id = document.issue?.id ?? document.url;
+            const task = parseTask(id, document.dataset, document.issue?.tracker);
+            if (task?.state === "open" && schedulingLinks(document.dataset, id, "recurrence")) {
+              if (document.issue)
+                throw new EverydayToolError(
+                  "This repeating issue shares a file. Use stopRepeating to finish it.",
+                );
               if ([title, due, notes, priority].some((value) => value !== undefined))
                 throw new EverydayToolError(
                   "Completing a repeating task moves it on to its next date, so do that in a call of its own, with only id, done and timeZone.",
@@ -547,6 +631,7 @@ export function taskTools(
           let current = initial;
           let original: TaskData | undefined;
           let originalDay: string | undefined;
+          let originalStatus: string | undefined;
           const { document, data } = await updateDocument(
             pod,
             async () => {
@@ -561,13 +646,15 @@ export function taskTools(
             },
             (document) => {
               const { dataset } = document;
-              const task = new Task(taskSubject(document.url), dataset, DataFactory);
-              const before = parseTask(document.url, dataset);
+              const id = current.issue?.id ?? document.url;
+              const task = new Task(subject(id), dataset, DataFactory);
+              if (current.issue) task.withTracker(current.issue.tracker);
+              const before = parseTask(id, dataset, current.issue?.tracker);
               if (!before)
                 throw new EverydayToolError("That id is not a task. Use an id from tasks_list.");
               // Merge unrelated edits only. A 412 is not permission to replace
               // a newer title, note, priority or date that the caller never saw.
-              const day = dueDay(dataset, document.url);
+              const day = dueDay(dataset, id);
               if (
                 original &&
                 ((title !== undefined && original.title !== before.title) ||
@@ -576,7 +663,8 @@ export function taskTools(
                   (due !== undefined &&
                     (originalDay !== day ||
                       original.dueDate?.getTime() !== before.dueDate?.getTime())) ||
-                  (done !== undefined && original.state !== before.state) ||
+                  (done !== undefined &&
+                    (original.state !== before.state || originalStatus !== task.status)) ||
                   original.project !== before.project ||
                   original.created?.getTime() !== before.created?.getTime())
               )
@@ -585,49 +673,50 @@ export function taskTools(
                 );
               original = before;
               originalDay = day;
-              const repeats = schedulingLinks(dataset, document.url, "recurrence");
+              originalStatus = task.status;
+              const repeats = schedulingLinks(dataset, id, "recurrence");
               if (done && before.state === "open") {
                 // Someone may have made it repeat since it was looked at above.
                 if (repeats && !input.stopRepeating)
                   throw new EverydayToolError(
                     "This task was changed at the same moment, so nothing was saved. Try again.",
                   );
-                task.state = "closed";
-              } else if (done === false && before.state === "closed") task.state = "open";
+              }
+              if (done !== undefined && done !== (before.state === "closed")) {
+                try {
+                  task.state = done ? "closed" : "open";
+                } catch {
+                  throw new EverydayToolError("The tracker does not allow this change of state.");
+                }
+              }
               if (title !== undefined) {
                 task.title = title;
                 // Older clients read this spelling, and must not keep showing the previous title.
-                const old = new MemoryNode(taskSubject(document.url), dataset, DataFactory).terms(
-                  OLD_TITLE,
-                );
-                if (old.size) {
+                const old = new MemoryNode(subject(id), dataset, DataFactory).terms(OLD_TITLE);
+                if (!task.isIssue && old.size) {
                   old.clear();
                   old.add(DataFactory.literal(title));
                 }
               }
               if (due === "none") {
-                if (repeats || schedulingLinks(dataset, document.url, "hasReminder"))
+                if (repeats || schedulingLinks(dataset, id, "hasReminder"))
                   throw new EverydayToolError(
                     "This task repeats or has a reminder, which need its due date. Change the date instead, or ask the person to edit it in the Tasks app.",
                   );
-                setDue(dataset, document.url, undefined);
+                setDue(dataset, id, undefined);
               } else if (due) {
                 const time =
                   dueTime === undefined
-                    ? timeOfDay(before.dueDate, dueDay(dataset, document.url), at)
+                    ? timeOfDay(before.dueDate, dueDay(dataset, id), at)
                     : dueTime;
-                setDue(
-                  dataset,
-                  document.url,
-                  resolveDue(due, time === "none" ? undefined : time, at),
-                );
+                setDue(dataset, id, resolveDue(due, time === "none" ? undefined : time, at));
               }
               const written = notes?.trim() || undefined;
               if (notes !== undefined) task.description = written;
               if (priority !== undefined)
                 task.priority = priority === "none" ? undefined : priority;
               task.modified = new Date();
-              const data = parseTask(document.url, dataset);
+              const data = parseTask(id, dataset, current.issue?.tracker);
               if (!data)
                 throw new EverydayToolError(
                   "This task holds something that can't be changed here. Ask the person to edit it in the Tasks app.",
@@ -638,7 +727,15 @@ export function taskTools(
               return { document, data, newText };
             },
           );
-          return jsonResult({ updated: describe(pod, document, data, current.list, at) });
+          return jsonResult({
+            updated: describe(
+              pod,
+              { url: current.issue?.id ?? document.url, dataset: document.dataset },
+              data,
+              current.list,
+              at,
+            ),
+          });
         }),
       },
       readOnly,
@@ -689,7 +786,7 @@ async function completeRepeat(pod: PodPort, document: ListedTask, task: TaskData
   };
 }
 
-type ListedTask = AppDocument & { list: string };
+type ListedTask = AppDocument & { list: string; issue?: { id: string; tracker: Tracker } };
 
 /** The task an id names, directly in the folder of one of the lists the Tasks app shows. */
 async function findTask(pod: PodPort, id: string): Promise<ListedTask> {
@@ -702,6 +799,26 @@ async function findTask(pod: PodPort, id: string): Promise<ListedTask> {
   return withAppReader(pod, async (reader) => {
     if (!reader.allowed(url)) throw new EverydayToolError(MISSING);
     const lists = await readLists(pod, reader);
+    const shared = lists.filter((list) => list.shared && list.tasks === url);
+    const fragment = new URL(id, pod.root).hash;
+    if (shared.length) {
+      if (!fragment) throw new EverydayToolError(MISSING);
+      const issueId = url + fragment;
+      const document = await reader.document(url, "follow");
+      if (document?.url !== url) throw new EverydayToolError(MISSING);
+      for (const list of shared) {
+        if (
+          list.archived ||
+          !list.shared ||
+          !Task.issueSubjects(document.dataset, list.shared.id).includes(issueId)
+        )
+          continue;
+        if (parseTask(issueId, document.dataset, list.shared))
+          return { ...document, list: list.name, issue: { id: issueId, tracker: list.shared } };
+      }
+      throw new EverydayToolError(MISSING);
+    }
+    if (fragment && fragment !== "#it") throw new EverydayToolError(MISSING);
     const list = lists.find(({ tasks, archived }) => !archived && tasks === folder);
     if (list) {
       // Resolve membership as the list does. An alias is not the selected
@@ -730,6 +847,10 @@ export async function removeTask(
   confirm: (title: string) => void,
 ) {
   const document = await findTask(pod, id);
+  if (document.issue)
+    throw new EverydayToolError(
+      "This task shares a file with other issues. Complete it with tasks_update.",
+    );
   const task = parseTask(document.url, document.dataset);
   if (!task) throw new EverydayToolError("That id is not a task. Use an id from tasks_list.");
   confirm(task.title);

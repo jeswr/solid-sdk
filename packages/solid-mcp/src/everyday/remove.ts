@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** Removing one everyday item, whatever kind it is. */
 import { z } from "zod";
@@ -71,7 +72,7 @@ export function removeTool(
           type === "event"
             ? await removeEvent(pod, { ...input, id }, at, confirm)
             : type === "task"
-              ? await removeTask(pod, id, at, confirm)
+              ? await removeTask(pod, input.id, at, confirm)
               : type === "note"
                 ? await removeNote(pod, id, confirm)
                 : type === "contact"
