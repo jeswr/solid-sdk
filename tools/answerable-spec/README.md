@@ -85,12 +85,14 @@ The part [`flows`](src/parts/flows.ts) compares what a recording says with the m
 conversation. A match is no proof that the run followed the specification, and "not checked" means
 just that. See [`formal/flows`](../../docs/specs/agent/formal/flows/README.md).
 
-## The overview tables
+## The tables of documents 00, 01 and 06
 
-[`formal/overview/checks-and-layers.ttl`](../../docs/specs/agent/formal/overview/checks-and-layers.ttl)
-says which layers each check draws on. The part [`foundation`](src/parts/foundation.ts) compares that
-with the table of checks in document 00, and the layers and kinds of message of document 01
-with the published vocabularies. It writes nothing.
+The part [`foundation`](src/parts/foundation.ts) writes six tables: the checks and their layers in
+document 00, the layers and the kinds of message in document 01, and the inbound checks, the outbound
+checks and the outcomes in document 06. Their content comes from the published vocabularies and from
+`formal/answerable-decision-semantics.ttl`. [`formal/overview/`](../../docs/specs/agent/formal/overview/)
+adds what only a table says: the order of its rows, the layers that a check draws on, and a few words
+about an outcome.
 
 ## The profile tables
 
