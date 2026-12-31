@@ -76,7 +76,7 @@ async function invite(page: Page) {
   await expect(button(page, "Copy private link")).toBeVisible();
   await screen(page, "offered");
 }
-async function request(page: Page, proposal: HostingActionData) {
+async function request(page: Page, proposal: HostingActionData, review = true) {
   const offer = await page.evaluate(() => {
     const pod = window.__suiteDemoPod;
     const row = pod?.snapshot().resources.find(([url]) => url.endsWith("/brief.ttl"));
@@ -117,7 +117,7 @@ async function request(page: Page, proposal: HostingActionData) {
     { url: offer.request, tag: offer.tag, body },
   );
   expect(status).toBe(true);
-  await button(page, "Check requests").click();
+  if (review) await button(page, "Check requests").click();
 }
 test.beforeEach(({ page }) => seedDemoSession(page));
 test("a named invitation, host approval, exact edits, history, removal, withdrawal and deletion", async ({
@@ -173,4 +173,91 @@ test("copying a live event leaves the original open and copies no access or onli
   await button(form, "Save draft").click();
   await expect(page.getByRole("heading", { name: "After work games" })).toBeVisible();
   await expect(page.getByText("No guests yet", { exact: true })).toBeVisible();
+});
+
+test("a replacement during review stays private until the host reads it and decides again", async ({
+  page,
+}) => {
+  await start(page);
+  await invite(page);
+  await request(page, { operation: "accept" });
+  await button(page, "Confirm co-host").click();
+  await expect(button(page, "Copy private link")).toHaveCount(0);
+  const review = page.getByRole("region", { name: "Review request" });
+  await request(page, { operation: "edit", detailField: "location", actionText: "Lake garden" });
+  await expect(review).toContainText("Lake garden");
+  await request(
+    page,
+    { operation: "edit", detailField: "location", actionText: "West garden" },
+    false,
+  );
+  await button(review, "Apply edit").click();
+  await expect(page.getByText(/Something changed. Check the latest details/)).toBeVisible();
+  await expect(page.getByText("West garden", { exact: true })).toHaveCount(0);
+  await screen(page, "changed-review");
+  await button(page, "Check requests").click();
+  await expect(review).toContainText("West garden");
+  await expect(review).toContainText("North orchard");
+  await button(review, "Reject").click();
+  await expect(page.getByText("Request rejected", { exact: true })).toBeVisible();
+  await expect(page.getByText("North orchard", { exact: true })).toBeVisible();
+  await button(page, "Tell guests").click();
+  const dialog = page.getByRole("dialog", { name: "Tell guests" });
+  await expect(button(dialog, "Send invitation")).toBeDisabled();
+  await dialog.getByRole("radio", { name: "Event update" }).check();
+  await expect(button(dialog, "Send update")).toBeDisabled();
+  await dialog.getByRole("checkbox").check();
+  await expect(button(dialog, "Send update")).toBeEnabled();
+  await screen(page, "message");
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Tell guests")).toBeFocused();
+});
+test("an unknown file stops deletion until the owner resolves it, even across reload", async ({
+  page,
+}) => {
+  await start(page);
+  await button(page, "Stop sharing").click();
+  await button(page.getByRole("alertdialog"), "Stop sharing").click();
+  await expect(button(page, "Delete event")).toBeEnabled();
+  const other = await page.evaluate(async () => {
+    const pod = window.__suiteDemoPod;
+    const event = pod
+      ?.snapshot()
+      .resources.find(([url]) => url.includes("/hosted/events/") && url.endsWith("/index.ttl"));
+    if (!pod || !event) throw Error("Missing draft");
+    const url = new URL("family.txt", event[0]).href;
+    if (
+      !(
+        await pod.fetch(url, {
+          method: "PUT",
+          headers: { "if-none-match": "*", "content-type": "text/plain" },
+          body: "Keep this file",
+        })
+      ).ok
+    )
+      throw Error("Could not put test file");
+    return url;
+  });
+  await button(page, "Delete event").click();
+  await button(page.getByRole("alertdialog"), "Delete event").click();
+  await expect(button(page, "Finish deletion")).toBeEnabled();
+  await screen(page, "unknown-file");
+  await page.reload();
+  await expect(button(page, "Finish deletion")).toBeEnabled();
+  const text = await page.evaluate(async (url) => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw Error("Missing pod");
+    const response = await pod.fetch(url);
+    const version = response.headers.get("etag");
+    if (
+      !response.ok ||
+      !version ||
+      !(await pod.fetch(url, { method: "DELETE", headers: { "if-match": version } })).ok
+    )
+      throw Error("Unknown file missing");
+    return response.text();
+  }, other);
+  expect(text).toBe("Keep this file");
+  await button(page, "Finish deletion").click();
+  await expect(page.getByRole("heading", { name: title })).toHaveCount(0);
 });
