@@ -5,11 +5,13 @@
  * under either agreement. The engine keeps such a message, and the adapter sends it once the
  * peer's receipt settles the replacement.
  */
+
 import { A2A_BINDING, a2aResponse } from "@jeswr/agent-reference/bindings/a2a";
 import { envelopeBytes, type HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
 import {
   FictionalAuthorizationServer,
   mcpDiscovery,
+  mcpResponse,
   mcpToolList,
   readMcpRequest,
 } from "@jeswr/agent-reference/bindings/mcp";
@@ -24,24 +26,35 @@ import {
   signStatement,
 } from "@jeswr/agent-reference/mechanisms/statements";
 import { TrustStore } from "@jeswr/agent-reference/mechanisms/trust";
-import { CONFIG_TRANSPORT_A2A } from "@jeswr/agent-reference/profile/configurations";
+import {
+  CONFIG_ED25519,
+  CONFIG_TRANSPORT_A2A,
+} from "@jeswr/agent-reference/profile/configurations";
 import {
   AgentRuntime,
   type OutboundMessage,
   type StepResult,
 } from "@jeswr/agent-reference/runtime/agent";
 import type { HandlerContext, OperationHandler } from "@jeswr/agent-reference/runtime/operations";
+import { wireDigest } from "@jeswr/agent-reference/runtime/transmission";
 import { Cast, craftSigned, mandateOf, signClaim } from "@jeswr/agent-reference/scenarios/common";
 import { MemoryLedger } from "@jeswr/agent-reference/store/ledger";
 import { MemoryStateStore } from "@jeswr/agent-reference/store/state";
 import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import type { OwnListEntry } from "@jeswr/agent-reference/trust/resolver";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
+import { AsyncResource } from "async_hooks";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, expect, test, vi } from "vitest";
-import { Adapter, type Carriage, type Operation, trackCheckpoint } from "../src/adapter.js";
+import {
+  Adapter,
+  type Carriage,
+  type InboxReceipt,
+  type Operation,
+  trackCheckpoint,
+} from "../src/adapter.js";
 import { approvalRequest } from "../src/approvals.js";
 import { answerRequest } from "../src/approve.js";
 import { DIRECT_BINDING, directCarriage, peerCarriage } from "../src/carriage.js";
@@ -51,6 +64,8 @@ const step = "urn:step:quote";
 const supplier = { name: "supplier", actor: "urn:agent:supplier", party: "urn:party:supplier" };
 const buyer = { name: "buyer", actor: "urn:agent:buyer", party: "urn:party:buyer" };
 const endpoint = "https://supplier.example/a2a";
+const counterStep = "urn:step:fictional-counteroffer";
+const model = { id: "urn:model:fictional-quote", version: "0.1" };
 const quote = { price: 450, currency: "GBP" };
 const directory = "urn:directory:buyer";
 const cleanups: (() => void)[] = [];
@@ -102,11 +117,19 @@ const ordinary = (runtime: AgentRuntime, version: string, conversation: string) 
 async function fixture({
   ask = false,
   version = "0.2",
+  counter = false,
+  direct01 = false,
+  askCounter = false,
   controllers = 0,
   asksToTell = false,
 }: {
   ask?: boolean;
   version?: string;
+  counter?: boolean;
+  /** The supplier asks before it makes a counteroffer. */
+  askCounter?: boolean;
+  /** Both sides also accept a direct configuration under version 0.1. */
+  direct01?: boolean;
   /** How many controllers of the buyer's organisation have to approve a step. */
   controllers?: number;
   /** Whether the buyer's agent may ask its principal about free text for the supplier. */
@@ -125,7 +148,11 @@ async function fixture({
     action: "use" as const,
     target,
   });
-  await cast.add(supplier, mandateOf("supplier", [rule(operation.id), rule(step)]), [operation.id]);
+  await cast.add(
+    supplier,
+    mandateOf("supplier", [rule(operation.id), rule(step)], askCounter ? [rule(counterStep)] : []),
+    [operation.id],
+  );
   await cast.add(
     buyer,
     ask
@@ -195,7 +222,7 @@ async function fixture({
       pattern: "negotiate",
       access: "public",
       roles: ["initiator", "responder"],
-      models: [],
+      models: [model],
       effects: [],
       outcomes: [],
     },
@@ -205,9 +232,11 @@ async function fixture({
       vocabulary: {
         "terms.price": { type: "number", values: [450] },
         "terms.currency": { type: "code", values: ["GBP"] },
+        "terms.end": { type: "date" },
       },
     },
     agreementDelivery: "offeror",
+    agreementEnd: (terms) => terms.toObject().end as string | undefined,
     intentForProposal: intent(operation.id),
     intentForInvoke: intent(step),
     onProposal: (ctx) => ({ type: "accept", intent: intent(operation.id)(ctx) }),
@@ -220,6 +249,7 @@ async function fixture({
   };
   const gates = {
     configuration: { ...BASELINE, versions: { commitments: version } },
+    ...(direct01 && { configurations: { [CONFIG_ED25519]: BASELINE } }),
     ...(controllers && {
       reliance: {
         id: "urn:reliance:roles",
@@ -235,8 +265,24 @@ async function fixture({
       },
     }),
   };
-  const peer = (await cast.runtime("supplier", [handler], [], [CONFIG_TRANSPORT_A2A], { gates }))
-    .runtime;
+  const countering: OperationHandler = {
+    ...handler,
+    onProposal: (ctx) => ({
+      type: "counter",
+      terms: { ...quote, end: "2027-02-01T00:00:00Z" },
+      intent: intent(askCounter ? counterStep : operation.id)(ctx),
+    }),
+  };
+  // Counteroffers go directly. A2A is for the rest.
+  const configuration = counter ? CONFIG_ED25519 : CONFIG_TRANSPORT_A2A;
+  const accepted = [configuration, ...(direct01 ? [CONFIG_ED25519] : [])];
+  const { runtime: peer } = await cast.runtime(
+    "supplier",
+    [counter ? countering : handler],
+    [],
+    accepted,
+    { gates },
+  );
 
   const saved = new MemoryStateStore();
   const ledger = new MemoryLedger();
@@ -251,20 +297,38 @@ async function fixture({
   let custom: ((runtime: AgentRuntime) => Promise<StepResult>) | undefined;
   let ownList: OwnListEntry[] = [];
   const agent = cast.get("buyer");
-  async function open() {
+  async function open(wrap = (carry: Carriage) => carry) {
     const tracked = trackCheckpoint(saved);
     const loaded = await TrustStore.load(cast.trust.get("buyer"));
     const resolver = cast.ownListResolver("buyer", loaded);
+    const receipts = new Map<string, InboxReceipt>();
     ownList = required((resolver as unknown as { opts: { ownList: OwnListEntry[] } }).opts.ownList);
     const runtime = await AgentRuntime.create({
       identity: { actor: buyer.actor, party: buyer.party },
       actorKeys: [agent.actorKey],
       mandateJws: agent.mandateJws,
       representationJws: agent.representationJws,
-      accepted: [CONFIG_TRANSPORT_A2A],
+      accepted,
       core: { id: "urn:test:scripted-core", version: "1", kind: "scripted" },
       trust: loaded,
-      handlers: [handler],
+      handlers: [
+        {
+          ...handler,
+          // The host notes each offer that was admitted.
+          onProposal: (ctx, body) => {
+            const { id, createdAt } = required(ctx.message);
+            receipts.set(id, {
+              id,
+              claimType: "message:receipt",
+              source: supplier.actor,
+              terms: { agreement: null },
+              quality: { method: "reported-by-peer", asOf: createdAt },
+              content: {},
+            });
+            return required(handler.onProposal)(ctx, body);
+          },
+        },
+      ],
       store: tracked.store,
       ledger,
       now,
@@ -291,31 +355,36 @@ async function fixture({
           },
         ],
       ]),
-      carry: peerCarriage({ kind: "a2a", actor: supplier.actor, endpoint }, async (_url, frame) => {
-        await leaving?.(frame);
-        const result = await peer.receive(
-          { carriage: "a2a-request", frame },
-          { binding: A2A_BINDING },
-        );
-        arrived.push(result.kind ?? result.disposition);
-        // A peer that has nothing to say, for example to a receipt, gives an empty result.
-        if (result.kind === "receipt" && result.outbound.length === 0) {
-          const { id } = JSON.parse(Buffer.from(frame.body).toString());
-          return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, result: {} }) };
-        }
-        const reply = required(result.outbound[0]);
-        answers.push(reply);
-        const repeated = result.disposition === "duplicate";
-        if (repeated ? loseRepeats : lose !== undefined && result.kind === lose) {
-          if (!repeated) lose = undefined;
-          throw new Error("the reply was lost");
-        }
-        // The answer to a repeated acceptance names no message, so take the id of the request.
-        const { id } = JSON.parse(Buffer.from(frame.body).toString()) as { id: string };
-        return a2aResponse(carriageBytes(reply.wire), id, frame.path);
-      }),
+      carry: wrap(
+        counter
+          ? directCarriage(peer)
+          : peerCarriage({ kind: "a2a", actor: supplier.actor, endpoint }, async (_url, frame) => {
+              await leaving?.(frame);
+              const result = await peer.receive(
+                { carriage: "a2a-request", frame },
+                { binding: A2A_BINDING },
+              );
+              arrived.push(result.kind ?? result.disposition);
+              // A peer that has nothing to say, for example to a receipt, gives an empty result.
+              if (result.kind === "receipt" && result.outbound.length === 0) {
+                const { id } = JSON.parse(Buffer.from(frame.body).toString());
+                return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, result: {} }) };
+              }
+              const reply = required(result.outbound[0]);
+              answers.push(reply);
+              const repeated = result.disposition === "duplicate";
+              if (repeated ? loseRepeats : lose !== undefined && result.kind === lose) {
+                if (!repeated) lose = undefined;
+                throw new Error("the reply was lost");
+              }
+              // The answer to a repeated acceptance names no message, so take the id of the request.
+              const { id } = JSON.parse(Buffer.from(frame.body).toString()) as { id: string };
+              return a2aResponse(carriageBytes(reply.wire), id, frame.path);
+            }),
+      ),
       requestKey: agent.actorKey,
       ledger,
+      receipts,
       checkpoint: tracked.checkpoint,
       now,
     });
@@ -338,14 +407,14 @@ async function fixture({
       terms: { ...terms },
       models: [],
       discover: false,
-      configuration: CONFIG_TRANSPORT_A2A,
+      configuration,
     });
     return required(started.outbound[0]);
   };
   const first = await offer(quote);
   await deliver(first);
   digest = (first.message.body as { termsDigest: string }).termsDigest;
-  expect(arrived).toEqual(["accept"]);
+  expect(arrived).toEqual(counter ? [] : ["accept"]);
   /** Accept a replacement whose receipt is lost, so it stays pending for the buyer. */
   const replace = async () => {
     const change = await offer({ ...quote, replaces: [digest] });
@@ -366,6 +435,16 @@ async function fixture({
     digest,
     replace,
     peer,
+    /** The supplier's MCP authorization, and a token for it. */
+    channel: async () => {
+      const key = cast.get("supplier").actorKey;
+      const peerServer = new FictionalAuthorizationServer("https://channel.example", endpoint, key);
+      return {
+        peerServer,
+        token: await peerServer.token(peerServer.authorize({ resource: endpoint })),
+      };
+    },
+    saved,
     directory,
     pin: (gate: { leaving?: typeof leaving; custom?: typeof custom }) => {
       if (gate.leaving) leaving = gate.leaving;
@@ -381,10 +460,24 @@ async function fixture({
       lose = kind;
       loseRepeats = kind === "accept";
     },
-    async restart() {
+    /** `wrap` changes the carriage before the adapter starts. */
+    async restart(wrap?: (carry: Carriage) => Carriage) {
       current.runtime.close();
-      current = await open();
+      current = await open(wrap);
     },
+    /** The principal's signed stop or resume. */
+    instruct: async (action: "stop" | "resume", sequence: number) =>
+      current.runtime[action](
+        await signPrincipalInstruction(agent.ownerKey, {
+          type: "PrincipalInstruction",
+          actor: buyer.actor,
+          issuer: buyer.party,
+          action,
+          sequence,
+          issuedAt: now().toISOString(),
+          validUntil: "2026-12-13T10:00:00Z",
+        }),
+      ),
     advance: (ms: number) => {
       time += ms;
     },
@@ -606,6 +699,63 @@ test("a step released just before a crash is sent after the restart", async () =
   expect(f.arrived.filter((kind) => kind === "invoke")).toHaveLength(1);
 });
 
+test.each([
+  "while the adapter runs",
+  "after a restart",
+  "after a stop has ended",
+])("an offer that could not leave is sent later, %s", async (when) => {
+  const f = await fixture();
+  const seen = f.arrived.length;
+  let down = true;
+  f.pin({
+    custom: (runtime) =>
+      runtime.startNegotiation({
+        peer: supplier,
+        operation,
+        terms: { ...quote, replaces: [f.digest] },
+        models: [],
+        discover: false,
+        configuration: CONFIG_TRANSPORT_A2A,
+      }),
+  });
+  const { options } = f.adapter as unknown as { options: { carry: Carriage } };
+  const { carry } = options;
+  // The discovery of the peer's tools fails, before the message is sent.
+  const { peerServer, token } = await f.channel();
+  const unreachable = peerCarriage(
+    { kind: "mcp", actor: supplier.actor, endpoint, token },
+    async (_url, frame) => {
+      methods.push(readMcpRequest(frame, peerServer).method);
+      throw new Error("connection refused");
+    },
+  );
+  const methods: string[] = [];
+  options.carry = transmitting((...args) => (down ? unreachable : carry)(...args));
+  const proposed = await f.adapter.propose("custom", {});
+  await f.adapter.pollApprovals();
+  const waiting = { outcome: "go", receipt: { delivery: "waiting" } };
+  expect(await f.adapter.status(proposed.id)).toMatchObject(waiting);
+  expect(f.arrived).toHaveLength(seen);
+  expect(new Set(methods)).toEqual(new Set(["server/discover"]));
+  down = false;
+  if (when === "after a stop has ended") {
+    await f.instruct("stop", 1);
+    f.advance(30_000);
+    await f.adapter.pollApprovals();
+    expect(f.arrived).toHaveLength(seen);
+    await f.instruct("resume", 2);
+  }
+  if (when === "after a restart") await f.restart();
+  else {
+    f.advance(30_000);
+    await f.adapter.pollApprovals();
+  }
+  expect(f.arrived.slice(seen)).toEqual(["propose", "receipt"]);
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(f.arrived.filter((kind) => kind === "propose")).toHaveLength(1);
+});
+
 test("an uncertain send of a released step is reported as unresolved and not repeated", async () => {
   const f = await fixture();
   const { conversation, receipt } = await f.replace();
@@ -683,14 +833,13 @@ test.each([
   }
 });
 
-test.each([
-  "approve",
-  "deny",
-] as const)("a question that comes up when the step is released is asked (%s)", async (decision) => {
-  const f = await fixture();
-  const { conversation, receipt } = await f.replace();
-  const proposed = await f.adapter.propose("step", { conversation });
-  const { outbound: gate, approvalQuestions } = f.runtime as unknown as {
+/** The gate asks the principal once before it releases a message of this kind. */
+function askOnRelease(
+  runtime: AgentRuntime,
+  kind: OutboundMessage["kind"] = "invoke",
+  recipient = supplier.party,
+) {
+  const { outbound: gate, approvalQuestions } = runtime as unknown as {
     outbound: OutboundGate;
     approvalQuestions: Map<string, string>;
   };
@@ -698,13 +847,13 @@ test.each([
   let held = false;
   vi.spyOn(gate, "checkMessage").mockImplementation((message, options) => {
     const result = check(message, options);
-    if (message.kind !== "invoke" || held) return result;
+    if (message.kind !== kind || held) return result;
     held = true;
     const intent: ActionIntent = {
       action: "distribute",
       operation: operation.id,
       target: operation.id,
-      recipient: supplier.party,
+      recipient,
       conversation: message.conversation,
       parameters: {
         messageDigest: required((options as { documentDigest?: string }).documentDigest),
@@ -720,6 +869,16 @@ test.each([
       intent,
     };
   });
+}
+
+test.each([
+  "approve",
+  "deny",
+] as const)("a question that comes up when the step is released is asked (%s)", async (decision) => {
+  const f = await fixture();
+  const { conversation, receipt } = await f.replace();
+  const proposed = await f.adapter.propose("step", { conversation });
+  askOnRelease(f.runtime);
   await f.deliver(receipt);
   const asked = await f.adapter.status(proposed.id);
   if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
@@ -863,7 +1022,8 @@ test.each([
   "waits",
   "waits after an approval",
   "was released",
-] as const)("a crash before the adapter saves keeps the proposal with a step that %s", async (kind) => {
+  "is an offer",
+] as const)("after a crash before the adapter saves, the status is unknown for a step that %s", async (kind) => {
   const f = await fixture({ ask: kind === "waits after an approval" });
   if (kind === "waits after an approval") {
     const asked = await f.adapter.propose("step", { conversation: f.first.conversation });
@@ -892,7 +1052,16 @@ test.each([
   const copy = join(f.directory, "copy");
   f.pin({
     custom: async (runtime) => {
-      const result = await request(runtime, conversation);
+      const result = await (kind === "is an offer"
+        ? runtime.startNegotiation({
+            peer: supplier,
+            operation,
+            terms: { ...quote, replaces: [f.digest] },
+            models: [],
+            discover: false,
+            configuration: CONFIG_TRANSPORT_A2A,
+          })
+        : request(runtime, conversation));
       cpSync(statuses, copy, { recursive: true });
       runtime.close();
       return { ...result, outbound: [] };
@@ -906,16 +1075,14 @@ test.each([
   rmSync(statuses, { recursive: true });
   cpSync(copy, statuses, { recursive: true });
   await f.restart();
-  if (change) {
-    expect(await f.adapter.status(id)).toMatchObject({ outcome: "waiting" });
-    await f.deliver(change.receipt);
-  }
-  // The step went out once. What else the operation made is not known, so it is not completed.
-  expect(await f.adapter.status(id)).toMatchObject({
-    outcome: "go",
-    receipt: { conversation, delivery: "unresolved", messages: [expect.any(String)] },
-  });
-  expect(f.arrived.filter((arrival) => arrival === "invoke")).toHaveLength(1);
+  // Nothing saved says which messages the operation made, so the host does not guess.
+  const unknown = { id, outcome: "unknown", reason: "interrupted" };
+  expect(await f.adapter.status(id)).toEqual(unknown);
+  if (change) await f.deliver(change.receipt);
+  expect(await f.adapter.status(id)).toEqual(unknown);
+  // The message still went out, once.
+  const sent = kind === "is an offer" ? "propose" : "invoke";
+  expect(f.arrived.filter((arrival) => arrival === sent)).toHaveLength(1);
 });
 
 test("each waiting step keeps its own pause", async () => {
@@ -987,9 +1154,20 @@ test("an acceptance that was sent goes again when the process stopped before its
   });
 });
 
-test("an acceptance without its final answer goes again while the adapter runs", async () => {
+test.each([
+  true,
+  false,
+])("an acceptance without its final answer goes again while the adapter runs (marked: %s)", async (marked) => {
   const f = await fixture();
-  const { conversation } = await f.replace();
+  const { options } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  const accepts: string[] = [];
+  const wrapped: Carriage = (runtime, out) => {
+    if (out.kind === "accept") accepts.push(JSON.stringify(out.wire));
+    return carry(runtime, out);
+  };
+  options.carry = marked ? transmitting(wrapped) : wrapped;
+  const { conversation, receipt } = await f.replace();
   const proposed = await f.adapter.propose("step", { conversation });
   const repeats = () => f.arrived.filter((kind) => kind === "duplicate").length;
   await f.adapter.pollApprovals();
@@ -1011,7 +1189,17 @@ test("an acceptance without its final answer goes again while the adapter runs",
   f.advance(3_600_000);
   await f.adapter.pollApprovals();
   expect(repeats()).toBe(2);
+  // The first try and both repeats have the same bytes, and so has the final answer.
+  expect(accepts).toHaveLength(3);
+  expect(new Set(accepts).size).toBe(1);
+  const finals = f.answers.filter(({ id }) => id === receipt.id);
+  expect(finals).toHaveLength(3);
+  expect(new Set(finals.map(({ wire }) => JSON.stringify(wire))).size).toBe(1);
 });
+
+/** A carriage of the test that stands for one that uses the engine's `transmit`. */
+const transmitting = (carry: Carriage): Carriage =>
+  Object.assign(carry, { transmits: true as const });
 
 type Internals = {
   options: { carry: Carriage };
@@ -1022,9 +1210,9 @@ type Internals = {
 test("a due step ends at its expiry even when its carriage always fails first", async () => {
   const f = await fixture();
   const { options } = f.adapter as unknown as Internals;
-  options.carry = async () => {
+  options.carry = transmitting(async () => {
     throw new Error("the peer's tools could not be read");
-  };
+  });
   const proposed = await f.adapter.propose("step", { conversation: f.first.conversation });
   expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "waiting" } });
   f.advance(366 * 86_400_000);
@@ -1096,11 +1284,11 @@ test("an error for one message does not hold back the others of its batch", asyn
     },
   );
   let first = true;
-  options.carry = (runtime, out) => {
+  options.carry = transmitting((runtime, out) => {
     const chosen = first ? failing : carry;
     first = false;
     return chosen(runtime, out);
-  };
+  });
   f.pin({
     custom: async (runtime) => {
       const one = await request(runtime, f.first.conversation);
@@ -1158,11 +1346,11 @@ test.each([
     vi.spyOn(f.runtime, "owedCommitments").mockReturnValue(messages);
   }
   const sent: string[] = [];
-  adapter.options.carry = async (_runtime, { id }) => {
+  adapter.options.carry = transmitting(async (_runtime, { id }) => {
     sent.push(id);
     vi.spyOn(f.runtime, "principalControl").mockReturnValue({ ...running, stopped: true });
     return "waiting";
-  };
+  });
   await adapter.advanceAgreements();
   expect(sent).toHaveLength(1);
   expect(adapter.retries.tries.has(required(messages.find(({ id }) => id !== sent[0])).id)).toBe(
@@ -1339,10 +1527,10 @@ test("a proposal with an acceptance is completed only with the final answer", as
   const { options } = f.adapter as unknown as Internals;
   const { carry } = options;
   // The peer gives a result, and its final answer is not in it.
-  options.carry = async (runtime, out) => {
+  options.carry = transmitting(async (runtime, out) => {
     await carry(runtime, out);
     return [];
-  };
+  });
   f.pin({
     custom: (runtime) => runtime.receive(carriageBytes(change.wire), { binding: DIRECT_BINDING }),
   });
@@ -1392,33 +1580,569 @@ test("a refused approval takes no message that another caller parks", async () =
   expect(readFileSync(file, "utf8")).not.toContain("urn:uuid:parked");
 });
 
-test("a message parked beside an approved one belongs to the proposal", async () => {
+test.each([
+  "operation",
+  "approval",
+])("what another caller saves during an %s belongs to no proposal", async (when) => {
   const f = await fixture({ ask: true });
-  const asked = await f.adapter.propose("step", { conversation: f.first.conversation });
-  if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
-  await f.answer(asked.requestId);
-  const submit = f.runtime.submitApproval.bind(f.runtime);
-  vi.spyOn(f.runtime, "submitApproval").mockImplementation(async (jws) => {
-    const result = await submit(jws);
-    const parked = {
-      id: "urn:uuid:parked",
-      conversation: f.first.conversation,
-      state: "waiting" as const,
-    };
-    const messages = f.runtime.agreementMessages.bind(f.runtime);
-    vi.spyOn(f.runtime, "agreementMessages").mockImplementation(
-      () => [...messages(), parked] as ReturnType<typeof messages>,
-    );
-    const progress = f.runtime.messageProgress.bind(f.runtime);
-    vi.spyOn(f.runtime, "messageProgress").mockImplementation((id) =>
-      id === parked.id ? { state: "kept", released: false } : progress(id),
-    );
-    return result;
+  const others: string[] = [];
+  /** Another part of the program makes an offer that does not leave. */
+  const other = async () => {
+    const { outbound } = await f.runtime.startNegotiation({
+      peer: supplier,
+      operation,
+      terms: { ...quote, replaces: [f.digest] },
+      models: [],
+      discover: false,
+      configuration: CONFIG_TRANSPORT_A2A,
+    });
+    others.push(required(outbound[0]).id);
+  };
+  const caller = new AsyncResource("another caller");
+  f.pin({
+    custom: async (runtime) => {
+      if (when === "operation") await caller.runInAsyncScope(other);
+      return request(runtime, f.first.conversation);
+    },
   });
+  const asked = await f.adapter.propose("custom", {});
+  if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
+  if (when === "approval") {
+    await f.answer(asked.requestId);
+    const submit = f.runtime.submitApproval.bind(f.runtime);
+    vi.spyOn(f.runtime, "submitApproval").mockImplementation(async (jws) => {
+      const result = submit(jws);
+      await caller.runInAsyncScope(other);
+      return result;
+    });
+    expect(await f.adapter.status(asked.id)).toMatchObject({
+      outcome: "go",
+      receipt: { messages: [expect.any(String)] },
+    });
+  }
+  const file = readFileSync(join(f.directory, "proposals", asked.id), "utf8");
+  expect(others).toHaveLength(1);
+  expect(file).not.toContain(others[0]);
+});
+
+const offerAgain = (runtime: AgentRuntime, digest: string, configuration: string) =>
+  runtime.startNegotiation({
+    peer: supplier,
+    operation,
+    terms: { ...quote, replaces: [digest] },
+    models: [],
+    discover: false,
+    configuration,
+  });
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+/** Look for messages that are still due, until every pause is over. */
+const pollLater = async (f: Fixture) => {
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+};
+const statusOf = (f: Fixture, message: string) =>
+  f.runtime.transmissions().find(({ messageId }) => messageId === message)?.status;
+/** What the record says about each attempt to send this message. */
+const attemptsOf = (f: Fixture, sent: string) =>
+  f.ledger
+    .entries()
+    .map(({ record }) => record as Record<string, unknown>)
+    .filter(({ type, message }) => type === "transmission" && message === sent)
+    .map(({ status }) => status);
+/** What the engine's saved state says about this message. */
+const savedStatus = (f: Fixture, message: string) => f.saved.load().transmissions[message]?.status;
+
+test("a counteroffer goes back as the reply, and nothing sends it on its own", async () => {
+  const f = await fixture({ counter: true });
+  const mine = required((await offerAgain(f.runtime, f.digest, CONFIG_ED25519)).outbound[0]);
+  const { outbound } = await f.peer.receive(carriageBytes(mine.wire), { binding: DIRECT_BINDING });
+  const counter = required(outbound[0]);
+  expect(f.peer.conversation(counter.conversation)?.openProposal).toMatchObject({
+    id: counter.id,
+    by: "self",
+  });
+  expect(f.peer.agreementMessages()).toEqual([]);
+  // The peer that asks again with the same message still gets it.
+  const repeated = await f.peer.receive(carriageBytes(mine.wire), { binding: DIRECT_BINDING });
+  expect(repeated.outbound.map(({ id }) => id)).toEqual([counter.id]);
+});
+
+test("a counteroffer that a question held is listed once the answer lets it go", async () => {
+  const f = await fixture({ counter: true });
+  const mine = required((await offerAgain(f.runtime, f.digest, CONFIG_ED25519)).outbound[0]);
+  askOnRelease(f.peer, "propose", buyer.party);
+  const held = await f.peer.receive(carriageBytes(mine.wire), { binding: DIRECT_BINDING });
+  const digest = required(held.pendingApproval).actionDigest;
+  const { outbound } = await f.peer.submitApproval(
+    await f.cast.approval("supplier", digest, mine.conversation),
+  );
+  expect(outbound.map(({ kind }) => kind)).toEqual(["propose"]);
+  // Its call is over, so the host has to find it.
+  expect(f.peer.agreementMessages()).toMatchObject([
+    { id: required(outbound[0]).id, state: "due" },
+  ]);
+});
+
+test("a counteroffer that the principal allowed has no independent retry", async () => {
+  const f = await fixture({ counter: true, askCounter: true });
+  const mine = required((await offerAgain(f.runtime, f.digest, CONFIG_ED25519)).outbound[0]);
+  const held = await f.peer.receive(carriageBytes(mine.wire), { binding: DIRECT_BINDING });
+  const digest = required(held.pendingApproval).actionDigest;
+  const { outbound } = await f.peer.submitApproval(
+    await f.cast.approval("supplier", digest, mine.conversation),
+  );
+  expect(outbound.map(({ kind }) => kind)).toEqual(["propose"]);
+  expect(f.peer.agreementMessages()).toEqual([]);
+});
+
+test("an offer that follows the peer's description goes at once, and is not listed", async () => {
+  const f = await fixture();
+  const { options } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  const listed: unknown[] = [];
+  options.carry = transmitting(async (runtime, out) => {
+    if (out.kind === "propose") listed.push(...runtime.agreementMessages());
+    return carry(runtime, out);
+  });
+  const seen = f.arrived.length;
+  f.pin({
+    custom: (runtime) =>
+      runtime.startNegotiation({
+        peer: supplier,
+        operation,
+        terms: { ...quote, replaces: [f.digest] },
+        models: [model],
+      }),
+  });
+  await f.adapter.propose("custom", {});
+  expect(f.arrived.slice(seen)).toEqual(["describe", "propose", "receipt"]);
+  expect(listed).toEqual([]);
+  await pollLater(f);
+  expect(f.arrived.filter((kind) => kind === "propose")).toHaveLength(1);
+});
+
+test("an offer after discovery is listed once the answer to a question lets it go", async () => {
+  const f = await fixture({ counter: true });
+  askOnRelease(f.runtime, "propose");
+  const bytes = (out: OutboundMessage | undefined) => carriageBytes(required(out).wire);
+  const asked = await f.runtime.startNegotiation({
+    peer: supplier,
+    operation,
+    terms: { ...quote, replaces: [f.digest] },
+    models: [model],
+  });
+  const described = await f.peer.receive(bytes(asked.outbound[0]), { binding: DIRECT_BINDING });
+  const held = await f.runtime.receive(bytes(described.outbound[0]), { binding: DIRECT_BINDING });
+  const digest = required(held.pendingApproval).actionDigest;
+  const { outbound } = await f.runtime.submitApproval(
+    await f.cast.approval("buyer", digest, required(asked.conversation)),
+  );
+  expect(f.runtime.agreementMessages()).toMatchObject([
+    { id: required(outbound[0]).id, state: "due" },
+  ]);
+});
+
+test("an offer that a question held is sent later when it could not leave", async () => {
+  const f = await fixture();
+  const seen = f.arrived.length;
+  const { options } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  f.pin({ custom: (runtime) => offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A) });
+  askOnRelease(f.runtime, "propose");
+  const asked = await f.adapter.propose("custom", {});
+  if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
+  options.carry = transmitting(async () => "not-sent");
+  await f.answer(asked.requestId);
   expect(await f.adapter.status(asked.id)).toMatchObject({
     outcome: "go",
     receipt: { delivery: "waiting" },
   });
+  options.carry = carry;
+  await f.restart();
+  await pollLater(f);
+  expect(f.arrived.slice(seen)).toEqual(["propose", "receipt"]);
+  expect(await f.adapter.status(asked.id)).toMatchObject({ receipt: { delivery: "completed" } });
+});
+
+test("an offer that the poll sends first goes once", async () => {
+  const f = await fixture({ counter: true });
+  const { outbound } = await offerAgain(f.runtime, f.digest, CONFIG_ED25519);
+  const offered = required(outbound[0]).id;
+  await pollLater(f);
+  expect(savedStatus(f, offered)).toBe("sent");
+  // The program that made the offer comes later with its own copy.
+  const adapter = f.adapter as unknown as { dispatch(out: unknown[]): Promise<unknown> };
+  const receive = vi.spyOn(f.peer, "receive");
+  await adapter.dispatch([...outbound]);
+  await pollLater(f);
+  expect(receive).not.toHaveBeenCalled();
+  expect(attemptsOf(f, offered)).toEqual(["attempting", "sent"]);
+  expect(f.runtime.agreementMessages()).toEqual([]);
+});
+
+test.each([
+  "fails",
+  "hides it",
+])("an offer that could not be saved leaves the status unknown when its operation %s", async (way) => {
+  const f = await fixture();
+  const seen = f.arrived.length;
+  const save = f.saved.save.bind(f.saved);
+  const disk = vi.spyOn(f.saved, "save");
+  f.pin({
+    custom: async (runtime) => {
+      disk.mockImplementation((state) => {
+        if (Object.keys(state.domain).some((key) => key.startsWith("_agreementDue:")))
+          throw new Error("the disk is full");
+        save(state);
+      });
+      try {
+        return await offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A);
+      } catch (error) {
+        if (way === "fails") throw error;
+        return { disposition: "accepted", decisions: [], outbound: [] };
+      }
+    },
+  });
+  const { id } = await f.adapter.propose("custom", {});
+  const unknown = { id, outcome: "unknown", reason: "interrupted" };
+  expect(await f.adapter.status(id)).toEqual(unknown);
+  disk.mockRestore();
+  await f.restart();
+  await f.adapter.pollApprovals();
+  expect(await f.adapter.status(id)).toEqual({ ...unknown, reason: "outcome-not-recorded" });
+  expect(f.runtime.agreementMessages()).toEqual([]);
+  expect(f.arrived).toHaveLength(seen);
+});
+
+test("an offer whose save failed is named once another caller's save takes it along", async () => {
+  const f = await fixture();
+  const save = f.saved.save.bind(f.saved);
+  const disk = vi.spyOn(f.saved, "save");
+  let offered = "";
+  f.pin({
+    custom: async (runtime) => {
+      disk.mockImplementation((state) => {
+        const due = Object.keys(state.domain).find((key) => key.startsWith("_agreementDue:"));
+        if (!due) return save(state);
+        offered = due.slice("_agreementDue:".length);
+        throw new Error("the disk is full");
+      });
+      return offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A);
+    },
+  });
+  const { id } = await f.adapter.propose("custom", {});
+  disk.mockRestore();
+  expect(offered).not.toBe("");
+  await request(f.runtime, f.first.conversation);
+  await f.adapter.pollApprovals();
+  expect(await f.adapter.status(id)).toMatchObject({
+    outcome: "go",
+    receipt: { messages: [offered] },
+  });
+});
+
+/** Let the saves fail that the condition picks. */
+const failSaves = (
+  store: MemoryStateStore,
+  when: (state: Parameters<MemoryStateStore["save"]>[0]) => boolean,
+) => {
+  const save = store.save.bind(store);
+  return vi.spyOn(store, "save").mockImplementation((state) => {
+    if (when(state)) throw new Error("the disk is full");
+    save(state);
+  });
+};
+
+test.each([
+  false,
+  true,
+])("a send that could not be recorded does not count as sent (restart: %s)", async (restart) => {
+  const f = await fixture();
+  let offered = "";
+  f.pin({
+    custom: async (runtime) => {
+      const made = await offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A);
+      offered = required(made.outbound[0]).id;
+      return made;
+    },
+  });
+  const disk = failSaves(f.saved, ({ transmissions }) => transmissions[offered]?.status === "sent");
+  const file = () => {
+    const { members } = JSON.parse(readFileSync(join(f.directory, "proposals", id), "utf8"));
+    return members.map(({ state }: { state: string }) => state);
+  };
+  const { id } = await f.adapter.propose("custom", {});
+  const unresolved = { outcome: "go", receipt: { messages: [offered], delivery: "unresolved" } };
+  // The saves still fail, and the engine knows more than it could save.
+  expect(statusOf(f, offered)).toBe("sent");
+  expect(savedStatus(f, offered)).toBe("attempting");
+  expect(f.runtime.messageProgress(offered)).toEqual({ state: "unconfirmed" });
+  expect(await f.adapter.status(id)).toMatchObject(unresolved);
+  expect(file()).toEqual(["unconfirmed"]);
+  if (restart) {
+    // The process ends without another save.
+    vi.spyOn(f.runtime, "close").mockImplementation(() => {});
+    f.pin({
+      leaving: () => {
+        throw new Error("the peer cannot be reached");
+      },
+    });
+    await f.restart();
+    disk.mockRestore();
+    expect(statusOf(f, offered)).toBe("uncertain");
+    expect(await f.adapter.status(id)).toMatchObject(unresolved);
+    expect(file()).toEqual(["unconfirmed"]);
+  } else {
+    disk.mockRestore();
+    await f.runtime.checkpoint();
+    expect(f.runtime.messageProgress(offered)).toEqual({ state: "sent" });
+    await f.adapter.status(id);
+    expect(file()).toEqual(["sent"]);
+  }
+});
+
+test("an offer goes later when the start of its send could not be saved", async () => {
+  const f = await fixture({ counter: true });
+  f.pin({ custom: (runtime) => offerAgain(runtime, f.digest, CONFIG_ED25519) });
+  const receive = vi.spyOn(f.peer, "receive");
+  const known = new Set(f.runtime.transmissions().map(({ messageId }) => messageId));
+  const disk = failSaves(f.saved, ({ transmissions }) =>
+    Object.entries(transmissions).some(
+      ([id, { status }]) => !known.has(id) && status === "attempting",
+    ),
+  );
+  const proposed = await f.adapter.propose("custom", {});
+  expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "waiting" } });
+  disk.mockRestore();
+  const offered = required(f.runtime.agreementMessages()[0]).id;
+  // Another caller's save takes nothing along of an attempt that never began.
+  const before = f.ledger.entries().length;
+  await f.runtime.checkpoint();
+  expect(f.ledger.entries().length).toBeGreaterThanOrEqual(before);
+  expect(attemptsOf(f, offered)).toEqual([]);
+  expect(savedStatus(f, offered)).toBeUndefined();
+  expect(receive).not.toHaveBeenCalled();
+  // The same process sends it, without a restart.
+  await pollLater(f);
+  expect(attemptsOf(f, offered)).toEqual(["attempting", "sent"]);
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    receipt: { delivery: "completed" },
+  });
+});
+
+test.each(
+  ["fails", "hides it"].flatMap((way) => [false, true].map((sent) => [way, sent] as const)),
+)("an offer that another turn saved is followed when its operation %s (sent: %s)", async (way, sent) => {
+  const f = await fixture();
+  let offered = "";
+  f.pin({
+    custom: async (runtime) => {
+      const disk = failSaves(f.saved, ({ domain }) => {
+        const due = Object.keys(domain).find((key) => key.startsWith("_agreementDue:"));
+        if (due) offered = due.slice("_agreementDue:".length);
+        return due !== undefined;
+      });
+      const made = await offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A).catch(
+        (error) => error,
+      );
+      disk.mockRestore();
+      expect(made).toBeInstanceOf(Error);
+      // A turn of another caller saves it before this operation returns.
+      await runtime.checkpoint();
+      if (sent) await runtime.markHandedOff([offered]);
+      if (way === "fails") throw made;
+      return { disposition: "accepted", decisions: [], outbound: [] };
+    },
+  });
+  const { id } = await f.adapter.propose("custom", {});
+  expect(offered).not.toBe("");
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(await f.adapter.status(id)).toMatchObject({
+    outcome: "go",
+    receipt: { messages: [offered], delivery: "completed" },
+  });
+  const file = JSON.parse(readFileSync(join(f.directory, "proposals", id), "utf8"));
+  expect(file.conversation).toBe(
+    f.runtime
+      .conversations()
+      .find(({ id }) => f.runtime.outboxMessages(id).some((out) => out.id === offered))?.id,
+  );
+});
+
+test("a wrapper without the mark still sends an offer through the engine", async () => {
+  const f = await fixture();
+  f.pin({ custom: (runtime) => offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A) });
+  const { options } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  options.carry = (runtime, out) => carry(runtime, out);
+  const status = await f.adapter.status((await f.adapter.propose("custom", {})).id);
+  if (status.outcome !== "go") throw new Error(JSON.stringify(status));
+  expect(status.receipt.delivery).toBe("completed");
+  const offered = required(status.receipt.messages[0]);
+  expect(f.arrived).toContain("propose");
+  expect(attemptsOf(f, offered)).toEqual(["attempting", "sent"]);
+});
+
+test("a carriage without the mark gets the work of an answered question, and no first offer", async () => {
+  const f = await fixture({ counter: true });
+  const own = required((await offerAgain(f.runtime, f.digest, CONFIG_ED25519)).outbound[0]);
+  askOnRelease(f.runtime, "propose");
+  const bytes = (out: OutboundMessage | undefined) => carriageBytes(required(out).wire);
+  const asked = await f.runtime.startNegotiation({
+    peer: supplier,
+    operation,
+    terms: { ...quote, replaces: [f.digest] },
+    models: [model],
+  });
+  const described = await f.peer.receive(bytes(asked.outbound[0]), { binding: DIRECT_BINDING });
+  const held = await f.runtime.receive(bytes(described.outbound[0]), { binding: DIRECT_BINDING });
+  const { outbound } = await f.runtime.submitApproval(
+    await f.cast.approval(
+      "buyer",
+      required(held.pendingApproval).actionDigest,
+      required(asked.conversation),
+    ),
+  );
+  const released = required(outbound[0]);
+  expect(f.runtime.agreementMessages().map(({ id }) => id)).toEqual([own.id, released.id]);
+  const sent: string[] = [];
+  (f.adapter as unknown as Internals).options.carry = async (runtime, { id }) => {
+    sent.push(id);
+    await runtime.markHandedOff([id]);
+    return [];
+  };
+  await pollLater(f);
+  await pollLater(f);
+  expect(sent).toEqual([released.id]);
+  expect(f.runtime.agreementMessages().map(({ id }) => id)).toEqual([own.id]);
+});
+
+test("an offer that went without the mark does not go again once the host adds it", async () => {
+  const f = await fixture();
+  f.pin({ custom: (runtime) => offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A) });
+  const sent: string[] = [];
+  // The host sends the bytes itself and tells the engine nothing.
+  const raw: Carriage = async (_runtime, out) => {
+    sent.push(out.id);
+    await f.peer.receive(carriageBytes(out.wire), { binding: DIRECT_BINDING });
+    return [];
+  };
+  await f.restart(() => raw);
+  sent.length = 0;
+  const { id } = await f.adapter.propose("custom", {});
+  const status = await f.adapter.status(id);
+  if (status.outcome !== "go") throw new Error(JSON.stringify(status));
+  expect(status.receipt.messages).toHaveLength(1);
+  await pollLater(f);
+  await f.restart(() => raw);
+  await pollLater(f);
+  await f.restart(() => transmitting((...args) => raw(...args)));
+  await pollLater(f);
+  await pollLater(f);
+  expect(sent).toEqual(status.receipt.messages);
+  expect(f.runtime.agreementMessages()).toEqual([]);
+});
+
+test("an offer that another binding took does not go again after a try that did not send it", async () => {
+  const f = await fixture({ counter: true });
+  const mine = required((await offerAgain(f.runtime, f.digest, CONFIG_ED25519)).outbound[0]);
+  const receive = vi.spyOn(f.peer, "receive");
+  const { instruct } = f;
+  let stopping: Promise<unknown> | undefined;
+  const refused = await f.runtime.transmit(
+    {
+      messageId: mine.id,
+      binding: DIRECT_BINDING,
+      externalId: supplier.actor,
+      wireDigest: wireDigest(mine.wire),
+    },
+    {
+      idempotentResend: true,
+      send: async (_out, lastCheck) => {
+        stopping = instruct("stop", 1);
+        await stopping;
+        lastCheck();
+        return { outcome: "accepted", providerRef: "test" };
+      },
+    },
+  );
+  expect(refused.status).not.toBe("sent");
+  expect(statusOf(f, mine.id)).toBe("not-sent");
+  expect(f.runtime.messageProgress(mine.id)).toEqual({ state: "kept", released: true });
+  await instruct("resume", 2);
+  await f.runtime.markHandedOff([mine.id]);
+  expect(f.runtime.messageProgress(mine.id)).toEqual({ state: "sent" });
+  expect(await directCarriage(f.peer)(f.runtime, mine)).toBe("duplicate");
+  await f.restart();
+  expect(f.runtime.messageProgress(mine.id)).toEqual({ state: "sent" });
+  expect(receive).not.toHaveBeenCalled();
+  expect(statusOf(f, mine.id)).toBe("not-sent");
+});
+
+test.each(["withdrawn", "expired"])("a counteroffer that is %s is not given again", async (end) => {
+  const f = await fixture({ counter: true });
+  const { outbound } = await offerAgain(f.runtime, f.digest, CONFIG_ED25519);
+  const mine = required(outbound[0]);
+  const { outbound: replies } = await f.peer.receive(carriageBytes(mine.wire), {
+    binding: DIRECT_BINDING,
+  });
+  const counter = required(replies[0]);
+  expect(f.peer.mayRepeatReply(counter.id)).toBe(true);
+  if (end === "withdrawn") await f.peer.withdrawOffer(counter.conversation);
+  else {
+    const engine = f.peer as unknown as { limits: { conversationTtlMs: number } };
+    engine.limits = { ...engine.limits, conversationTtlMs: 500 };
+    f.advance(1000);
+  }
+  expect(f.peer.mayRepeatReply(counter.id)).toBe(false);
+  const repeated = await f.peer.receive(carriageBytes(mine.wire), { binding: DIRECT_BINDING });
+  expect(repeated.outbound).toEqual([]);
+  expect(f.peer.agreementMessages().map(({ id }) => id)).not.toContain(counter.id);
+});
+
+test("a proposal that is asked again after a crash names its real conversation", async () => {
+  const f = await fixture({ ask: true });
+  const statuses = join(f.directory, "proposals");
+  const copy = join(f.directory, "copy");
+  f.pin({
+    custom: async (runtime) => {
+      const result = await request(runtime, f.first.conversation);
+      cpSync(statuses, copy, { recursive: true });
+      return result;
+    },
+  });
+  const { id } = await f.adapter.propose("custom", {});
+  rmSync(statuses, { recursive: true });
+  cpSync(copy, statuses, { recursive: true });
+  await f.restart();
+  const asked = await f.adapter.status(id);
+  if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
+  expect(JSON.parse(readFileSync(join(statuses, id), "utf8")).conversation).toBe(
+    f.first.conversation,
+  );
+  await f.answer(asked.requestId);
+  expect(await f.adapter.status(id)).toMatchObject({
+    receipt: { conversation: f.first.conversation },
+  });
+});
+
+test("an approved message counts as kept, and one that only its agreement releases does not", async () => {
+  const f = await fixture();
+  askOnRelease(f.runtime);
+  const asked = await f.adapter.propose("step", { conversation: f.first.conversation });
+  if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
+  const message = required(f.runtime.pendingApprovals()[0]?.message);
+  const { receipt } = await f.replace();
+  await f.answer(asked.requestId);
+  const collect = vi.spyOn(f.runtime, "collectKept");
+  expect(await f.adapter.status(asked.id)).toMatchObject({ outcome: "waiting" });
+  expect(collect.mock.calls.map(([kept]) => [...kept])).toEqual([[message]]);
+  expect(f.runtime.agreementMessages()).toMatchObject([{ id: message, state: "waiting" }]);
+  const kept = new Set<string>();
+  await f.runtime.collectKept(kept, () => f.runtime.receive(carriageBytes(receipt.wire)));
+  expect([...kept]).toEqual([]);
 });
 
 test("what an approval leads to in the same plan belongs to the proposal", async () => {
@@ -1514,6 +2238,7 @@ test("a message under version 0.1 keeps its carriage and status on a host that a
   const f = await fixture();
   vi.spyOn(f.runtime, "holdsForAgreementUnder").mockReturnValue(false);
   vi.spyOn(f.runtime, "agreementMessages").mockReturnValue([]);
+  vi.spyOn(f.runtime, "collectKept").mockImplementation((_kept, work) => work());
   const transmit = vi.spyOn(f.runtime, "transmit");
   const proposed = await f.adapter.propose("step", { conversation: f.first.conversation });
   expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "completed" } });
@@ -1524,6 +2249,34 @@ test("a message under version 0.1 keeps its carriage and status on a host that a
   const step = required((await request(f.runtime, f.first.conversation)).outbound[0]);
   await directCarriage(f.peer)(f.runtime, step);
   expect(transmit).not.toHaveBeenCalled();
+});
+
+test("a host with configurations under both versions keeps each to its own rules", async () => {
+  const f = await fixture({ direct01: true });
+  expect(f.runtime.holdsForAgreementUnder(CONFIG_TRANSPORT_A2A)).toBe(true);
+  expect(f.runtime.holdsForAgreementUnder(CONFIG_ED25519)).toBe(false);
+  const transmit = vi.spyOn(f.runtime, "transmit");
+  const answer = vi.spyOn(f.peer, "transmit");
+  const old = required(
+    (
+      await f.runtime.startNegotiation({
+        peer: supplier,
+        operation,
+        terms: quote,
+        models: [],
+        discover: false,
+        configuration: CONFIG_ED25519,
+      })
+    ).outbound[0],
+  );
+  expect(f.runtime.agreementMessages()).toEqual([]);
+  const carried = await directCarriage(f.peer)(f.runtime, old);
+  expect(carried).toEqual([{ input: expect.anything(), binding: DIRECT_BINDING }]);
+  expect(transmit).not.toHaveBeenCalled();
+  expect(answer).not.toHaveBeenCalled();
+  const proposed = await f.adapter.propose("step", { conversation: f.first.conversation });
+  expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "completed" } });
+  expect(transmit.mock.calls[0]?.[1]).toMatchObject({ idempotentResend: true });
 });
 
 test("a stop at start-up does not delay the end of a step that has expired", async () => {
@@ -1663,7 +2416,7 @@ test("an answer that its recipient's block held back goes once when the block en
 });
 
 /** Our own offer is accepted, and no message reaches the peer until `reach` is called. */
-async function unreachable() {
+async function unreachable(carry?: Carriage) {
   const f = await fixture();
   const { runtime } = f;
   const offered = await runtime.startNegotiation({
@@ -1685,6 +2438,7 @@ async function unreachable() {
       if (!route) throw new Error("no route to the peer");
     },
   });
+  if (carry) (f.adapter as unknown as Internals).options.carry = carry;
   await f.deliver(required(accepted.outbound[0]));
   expect(runtime.owedCommitments().map(({ kind }) => kind)).toEqual(["receipt"]);
   return {
@@ -1823,4 +2577,216 @@ test("a stop by the principal holds a step back, and its expiry ends it", async 
   await f.adapter.pollApprovals();
   expect(await f.adapter.status(proposed.id)).toMatchObject({ outcome: "stop", reason: "expired" });
   expect(f.runtime.agreementMessages()).toEqual([]);
+});
+
+/** An A2A answer without a message, to any request. */
+const emptyResult = (frame: HttpExchange): HttpExchange => {
+  const { id } = JSON.parse(Buffer.from(frame.body).toString());
+  return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, result: {} }) };
+};
+const a2a = { kind: "a2a", actor: supplier.actor, endpoint } as const;
+const exchangeOf = (f: Awaited<ReturnType<typeof fixture>>, id: string): string[] =>
+  JSON.parse(readFileSync(join(f.directory, "proposals", id), "utf8")).exchanging ?? [];
+
+test.each([
+  true,
+  false,
+])("a receipt and its work in one batch go in that order (receipt first in the list: %s)", async (receiptFirst) => {
+  const { f, runtime, conversation, receipt, reach } = await unreachable();
+  const before = f.arrived.length;
+  const work = required((await request(runtime, conversation)).outbound[0]);
+  const { options, dispatch } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  // The peer's answer to the receipt is an error, so it may not have it.
+  options.carry = peerCarriage(a2a, async (_url, frame) => {
+    const { id } = JSON.parse(Buffer.from(frame.body).toString());
+    if (id === work.id) f.arrived.push("early work");
+    const error = { code: -32603, message: "Internal error" };
+    return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, error }) };
+  });
+  await dispatch.call(f.adapter, receiptFirst ? [receipt, work] : [work, receipt]);
+  expect(f.arrived.slice(before)).toEqual([]);
+  expect(runtime.agreementMessages()).toMatchObject([{ state: "due", id: work.id }]);
+  options.carry = carry;
+  reach();
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(f.arrived.slice(before)).toEqual(["receipt", "invoke"]);
+  expect(runtime.agreementMessages()).toEqual([]);
+});
+
+test("a step that is made while its receipt is owed waits for it", async () => {
+  const { f, conversation, reach } = await unreachable();
+  const before = f.arrived.length;
+  const proposed = await f.adapter.propose("step", { conversation });
+  expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "waiting" } });
+  reach();
+  f.advance(3_600_000);
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "completed" },
+  });
+  expect(f.arrived.slice(before)).toEqual(["receipt", "invoke"]);
+});
+
+test.each([
+  ["a2a", "refuse"],
+  ["a2a", "indeterminate"],
+  ["a2a", "unsupported"],
+  ["a2a", "challenge"],
+  ["mcp", "refuse"],
+] as const)("over %s, a receipt that is answered with %s stays owed, and its work waits", async (kind, answer) => {
+  const { f, runtime, conversation, receipt } = await unreachable(async () => "not-sent");
+  const work = required((await request(runtime, conversation)).outbound[0]);
+  const { peerServer, token } = await f.channel();
+  const sent: string[] = [];
+  let declines = true;
+  const exchange = async (_url: URL, frame: HttpExchange) => {
+    if (kind === "mcp") {
+      const { id, method } = readMcpRequest(frame, peerServer);
+      if (method === "server/discover") return { ...frame, body: envelopeBytes(mcpDiscovery(id)) };
+      if (method === "tools/list") return { ...frame, body: envelopeBytes(mcpToolList(id)) };
+    }
+    const { id } = JSON.parse(Buffer.from(frame.body).toString()) as { id: string };
+    sent.push(id);
+    if (!declines || id !== receipt.id) return emptyResult(frame);
+    const message = carriageBytes(
+      await craftSigned(f.cast.get("supplier"), {
+        ...required(f.answers.at(-1)).message,
+        id: "urn:test:answer",
+        conversation,
+        createdAt: f.now().toISOString(),
+        expiresAt: new Date(f.now().getTime() + 600_000).toISOString(),
+        inReplyTo: receipt.id,
+        kind: answer,
+        body: { ref: receipt.id, reason: "not-authorised" },
+      } as never),
+    );
+    if (kind === "a2a") return a2aResponse(message, id, frame.path);
+    return mcpResponse(message, id);
+  };
+  (f.adapter as unknown as Internals).options.carry = peerCarriage(
+    kind === "mcp" ? { ...a2a, kind, token } : a2a,
+    exchange,
+  );
+  const receive = vi.spyOn(runtime, "receive");
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(sent).toEqual([receipt.id]);
+  // The engine reads the peer's answer, whatever it means for the receipt.
+  expect(receive).toHaveBeenCalledOnce();
+  expect(runtime.owedCommitments().map(({ id }) => id)).toEqual([receipt.id]);
+  expect(runtime.agreementMessages()).toMatchObject([{ state: "due", id: work.id }]);
+  // It goes again after its pause, and the work follows once the peer takes it.
+  declines = false;
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(sent.slice(0, 3)).toEqual([receipt.id, receipt.id, work.id]);
+});
+
+test("a host's own carriage that returns replies has delivered a receipt", async () => {
+  const { f, runtime, conversation, receipt } = await unreachable();
+  const work = required((await request(runtime, conversation)).outbound[0]);
+  const sent: string[] = [];
+  (f.adapter as unknown as Internals).options.carry = async (runtime, out) => {
+    sent.push(out.id);
+    // Such a host takes ordinary work off the list itself.
+    if (out.id === work.id) await runtime.markHandedOff([out.id]);
+    return [];
+  };
+  for (let poll = 0; poll < 3; poll++) {
+    f.advance(3_600_000);
+    await f.adapter.pollApprovals();
+  }
+  expect(sent).toEqual([receipt.id, work.id]);
+  expect(runtime.owedCommitments()).toEqual([]);
+});
+
+test("a host's own carriage that brings a refusal back has not delivered a receipt", async () => {
+  const { f, runtime, conversation, receipt } = await unreachable();
+  await request(runtime, conversation);
+  const refusal = await craftSigned(f.cast.get("supplier"), {
+    ...required(f.answers.at(-1)).message,
+    id: "urn:test:answer",
+    conversation,
+    inReplyTo: receipt.id,
+    kind: "refuse",
+    body: { ref: receipt.id, reason: "not-authorised" },
+  } as never);
+  (f.adapter as unknown as Internals).options.carry = async () => [
+    { input: carriageBytes(refusal), binding: DIRECT_BINDING },
+  ];
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(runtime.owedCommitments().map(({ id }) => id)).toEqual([receipt.id]);
+  expect(runtime.agreementMessages()).toMatchObject([{ state: "due" }]);
+});
+
+test("a reply to another message leaves the exchange of this one open", async () => {
+  const f = await fixture();
+  const { conversation } = f.first;
+  f.lose("invoke");
+  const one = await f.adapter.propose("step", { conversation });
+  if (one.outcome !== "go") throw new Error("not released");
+  const first = required(one.receipt.messages[0]);
+  const reply = required(f.answers.find(({ message }) => message.inReplyTo === first));
+  const { options } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  // The reply to the first step comes back for the second one, whose own reply is lost.
+  options.carry = peerCarriage(a2a, async (_url, frame) => {
+    const { id } = JSON.parse(Buffer.from(frame.body).toString());
+    return a2aResponse(carriageBytes(reply.wire), id, frame.path);
+  });
+  const two = await f.adapter.propose("step", { conversation });
+  options.carry = carry;
+  if (two.outcome !== "go") throw new Error("not released");
+  expect(two.receipt.delivery).toBe("unresolved");
+  expect(exchangeOf(f, two.id)).toEqual(two.receipt.messages);
+  expect(exchangeOf(f, one.id)).toEqual([]);
+});
+
+test.each([
+  "nothing",
+  "indeterminate",
+  "receipt",
+] as const)("an acceptance whose agreement ended meanwhile is completed only by its final answer (%s)", async (answer) => {
+  const f = await fixture();
+  const end = new Date(f.now().getTime() + 60_000).toISOString();
+  const change = await f.offer({ ...quote, replaces: [f.digest], end });
+  const { options } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  options.carry = peerCarriage(a2a, async (_url, frame) => {
+    const { id } = JSON.parse(Buffer.from(frame.body).toString()) as { id: string };
+    const taken = await f.peer.receive(
+      { carriage: "a2a-request", frame },
+      { binding: A2A_BINDING },
+    );
+    const receipt = required(taken.outbound[0]);
+    f.answers.push(receipt);
+    f.advance(60_000);
+    if (answer === "nothing") return emptyResult(frame);
+    if (answer === "receipt") return a2aResponse(carriageBytes(receipt.wire), id, frame.path);
+    const provisional = await craftSigned(f.cast.get("supplier"), {
+      ...receipt.message,
+      id: "urn:test:answer",
+      kind: "indeterminate",
+      body: { ref: id, reason: "missing-context" },
+    } as never);
+    return a2aResponse(carriageBytes(provisional), id, frame.path);
+  });
+  f.pin({
+    custom: (runtime) => runtime.receive(carriageBytes(change.wire), { binding: DIRECT_BINDING }),
+  });
+  const proposed = await f.adapter.propose("custom", {});
+  options.carry = carry;
+  expect(f.runtime.owedCommitments()).toEqual([]);
+  expect(proposed).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: answer === "receipt" ? "completed" : "unresolved" },
+  });
+  if (answer === "receipt") return;
+  await f.deliver(required(f.answers.at(-1)));
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    receipt: { delivery: "completed" },
+  });
 });

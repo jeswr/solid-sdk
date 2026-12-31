@@ -289,12 +289,16 @@ storeModel("RecordedMessage", {
   settledAccept: iri("settledAccept", true),
   settledDigest: text("settledDigest", true),
   settledWire: text("settledWire", true),
+  settledDocument: text("settledDocument", true),
   settledConfiguration: iri("settledConfiguration", true),
   settledUsage: text("settledUsage", true),
   settledUntil: instant("settledUntil", true),
   refusalReason: text("refusalReason", true),
+  refusedIntegrity: field("boolean", "refusedIntegrity", true),
   answer: iri("settlementAnswer", true),
   acceptanceReceipt: field("boolean", "acceptanceReceipt", true),
+  answerActor: text("answerActor", true),
+  answerDocument: text("answerDocument", true),
 });
 storeModel(
   "AuditApprovalProof",

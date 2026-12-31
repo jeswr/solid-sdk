@@ -208,7 +208,12 @@ export type ConversationEvent =
       readonly requiredOutcomes: readonly Side[];
       readonly at: string;
     }
-  | { readonly type: "expire"; readonly at: string };
+  | {
+      readonly type: "expire";
+      readonly at: string;
+      /** Why it ends, when it was not idle for too long. */
+      readonly reason?: string;
+    };
 
 export type TransitionResult =
   | { readonly ok: true; readonly state: ConversationState }
@@ -258,7 +263,12 @@ export function transition(
     if (isTerminal(state.phase)) return { ok: true, state };
     return {
       ok: true,
-      state: { ...state, phase: "expired", closedReason: "ttl", updatedAt: event.at },
+      state: {
+        ...state,
+        phase: "expired",
+        closedReason: event.reason ?? "ttl",
+        updatedAt: event.at,
+      },
     };
   }
   if (event.type === "approval-pending") {

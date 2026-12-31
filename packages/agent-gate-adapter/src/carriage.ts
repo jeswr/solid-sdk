@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { A2A_BINDING, a2aRequest } from "@jeswr/agent-reference/bindings/a2a";
+import { A2A_BINDING, a2aRequest, readA2a } from "@jeswr/agent-reference/bindings/a2a";
 import { envelopeJson, type HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
 import { DirectBus } from "@jeswr/agent-reference/bindings/direct";
 import {
@@ -7,8 +7,10 @@ import {
   MCP_BINDING,
   mcpRequest,
   readMcpDiscovery,
+  readMcpResult,
   readMcpToolList,
 } from "@jeswr/agent-reference/bindings/mcp";
+import { declinesReceipt } from "@jeswr/agent-reference/bindings/receipt";
 import { digestBytes } from "@jeswr/agent-reference/core/canonical";
 import type { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import type { CarriageDelivery } from "@jeswr/agent-reference/runtime/carriage-gate";
@@ -21,7 +23,7 @@ import { object } from "./files.js";
 export const DIRECT_BINDING = "direct-local/0.1";
 
 export function directCarriage(peer: AgentRuntime): Carriage {
-  return async (runtime, out) => {
+  return transmitting(async (runtime, out) => {
     if (out.toActor !== peer.identity.actor) throw new Error("No local route for recipient");
     const replies: Delivery[] = [];
     const deliver = () =>
@@ -56,8 +58,11 @@ export function directCarriage(peer: AgentRuntime): Carriage {
       },
     );
     return carried(result, replies);
-  };
+  });
 }
+
+const transmitting = (carry: Carriage): Carriage =>
+  Object.assign(carry, { transmits: true as const });
 
 function carried(result: TransmitResult, replies: readonly Delivery[]) {
   if (result.status === "waiting" && result.reason === "pending-agreement") return "waiting";
@@ -169,7 +174,7 @@ export function peerCarriage(
     discovered = true;
   }
 
-  return async (runtime, out) => {
+  return transmitting(async (runtime, out) => {
     if (out.toActor !== actor || !out.endpoints.includes(endpoint.href))
       throw new Error("No pinned route for recipient");
     const id = out.id;
@@ -178,6 +183,7 @@ export function peerCarriage(
     const holds = runtime.holdsForAgreementUnder(out.message.configuration);
     let notReady: string | undefined;
     let failed = false;
+    let declined = false;
     if (route.kind === "mcp" && !discovered) {
       // Learn the peer's tools first, so that nothing comes between the engine's last check and
       // the send. A message that waits for its agreement does not contact the peer.
@@ -213,7 +219,18 @@ export function peerCarriage(
             route.kind === "mcp"
               ? mcpRequest("tools/call", id, path, route.token, endpoint.href, bytes)
               : a2aRequest(bytes, id, path);
-          const { frame: reply, error } = await request(frame, id, lastCheck);
+          let began = false;
+          const answered = await request(frame, id, () => {
+            // Also a check that refuses decides: the engine ends the attempt by its own reason.
+            began = true;
+            lastCheck();
+          }).catch((cause: unknown) => {
+            if (began || !holds) throw cause;
+            return undefined;
+          });
+          // The peer's name could not be resolved, or its address was refused.
+          if (!answered) return { outcome: "unsent", detail: "The request did not start." };
+          const { frame: reply, error } = answered;
           // An error shows neither that the peer's agent got the message nor that it didn't: a
           // gateway that has passed the message on can still answer with any of them.
           if (error) {
@@ -230,10 +247,19 @@ export function peerCarriage(
               ...(route.kind === "mcp" ? { token: route.token } : {}),
             } satisfies CarriageDelivery,
           });
-          return { outcome: "accepted", providerRef: digestBytes(id) };
+          declined = await declinesReceipt(runtime, id, () =>
+            route.kind === "mcp"
+              ? readMcpResult(reply, route.token).message
+              : readA2a(reply).message,
+          );
+          return declined
+            ? { outcome: "rejected", detail: "The peer did not take the receipt" }
+            : { outcome: "accepted", providerRef: digestBytes(id) };
         },
       },
     );
-    return failed ? "uncertain" : carried(result, replies);
-  };
+    if (failed) return "uncertain";
+    // The peer's reason is read like any other reply, and the engine keeps the receipt.
+    return declined ? replies : carried(result, replies);
+  });
 }

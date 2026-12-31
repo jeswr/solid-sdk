@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { DirectHttpBinding, directHttpRequest } from "../src/bindings/direct-http.js";
 import type { GateContext, ItemTerms } from "../src/gates/common.js";
 import { signMandate } from "../src/mechanisms/mandate.js";
+import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { ContentProfile } from "../src/profile/content.js";
 import type { AgentRuntime, OutboundMessage } from "../src/runtime/agent.js";
@@ -93,7 +94,7 @@ async function fixture({ profile = false, gates = {} as Partial<GateContext> } =
       subject: "urn:party:receiver",
       terms,
     });
-  const start = (input: Record<string, unknown> = { score: 7 }) =>
+  const start = (input: Record<string, unknown> = { score: 7 }, conversation?: string) =>
     runtime.startInvocation({
       peer: sender,
       operation,
@@ -103,6 +104,7 @@ async function fixture({ profile = false, gates = {} as Partial<GateContext> } =
       models: [],
       configuration: CONFIG_ED25519,
       discover: false,
+      conversation,
     });
   return {
     ...f,
@@ -112,9 +114,10 @@ async function fixture({ profile = false, gates = {} as Partial<GateContext> } =
     get runtime() {
       return runtime;
     },
-    async restart(words?: ContentProfile["vocabulary"], now?: Partial<GateContext>) {
+    async restart(words?: ContentProfile["vocabulary"], now?: Partial<GateContext>, rdf = false) {
       await runtime.checkpoint();
       runtime.close();
+      if (rdf) f.store.save(stateFromRdf(stateDataset(f.store.load())));
       runtime = await open(words, now);
     },
     ask: async (input?: Record<string, unknown>) => required((await start(input)).outbound[0]),
@@ -261,15 +264,81 @@ const invocation = (f: Fixture) => {
   return craftSigned(f.peer, { ...message, body: { ...message.body, purpose } } as never);
 };
 
-const heldForYes = async (f: Fixture) => {
+const heldForYes = async (f: Fixture, input: object = { score: 7 }, conversationId?: string) => {
   // Nobody has said that the purpose needs the note, so the free text waits for a yes.
   f.enter(allowed, "*", "note");
-  const held = await f.start({ score: 7, note: "Fictional words" });
+  const held = await f.start({ ...input, note: "Fictional words" }, conversationId);
   const conversation = required(held.conversation);
   const { actionDigest } = required(held.pendingApproval);
   const approval = await f.cast.approval(principal.name, actionDigest, conversation);
-  return { conversation, approve: () => f.runtime.submitApproval(approval) };
+  return { conversation, actionDigest, approve: () => f.runtime.submitApproval(approval) };
 };
+
+it.each([
+  false,
+  true,
+])("keeps a caller-supplied conversation ID as free text after approval (restart: %s)", async (restart) => {
+  const conversation = "urn:conversation:caller-supplied-reference";
+  const purposes = { [purpose]: [] };
+  const f = await fixture({ gates: { purposes } });
+  const { approve } = await heldForYes(f, { reference: conversation }, conversation);
+  if (restart) await f.restart(undefined, { purposes, taskId: "urn:task:other" }, true);
+
+  const out = required((await approve()).outbound[0]);
+  expect(out.message).toMatchObject({
+    kind: "invoke",
+    conversation,
+    body: { input: { reference: conversation } },
+  });
+  expect(f.runtime["state"].outbox[out.id]?.conveyance).toMatchObject({
+    task: conversation,
+    taskConfigured: false,
+    bodyClaims: [],
+  });
+  expect((await transmit(f.runtime, out)).result).toMatchObject({ status: "sent" });
+});
+
+it.each([
+  "live",
+  "restarted",
+  "purpose narrowed",
+  "legacy equal task",
+] as const)("checks a configured task equal to the conversation ID (%s)", async (mode) => {
+  const conversation = "urn:conversation:configured-reference";
+  const f = await fixture({ gates: { taskId: conversation } });
+  const { actionDigest, approve } = await heldForYes(f, { reference: conversation }, conversation);
+  if (mode === "legacy equal task") {
+    const pending = required(f.runtime["state"].pending[actionDigest]);
+    const continuation = pending.continuation;
+    if (!continuation || typeof continuation !== "object" || Array.isArray(continuation))
+      throw new Error("expected a saved release");
+    delete continuation.bodyTaskConfigured;
+  }
+  if (mode !== "live") {
+    if (mode === "purpose narrowed") f.purposes[purpose] = [];
+    await f.restart(undefined, { taskId: "urn:task:other" }, true);
+  }
+  const before = f.stops().length;
+  const released = await approve();
+  if (mode === "purpose narrowed" || mode === "legacy equal task") {
+    const reason = mode === "purpose narrowed" ? "excessive-scope" : "missing-context";
+    expect(released).toMatchObject({ disposition: "rejected", reason, outbound: [] });
+    expect(f.stops().slice(before)).toContainEqual({
+      check: "disclosure",
+      verdict: "indeterminate",
+      reason,
+    });
+    return;
+  }
+
+  const out = required(released.outbound[0]);
+  expect(f.runtime["state"].outbox[out.id]?.conveyance).toMatchObject({
+    task: conversation,
+    taskConfigured: true,
+    bodyClaims: [score],
+  });
+  expect((await transmit(f.runtime, out)).result).toMatchObject({ status: "sent" });
+});
 
 /** Make a message, open the agent again, and see whether the message leaves. */
 const ways = {
@@ -293,6 +362,32 @@ const ways = {
     const { conversation, approve } = await heldForYes(f);
     await change(conversation);
     const out = (await approve()).outbound[0];
+    return !!out && (await transmit(f.runtime, out)).result.status === "sent";
+  },
+  "a held message with an identifier of its task": async (
+    f: Fixture,
+    change: (conversation: string) => Promise<void>,
+    task = "*",
+  ) => {
+    const reference = "urn:test:known-reference";
+    f.runtime["gateMemory"].identifiers[task] = [reference];
+    const { conversation, approve } = await heldForYes(f, { reference });
+    await change(conversation);
+    const out = (await approve()).outbound[0];
+    return !!out && (await transmit(f.runtime, out)).result.status === "sent";
+  },
+  "a message that waits before its first check": async (
+    f: Fixture,
+    change: (conversation: string) => Promise<void>,
+  ) => {
+    vi.spyOn(
+      f.runtime as unknown as { messageAgreementRefusal: () => unknown },
+      "messageAgreementRefusal",
+    ).mockReturnValueOnce({ reason: "pending-agreement" });
+    const waiting = await f.start();
+    expect(waiting).toMatchObject({ disposition: "pending-agreement", outbound: [] });
+    await change(required(waiting.conversation));
+    const out = (await f.runtime.recover()).outbound[0];
     return !!out && (await transmit(f.runtime, out)).result.status === "sent";
   },
   "an approved message that has to wait": async (
@@ -326,16 +421,66 @@ it.each(
     const configuration = { ...BASELINE, versions: { commitments: "0.2" } };
     const gates = way === "an approved message that has to wait" ? { configuration } : {};
     const f = await fixture({ gates: { ...gates, taskId: made } });
-    const left = await ways[way](f, async (conversation) => {
-      f.enter(leaves ? allowed : prohibited, made ?? conversation);
-      f.enter(leaves ? prohibited : allowed, now ?? conversation);
-      await f.restart(undefined, { ...gates, taskId: now });
-    });
+    let before = 0;
+    const left = await ways[way](
+      f,
+      async (conversation) => {
+        before = f.stops().length;
+        f.enter(leaves ? allowed : prohibited, made ?? conversation);
+        f.enter(leaves ? prohibited : allowed, now ?? conversation);
+        await f.restart(undefined, { ...gates, taskId: now });
+      },
+      made,
+    );
     expect(left).toBe(leaves);
-    expect(f.stops()).toEqual(
+    expect(f.stops().slice(before)).toEqual(
       leaves ? [] : [{ check: "data-terms", verdict: "fail", reason: "prohibited" }],
     );
   }
+});
+
+it.each([
+  true,
+  false,
+])("knows the present task in a waiting message only if it was made for it (made for another: %s)", async (other) => {
+  const [first, second] = tasks;
+  const made = other ? first : second;
+  const f = await fixture({ gates: { taskId: made } });
+  // Nobody has said that the purpose needs the note, so free text waits for a yes.
+  f.enter(allowed, made, "note");
+  vi.spyOn(
+    f.runtime as unknown as { messageAgreementRefusal: () => unknown },
+    "messageAgreementRefusal",
+  ).mockReturnValueOnce({ reason: "pending-agreement" });
+  expect(await f.start({ reference: second })).toMatchObject({
+    disposition: "pending-agreement",
+    outbound: [],
+  });
+  await f.restart(undefined, { taskId: second });
+  const { outbound } = await f.runtime.recover();
+  expect(outbound).toHaveLength(other ? 0 : 1);
+  expect(f.runtime.pendingApprovals()).toHaveLength(other ? 1 : 0);
+});
+
+// The name is part of the saved form, so another one would lose the task of what is saved now.
+it.each([
+  "a message held for approval",
+  "a message that waits before its first check",
+  "an approved message that has to wait",
+] as const)("saves the task of %s as `bodyTask`", async (way) => {
+  const gates = { configuration: { ...BASELINE, versions: { commitments: "0.2" } } };
+  const f = await fixture({ gates: { ...gates, taskId: tasks[0] } });
+  let saved: unknown[] = [];
+  await ways[way](f, async () => {
+    const { pending, domain } = f.runtime["state"];
+    saved =
+      way === "a message held for approval"
+        ? Object.values(pending).map(({ continuation }) => continuation)
+        : Object.entries(domain)
+            .filter(([key]) => key.startsWith("_agreementWait:"))
+            .map(([, entry]) => (entry as { value: unknown }).value);
+  });
+  expect(saved).toMatchObject([{ bodyTask: tasks[0] }]);
 });
 
 it.each(changes)("checks the body of a reply that is given again (%s)", async (change) => {

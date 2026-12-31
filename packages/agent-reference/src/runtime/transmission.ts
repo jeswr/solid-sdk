@@ -90,7 +90,13 @@ export interface TransmissionRecord {
 export type ProviderSendResult =
   | { readonly outcome: "accepted"; readonly providerRef: string }
   /** The provider definitively refused before accepting (no message was created). */
-  | { readonly outcome: "rejected"; readonly detail: string };
+  | { readonly outcome: "rejected"; readonly detail: string }
+  /**
+   * The request surely never started, for example because the peer's name could not be resolved.
+   * It counts only while `lastCheck` has not passed. A message that the engine keeps until it is
+   * sent stays due; for any other it means the same as `rejected`.
+   */
+  | { readonly outcome: "unsent"; readonly detail: string };
 
 /** What the provider says about an earlier request for this message. */
 export type ProviderLookupResult =
@@ -148,8 +154,8 @@ export function providerSendResultOf(value: unknown): ProviderSendResult | undef
     return typeof v.providerRef === "string" && PROVIDER_REF.test(v.providerRef)
       ? { outcome: "accepted", providerRef: v.providerRef }
       : undefined;
-  if (v.outcome === "rejected" && has(v, ["outcome", "detail"]))
-    return typeof v.detail === "string" ? { outcome: "rejected", detail: v.detail } : undefined;
+  if ((v.outcome === "rejected" || v.outcome === "unsent") && has(v, ["outcome", "detail"]))
+    return typeof v.detail === "string" ? { outcome: v.outcome, detail: v.detail } : undefined;
   return undefined;
 }
 

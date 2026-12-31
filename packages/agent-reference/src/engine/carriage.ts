@@ -72,6 +72,7 @@ export class ScenarioDirectHttp {
         endpointsFor: (actor) => runtime().endpointsFor(actor),
         replyWithheld: (id) => runtime().replyWithheld(id),
         transmit: (request, io) => runtime().transmit(request, io),
+        commitment: (id) => runtime().commitment(id),
       },
       {
         // The walkthrough sends document packets with embedded credentials.
