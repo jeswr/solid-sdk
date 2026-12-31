@@ -195,6 +195,13 @@ function EventsWorkspace() {
     : undefined;
   const all = [...events, ...work.rows.map(invitationOf)];
   const { saved, offers, guests } = hostingLists(work, inbox.offers ?? [], inbox.rows);
+  const selected = hosted
+    ? filterOf(invitationOf(hosted), now)
+    : offer
+      ? saved.some((c) => c.brief === offer)
+        ? "upcoming"
+        : "invited"
+      : place.view;
   const invited = { ...inbox, rows: guests };
   const lists = {
     upcoming: filterInvitations(all, "upcoming", now),
@@ -245,7 +252,7 @@ function EventsWorkspace() {
       sidebar={
         <div className="ev-sidebar">
           <CreateButton label="New event" place="sidebar" onClick={createNew} />
-          <Views place={place.view} counts={counts} className="ev-links" />
+          <Views place={selected} counts={counts} className="ev-links" />
         </div>
       }
     >
@@ -260,9 +267,7 @@ function EventsWorkspace() {
         </p>
         {offer ? (
           <>
-            {saved.some((c) => c.brief === offer)
-              ? back("upcoming", "Upcoming")
-              : back("invited", "Invited")}
+            {back(selected, labelOf(selected))}
             <CoHostPage
               key={offer}
               session={session}
@@ -294,12 +299,9 @@ function EventsWorkspace() {
             session={session}
             work={work}
             account={work.account}
-            back={back(
-              filterOf(invitationOf(hosted), now),
-              labelOf(filterOf(invitationOf(hosted), now)),
-            )}
+            back={back(selected, labelOf(selected))}
             copy={setTogether}
-            deleted={() => router.replace(eventsHref({ view: place.view }))}
+            deleted={() => router.replace(eventsHref({ view: selected }))}
           />
         ) : event ? (
           <OrganiserDetail

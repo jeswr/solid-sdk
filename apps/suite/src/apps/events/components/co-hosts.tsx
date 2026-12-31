@@ -13,7 +13,7 @@ import {
   repliesOn,
 } from "@jeswr/solid-events";
 import { Badge, Button, toast } from "@jeswr/suite-ui";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { dateOn, dayText, firstDate, onlyOn } from "../lib/invitations";
@@ -126,6 +126,7 @@ export function HostDetail({
   const [reviews, setReviews] = useState<Review[]>([]);
   const locked = useRef(false);
   const title = useRef<HTMLHeadingElement>(null);
+  const audience = useId();
   const alert = useRef<HTMLDivElement>(null);
   const review = useRef<HTMLDivElement>(null);
   const ongoing = log.pending;
@@ -339,7 +340,7 @@ export function HostDetail({
       {back}
       <div className="ev-host-stack">
         <div className="ev-host-line">
-          <Badge variant="secondary">
+          <Badge variant="secondary" id={audience}>
             {draft
               ? "Private draft"
               : scheduled
@@ -351,7 +352,7 @@ export function HostDetail({
             {!ongoing && <HostHistory {...controls} />}
           </div>
         </div>
-        <h1 className="ev-title" tabIndex={-1} ref={title} dir="auto">
+        <h1 className="ev-title" tabIndex={-1} ref={title} dir="auto" aria-describedby={audience}>
           {event.name}
         </h1>
         <EventFacts event={event} />
@@ -413,8 +414,9 @@ export function HostDetail({
           ))}
         </div>
       )}
-      <div className="ev-detail-grid ev-host-grid">
-        <div className="ev-column">
+      <div className="ev-detail-grid ev-host-grid" data-hosting={(live && !ongoing) || undefined}>
+        <HostTeam {...controls} check={() => void check()} />
+        <div className="ev-column ev-host-guests">
           {!ongoing && <HostGuests {...controls} />}
           {!ongoing && !draft && (
             <>
@@ -451,6 +453,8 @@ export function HostDetail({
               </RepliesPanel>
             </>
           )}
+        </div>
+        <div className="ev-column">
           {!ongoing && scheduled && (
             <Proposals
               host
@@ -463,9 +467,6 @@ export function HostDetail({
               send={change}
             />
           )}
-        </div>
-        <div className="ev-column">
-          <HostTeam {...controls} check={() => void check()} />
           {!ongoing && !draft && (
             <section className="ev-panel">
               <h2>Manage event</h2>

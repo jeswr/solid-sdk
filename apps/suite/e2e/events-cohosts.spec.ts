@@ -51,6 +51,10 @@ async function start(page: Page) {
   await screen(page, "draft-form");
   await button(form, "Save draft").click();
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(page.getByRole("heading", { name: title })).toHaveAccessibleDescription(
+    "Private draft",
+  );
+  await expect(page.getByText("Draft saved", { exact: true })).toHaveCount(0);
   await screen(page, "private");
   await page.getByLabel("Guest WebID", { exact: true }).fill(guest);
   await button(page, "Add guest").click();
@@ -60,6 +64,17 @@ async function start(page: Page) {
   await screen(page, "publish");
   await button(ask, "Publish").click();
   await expect(button(page, "Add co-host")).toBeVisible();
+  await expect(button(page, "Add co-host")).toBeInViewport();
+  await expect(page.getByRole("heading", { name: title })).toHaveAccessibleDescription(
+    "You host · Named guests only",
+  );
+  if (page.viewportSize()?.width === 1280) {
+    const lists = page.getByRole("navigation", { name: "Event lists" });
+    await expect(lists.getByRole("link", { name: /^Upcoming/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  }
   await screen(page, "published");
 }
 async function invite(page: Page) {
@@ -126,8 +141,12 @@ test("a named invitation, host approval, exact edits, history, removal, withdraw
   await start(page);
   await invite(page);
   await request(page, { operation: "accept" });
+  await expect(button(page, "Confirm co-host")).toBeEnabled();
+  await expect(page.getByRole("region", { name: "Review request" })).toBeInViewport();
   await screen(page, "review-accept");
-  await button(page, "Confirm co-host").click();
+  await page.keyboard.press("Tab");
+  await expect(button(page, "Confirm co-host")).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(button(page, "Copy private link")).toHaveCount(0);
   await screen(page, "active");
   await request(page, { operation: "edit", detailField: "location", actionText: "Glasshouse" });

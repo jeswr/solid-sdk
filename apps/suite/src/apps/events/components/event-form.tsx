@@ -308,7 +308,9 @@ export function EventForm({
       const waiting = open.current;
       if (waiting) onClose();
       else if (offer) return;
-      if (offer || !saved) return;
+      // The hosted draft opens with the current audience on its focused title.
+      // A lingering "Draft saved" toast can cover Publish and outlive the draft.
+      if (offer || !saved || (together && waiting)) return;
       const published = draft && saved.publication === "published";
       if (waiting)
         toast.success(published ? "Event published" : existing ? "Changes saved" : "Draft saved");

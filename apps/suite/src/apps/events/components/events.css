@@ -904,6 +904,9 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
 }
+.ev-host-dates {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+}
 .ev-host-diff > div {
   background: var(--surface-2);
   border-radius: var(--radius-md);
@@ -947,6 +950,18 @@
 }
 .ev-host-page .ev-title {
   scroll-margin-top: var(--space-6);
+}
+/* On a phone the first action after publishing is Add co-host, even with
+   a large guest list. Keep that reading order on a wide screen too. */
+@media (min-width: 761px) {
+  .ev-host-grid[data-hosting] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+    grid-template-rows: auto 1fr;
+  }
+  .ev-host-grid[data-hosting] .ev-host-guests {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
 }
 @media (max-width: 760px) {
   .ev-list-heading {
