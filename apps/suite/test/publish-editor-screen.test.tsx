@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // The writing screen over a real repository and an in-memory storage: what is typed must be in
 // storage, or on this device, whatever happens to the tab.
 import type { PublishRepository } from "@jeswr/solid-publish";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -246,6 +248,108 @@ async function changeElsewhere(words: string) {
   if (!site || !page) throw new Error("Nothing to change");
   await repository.savePage(site, page, { ...page.data, title: words, modified: new Date() });
 }
+async function revise(fields: { body?: string; title?: string; modified?: Date; summary?: string }) {
+  const [site] = (await repository.listSites()).items;
+  const page = await storedPage();
+  if (!site || !page) throw new Error("Expected a page");
+  return repository.savePage(site, page, { ...page.data, modified: new Date(+page.data.modified + 1), ...fields });
+}
+
+it("keeps a new title alongside another editor's text and summary", async () => {
+  await open();
+  await write("Before");
+  await flush();
+  await saved();
+  await revise({ body: "A new paragraph", summary: "Outside" });
+  await write("New title");
+  await flush();
+  await saved();
+  expect(host.querySelector(".pub-conflict")).toBeNull();
+  expect(host.querySelector("output")?.textContent).toBe("A new paragraph");
+  expect(title().value).toBe("New title");
+  expect((await storedPage())?.data).toMatchObject({ title: "New title", slug: "new-title", body: "A new paragraph", summary: "Outside" });
+  expect(localStorage.getItem(key())).toBeNull();
+  expect(leavingNeedsWarning()).toBe(false);
+  await write("New name");
+  await flush();
+  await saved();
+  expect((await storedPage())?.data.body).toBe("A new paragraph");
+});
+
+it("combines a change of words with the title from a different tab", async () => {
+  await open();
+  await write("Before");
+  await flush();
+  await saved();
+  await revise({ title: "An updated title" });
+  await press("type");
+  await flush();
+  await saved();
+  expect(title().value).toBe("An updated title");
+  expect((await storedPage())?.data).toMatchObject({ title: "An updated title", body: "Typed words" });
+});
+
+it("identifies two different saves even when their dates coincide", async () => {
+  await open();
+  await write("Morning");
+  await flush();
+  await saved();
+  await close();
+  await revise({ modified: new Date("2100-01-01T12:00:00.000Z") });
+  await open();
+  // Both devices choose exactly one millisecond after the last version.
+  await revise({ title: "Afternoon" });
+  await write("Evening");
+  await flush();
+  await conflict();
+  expect(host.querySelector(".pub-conflict")?.textContent).toContain("Afternoon");
+  expect(host.querySelector(".pub-conflict")?.textContent).toContain("Evening");
+  expect((await storedPage())?.data.title).toBe("Afternoon");
+  expect(recoverDraft(localStorage,key())?.draft.title).toBe("Evening");
+});
+
+it("keeps both writers' words in private history on choosing the saved version", async () => {
+  await open();
+  await write("Morning");
+  await flush();
+  await saved();
+  await revise({ title: "Afternoon" });
+  await write("Evening");
+  await press("type");
+  await flush();
+  await conflict();
+  await press("Use the other version");
+  await saved();
+  const [site] = (await repository.listSites()).items;
+  const page = await storedPage();
+  if (!site || !page) throw new Error("Expected a page");
+  expect(page.data.title).toBe("Afternoon");
+  const versions = await repository.listVersions(site, page);
+  expect(versions.items.map(({ data }) => data)).toContainEqual(expect.objectContaining({title:"Evening",body:"Typed words", status:"draft"}));
+  expect(localStorage.getItem(key())).toBeNull();
+});
+
+it("keeps a full device's last words in view until they can be saved", async () => {
+  await open();
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Full") });
+  try {
+    net.online = false;
+    await write("Waiting on storage");
+    await flush();
+    expect(leavingNeedsWarning()).toBe(true);
+    expect(host.textContent).toContain("This device can't keep a copy");
+    expect(title().value).toBe("Waiting on storage");
+  } finally {
+    full.mockRestore();
+    net.online = true;
+  }
+  await write("Back online");
+  await flush();
+  await saved();
+  expect(leavingNeedsWarning()).toBe(false);
+  expect((await storedPage())?.data.title).toBe("Back online");
+});
+
 it.each([
   ["Keep this version", "Mine"],
   ["Use the other version", "Theirs"],

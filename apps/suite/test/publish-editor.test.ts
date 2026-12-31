@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import type { PageData, StoredPage } from "@jeswr/solid-publish";
 import { describe, expect, it, vi } from "vitest";
@@ -6,6 +7,7 @@ import {
   addressProblem,
   copyOf,
   draftKey,
+  draftSource,
   editorDraft,
   editorPage,
   followTitle,
@@ -21,6 +23,7 @@ import {
   undescribedPictures,
   working,
 } from "../src/apps/publish/lib/editor";
+import { combineDrafts, sameRevision } from "../src/apps/publish/lib/compare";
 import { allowDeviceWrites, discardUnsavedKeys } from "../src/lib/session/device-storage";
 
 const at = new Date("2026-11-10T10:00:00Z");
@@ -41,6 +44,75 @@ const stored = (data: PageData): StoredPage => ({
 });
 
 describe("the form behind the writing screen", () => {
+  it("compares the two saved records and the page kind independently of wall time",()=>{
+    const first = stored(page);
+    const source=draftSource(first);
+    expect(sameRevision(source,first)).toBe(true);
+    expect(sameRevision(source,undefined)).toBe(false);
+    expect(sameRevision(undefined,undefined)).toBe(true);
+    expect(sameRevision(undefined,first)).toBe(false);
+    const changed={...first,etag:"2"};
+    expect(sameRevision(source,changed)).toBe(false);
+    const edited={...first,changes:{...first,etag:"new draft"}};
+    expect(sameRevision(source,edited)).toBe(false);
+    expect(sameRevision(draftSource(edited),edited)).toBe(true);
+    expect(sameRevision(draftSource(edited),{...edited,changes:first})).toBe(false);
+    const mine={...source.draft,body:"Here"};
+    expect(combineDrafts(undefined,mine,first)).toBeUndefined();
+    expect(combineDrafts(source,mine,{...first,etag:""})).toBeUndefined();
+    expect(combineDrafts(source,mine,stored({...page,kind:"post"}))).toBeUndefined();
+    expect(combineDrafts(source,mine,stored({...page,status:"published"}))).toBeUndefined();
+    const live = stored({...page,status:"published" });
+    expect(combineDrafts(draftSource(live),mine,{...live,etag:"2"})).toBeUndefined();
+    const privateEdits={...live,changes:stored({...page,summary:"Saved"})};
+    expect(combineDrafts(draftSource(live),mine,privateEdits)).toEqual({...mine,summary:"Saved"});
+    expect(combineDrafts(draftSource(privateEdits),mine,live)).toBeUndefined();
+    expect(combineDrafts(draftSource(privateEdits),mine,{...privateEdits,changes:{...first,etag:""}})).toBeUndefined();
+    expect(combineDrafts(draftSource(privateEdits),{...mine,summary:"Saved"},{...privateEdits,changes:stored({...page,summary:"Again"})})).toEqual({...mine,summary:"Again"});
+  });
+  it("keeps saved metadata alongside local work and asks about competing values",()=>{
+    const source=draftSource(stored(page));
+    const mine={...source.draft,body:"New",summary:"Same",title:"Caption",slug:"caption"};
+    expect(combineDrafts(source,mine,stored({...page,summary:"Same",keywords:["Notes"],image:"https://example.org/a.png"}))).toEqual({...mine,keywords:"Notes",image:"https://example.org/a.png"});
+    for(const fields of [{title:"Another"},{slug:"other"},{summary:"Different"},{body:"Saved"}]){
+      expect(combineDrafts(source,mine,stored({...page,...fields}))).toBeUndefined();
+    }
+    expect(combineDrafts(source,mine,stored({...page,body:"New"}))).toEqual(mine);
+    expect(combineDrafts(source,source.draft,stored({...page,body:"New"}))?.body).toBe("New");
+  });
+  it("combines edits to distinct paragraphs without rewriting any unchanged Markdown",()=>{
+    const separate=(body:string)=>body.split("|").join("\n\n");
+    const start=separate("## At sea|First day|*Second* day|Third day\n");
+    const source=draftSource(stored({...page,body:start}));
+    const here=start.replace("First","Early");
+    const there=start.replace("Third","Last");
+    const merged = combineDrafts(source,{...source.draft,body:here},stored({...page,body:there}));
+    expect(merged?.body).toBe(there.replace("First","Early"));
+    const common = combineDrafts(source,{...source.draft,body:here.replace("sea","home")},stored({...page,body:there.replace("sea","home")}));
+    expect(common?.body).toBe(merged?.body.replace("sea","home"));
+  });
+  it.each([
+    ["A","B","C"],
+    ["A|B","C|B","D|B"],
+    ["A|B","C|B","A|B|D"],
+    ["A|B","A|C|B","A|D"],
+    ["A|B","B|A","A|C"],
+    ["A|B|A","X|B|A","A|B|Y"],
+    ["A|B","B|B","A|C"],
+    ["A|B","C|B","A|C"],
+    ["A|B","## Changed|B","A|C"],
+    ["A|B","## Changed|B","A|### New"],
+    ["A|B","X|B","A|### New"],
+    ["A|B","X|B","A|C\n"],
+    ["A|B","X\n\n\nB","A|C"],
+    ["\nA|B","\nX|B","\nA|C"],
+    ["A|[one]: https://example.org/|B","X|[one]: https://example.org/|B","A|[one]: https://example.org/|C"],
+    ["> A|B","> C|B","> A|D"],
+  ])("leaves ambiguous edits to the author in case %#",(base,local,other)=>{
+    const words=(value:string)=>value.replaceAll("|","\n\n");
+    const source=draftSource(stored({...page,body:words(base)}));
+    expect(combineDrafts(source,{...source.draft,body:words(local)},stored({...page,body:words(other)}))).toBeUndefined();
+  });
   it("round-trips every field, and clears a picture", () => {
     const form = editorDraft(page);
     expect(form).toEqual({
@@ -272,6 +344,25 @@ describe("copies kept while several tabs are writing", () => {
     expect(last.recovered?.draft).toEqual(second);
     last.forget();
     expect(storage.length).toBe(0);
+  });
+  it("recognises the starting version on another device and keeps the words even when space is short",()=>{
+    const storage=device();
+    const source=draftSource(stored(page));
+    const current=openPageDraft(storage,...id,saved);
+    expect(current.keep(first,at,source)).toBe(true);
+    expect(openPageDraft(storage,...id,saved).recovered?.source).toEqual(source);
+    const name=draftKey(...id);
+    const write=storage.setItem;
+    storage.setItem=(key,raw)=>{
+      if(raw.includes('"source"'))throw new Error("Full");
+      write(key,raw);
+    };
+    expect(current.keep(second,at,source)).toBe(true);
+    expect(recoverDraft(storage,name)).toEqual({draft:second,base:at.toISOString()});
+    for(const damaged of [null,"",false,{}, {...source,etag:0},{...source,change:42},{...source,kind:"unknown"},{...source,status:"unknown"},{...source,draft:null},{...source,draft:{...first,body:42}}]){
+      write(name,JSON.stringify({key:name,draft:first,source:damaged}));
+      expect(recoverDraft(storage,name)).toEqual({draft:first,base:""});
+    }
   });
   it("retires a shared copy only if its contents still match, including after later typing", () => {
     const storage = device();

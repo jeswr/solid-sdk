@@ -23,6 +23,67 @@ const next = (page: StoredPage, body: string) => ({
 });
 
 describe("earlier versions", () => {
+  it("keeps a writer's alternative privately without changing the current draft or publication", async () => {
+    const { pod, site, first, repo, folder } = await setup();
+    const writer = publishRepository(pod.storage, pod.fetch, owner);
+    const local = next(first, "On the train");
+    await writer.archiveDraft(site,first,local);
+    await writer.archiveDraft(site,first,local);
+    expect((await repo.listPages(site)).items).toContainEqual(first);
+    const list = await repo.listVersions(site,first);
+    expect(list.items.map(({data})=>data)).toEqual([local]);
+    const live=await repo.publish(site,first,first.data,true);
+    const edits=await repo.saveChanges(live.site,live.page,next(live.page,"At home"));
+    const readers=await filesUnder(pod,repo.publicUrl(live.site));
+    const alternative=next(edits,"On the bus");
+    await writer.archiveDraft(live.site,edits,{...alternative,status:"published"});
+    const saved=(await repo.listVersions(live.site,edits)).items[0];
+    expect(saved?.data).toEqual(alternative);
+    expect(saved?.url.startsWith(folder)).toBe(true);
+    expect((await checkOwnerOnly({ storage: pod.storage, url:saved!.url,ownerWebId: owner })).private).toBe(true);
+    expect((await repo.listPages(live.site)).items).toContainEqual(edits);
+    expect(await filesUnder(pod,repo.publicUrl(live.site))).toEqual(readers);
+  });
+
+  it("checks both records, the site and Trash before keeping an alternative", async () => {
+    const { repo, site, first } = await setup();
+    const live=await repo.publish(site,first,first.data,true);
+    const draft=next(live.page,"At home");
+    const edits=await repo.saveChanges(live.site,live.page,draft);
+    await expect(repo.archiveDraft(live.site,first,draft)).rejects.toThrow(/another tab/);
+    await expect(repo.archiveDraft(live.site,live.page,draft)).rejects.toThrow(/another tab/);
+    const later=await repo.saveChanges(live.site,edits,next(edits,"At work"));
+    await expect(repo.archiveDraft(live.site,edits,draft)).rejects.toThrow(/another tab/);
+    const elsewhere=await repo.createSite("elsewhere",siteData);
+    await expect(repo.archiveDraft(elsewhere,later,draft)).rejects.toThrow(/outside/);
+    const gone=await repo.trashPage(live.site,later);
+    await expect(repo.archiveDraft(gone.site,gone.page,draft)).rejects.toThrow(/Trash/);
+  });
+
+  it("confirms the same writing is still current after keeping a recovery copy", async()=>{
+    const { pod, storage, repo, site, first,folder }=await setup();
+    const second=publishRepository(pod.wrap({
+      async create(parent, body, options){
+        const made=await storage.create(parent,body,options);
+        if(parent===folder)await repo.savePage(site,first,next(first,"A later edit"));
+        return made;
+      }
+    }),pod.fetch,owner);
+    await expect(second.archiveDraft(site,first,next(first,"Local words"))).rejects.toThrow(/another tab/);
+    expect((await repo.listVersions(site,first)).items[0]?.data.body).toBe("Local words");
+    expect((await repo.listPages(site)).items.find(({url})=>url===first.url)?.data.body).toBe("A later edit");
+  });
+
+  it("needs the exact private copy back before an editor can move on", async()=>{
+    const { pod, storage,site,first,folder }=await setup();
+    const changed=publishRepository(pod.wrap({
+      async create(parent,body,options){
+        return storage.create(parent,parent===folder?"Other words":body,options);
+      }
+    }),pod.fetch,owner);
+    await expect(changed.archiveDraft(site,first,next(first,"Local words"))).rejects.toThrow(/another tab/);
+  });
+
   it("keeps replaced drafts privately, newest first, and leaves reordering out", async () => {
     const { pod, repo, site, first, other, folder } = await setup();
     expect(await repo.listVersions(site, first)).toEqual({ items: [], invalid: [] });
