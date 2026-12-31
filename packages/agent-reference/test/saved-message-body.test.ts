@@ -370,6 +370,27 @@ it.each(
   }
 });
 
+// The name is part of the saved form, so another one would lose the task of what is saved now.
+it.each([
+  "a message held for approval",
+  "a message that waits before its first check",
+  "an approved message that has to wait",
+] as const)("saves the task of %s as `bodyTask`", async (way) => {
+  const gates = { configuration: { ...BASELINE, versions: { commitments: "0.2" } } };
+  const f = await fixture({ gates: { ...gates, taskId: tasks[0] } });
+  let saved: unknown[] = [];
+  await ways[way](f, async () => {
+    const { pending, domain } = f.runtime["state"];
+    saved =
+      way === "a message held for approval"
+        ? Object.values(pending).map(({ continuation }) => continuation)
+        : Object.entries(domain)
+            .filter(([key]) => key.startsWith("_agreementWait:"))
+            .map(([, entry]) => (entry as { value: unknown }).value);
+  });
+  expect(saved).toMatchObject([{ bodyTask: tasks[0] }]);
+});
+
 it.each(changes)("checks the body of a reply that is given again (%s)", async (change) => {
   const f = await fixture();
   const request = await invocation(f);

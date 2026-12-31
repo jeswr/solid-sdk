@@ -713,7 +713,7 @@ test.each([
     },
   );
   const methods: string[] = [];
-  options.carry = (...args) => (down ? unreachable : carry)(...args);
+  options.carry = transmitting((...args) => (down ? unreachable : carry)(...args));
   const proposed = await f.adapter.propose("custom", {});
   await f.adapter.pollApprovals();
   const waiting = { outcome: "go", receipt: { delivery: "waiting" } };
@@ -1156,6 +1156,10 @@ test("an acceptance without its final answer goes again while the adapter runs",
   expect(repeats()).toBe(2);
 });
 
+/** A carriage of the test that stands for one that uses the engine's `transmit`. */
+const transmitting = (carry: Carriage): Carriage =>
+  Object.assign(carry, { transmits: true as const });
+
 type Internals = {
   options: { carry: Carriage };
   dispatch(out: OutboundMessage[]): Promise<unknown>;
@@ -1165,9 +1169,9 @@ type Internals = {
 test("a due step ends at its expiry even when its carriage always fails first", async () => {
   const f = await fixture();
   const { options } = f.adapter as unknown as Internals;
-  options.carry = async () => {
+  options.carry = transmitting(async () => {
     throw new Error("the peer's tools could not be read");
-  };
+  });
   const proposed = await f.adapter.propose("step", { conversation: f.first.conversation });
   expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "waiting" } });
   f.advance(366 * 86_400_000);
@@ -1239,11 +1243,11 @@ test("an error for one message does not hold back the others of its batch", asyn
     },
   );
   let first = true;
-  options.carry = (runtime, out) => {
+  options.carry = transmitting((runtime, out) => {
     const chosen = first ? failing : carry;
     first = false;
     return chosen(runtime, out);
-  };
+  });
   f.pin({
     custom: async (runtime) => {
       const one = await request(runtime, f.first.conversation);
@@ -1301,11 +1305,11 @@ test.each([
     vi.spyOn(f.runtime, "owedCommitments").mockReturnValue(messages);
   }
   const sent: string[] = [];
-  adapter.options.carry = async (_runtime, { id }) => {
+  adapter.options.carry = transmitting(async (_runtime, { id }) => {
     sent.push(id);
     vi.spyOn(f.runtime, "principalControl").mockReturnValue({ ...running, stopped: true });
     return "waiting";
-  };
+  });
   await adapter.advanceAgreements();
   expect(sent).toHaveLength(1);
   expect(adapter.retries.tries.has(required(messages.find(({ id }) => id !== sent[0])).id)).toBe(
@@ -1482,10 +1486,10 @@ test("a proposal with an acceptance is completed only with the final answer", as
   const { options } = f.adapter as unknown as Internals;
   const { carry } = options;
   // The peer gives a result, and its final answer is not in it.
-  options.carry = async (runtime, out) => {
+  options.carry = transmitting(async (runtime, out) => {
     await carry(runtime, out);
     return [];
-  };
+  });
   f.pin({
     custom: (runtime) => runtime.receive(carriageBytes(change.wire), { binding: DIRECT_BINDING }),
   });
@@ -1656,10 +1660,10 @@ test("an offer that follows the peer's description goes at once, and is not list
   const { options } = f.adapter as unknown as Internals;
   const { carry } = options;
   const listed: unknown[] = [];
-  options.carry = async (runtime, out) => {
+  options.carry = transmitting(async (runtime, out) => {
     if (out.kind === "propose") listed.push(...runtime.agreementMessages());
     return carry(runtime, out);
-  };
+  });
   const seen = f.arrived.length;
   f.pin({
     custom: (runtime) =>
@@ -1707,7 +1711,7 @@ test("an offer that a question held is sent later when it could not leave", asyn
   askOnRelease(f.runtime, "propose");
   const asked = await f.adapter.propose("custom", {});
   if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
-  options.carry = async () => "not-sent";
+  options.carry = transmitting(async () => "not-sent");
   await f.answer(asked.requestId);
   expect(await f.adapter.status(asked.id)).toMatchObject({
     outcome: "go",
@@ -1886,10 +1890,9 @@ test("an offer goes later when the start of its send could not be saved", async 
   });
 });
 
-test.each([
-  "fails",
-  "hides it",
-])("an offer that another turn saved is followed when its operation %s", async (way) => {
+test.each(
+  ["fails", "hides it"].flatMap((way) => [false, true].map((sent) => [way, sent] as const)),
+)("an offer that another turn saved is followed when its operation %s (sent: %s)", async (way, sent) => {
   const f = await fixture();
   let offered = "";
   f.pin({
@@ -1906,6 +1909,7 @@ test.each([
       expect(made).toBeInstanceOf(Error);
       // A turn of another caller saves it before this operation returns.
       await runtime.checkpoint();
+      if (sent) await runtime.markHandedOff([offered]);
       if (way === "fails") throw made;
       return { disposition: "accepted", decisions: [], outbound: [] };
     },
@@ -1920,54 +1924,131 @@ test.each([
   });
   const file = JSON.parse(readFileSync(join(f.directory, "proposals", id), "utf8"));
   expect(file.conversation).toBe(
-    f.runtime.conversations().find(({ id }) => id === file.conversation)?.id,
+    f.runtime
+      .conversations()
+      .find(({ id }) => f.runtime.outboxMessages(id).some((out) => out.id === offered))?.id,
   );
 });
 
-test.each(
+/** What a carriage that does not call `transmit` can say, and what the delivery is then. */
+const unseen: [string, Carriage, "completed" | "unresolved"][] = [
+  ["took it", async () => [], "completed"],
+  ["did not send it", async () => "not-sent", "unresolved"],
+  ["had to wait", async () => "waiting", "unresolved"],
+  ["cannot tell", async () => "uncertain", "unresolved"],
   [
-    ["took it", async () => [], "completed", 1],
-    ["did not send it", async () => "not-sent", "waiting", 2],
-    ["cannot tell", async () => "uncertain", "unresolved", 1],
-  ].flatMap((way) => [false, true].map((restart) => [...way, restart])) as [
-    string,
-    Carriage,
-    string,
-    number,
-    boolean,
-  ][],
-)("an offer whose carriage %s without the engine", async (_way, answer, delivery, times, restart) => {
+    "failed",
+    async () => {
+      throw new Error("the connection was lost");
+    },
+    "unresolved",
+  ],
+];
+
+test.each(
+  unseen.flatMap(([way, answer, delivery]) =>
+    (["", "a restart", "a lost save", "a lost save and a restart"] as const).map((then) => ({
+      way,
+      answer,
+      delivery,
+      then,
+    })),
+  ),
+)("an offer goes once when its carriage $way without the engine ($then)", async (given) => {
+  const { answer, then } = given;
   const f = await fixture();
   f.pin({ custom: (runtime) => offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A) });
-  const carry = vi.fn(answer);
   const { options } = f.adapter as unknown as Internals;
+  let disk: ReturnType<typeof failSaves> | undefined;
+  const carry = vi.fn<Carriage>(async (runtime, out) => {
+    // Before the carriage gets the message, the saved state no longer lists it to be sent.
+    expect(savedStatus(f, out.id)).toBe("uncertain");
+    expect(f.saved.load().domain[`_agreementDue:${out.id}`]).toBeUndefined();
+    if (then.startsWith("a lost save")) disk = failSaves(f.saved, () => true);
+    return answer(runtime, out);
+  });
   options.carry = carry;
   const { id } = await f.adapter.propose("custom", {});
+  const delivery = disk ? "unresolved" : given.delivery;
   const status = await f.adapter.status(id);
   if (status.outcome !== "go") throw new Error(JSON.stringify(status));
   expect(status.receipt.delivery).toBe(delivery);
-  expect(f.runtime.messageProgress(required(status.receipt.messages[0])).state).toBe(
-    { completed: "sent", waiting: "kept", unresolved: "unconfirmed" }[delivery],
+  const offered = required(status.receipt.messages[0]);
+  expect(f.runtime.messageProgress(offered).state).toBe(
+    delivery === "completed" ? "sent" : "unconfirmed",
   );
-  if (restart) {
-    // The next process has the working carriage, and sends only what surely did not go.
-    const seen = f.arrived.length;
+  const seen = f.arrived.length;
+  // After a lost save the process ends without another one.
+  if (disk && then.endsWith("a restart")) vi.spyOn(f.runtime, "close").mockImplementation(() => {});
+  disk?.mockRestore();
+  if (then.endsWith("a restart")) {
     await f.restart();
-    await pollLater(f);
-    expect(f.arrived.slice(seen)).toEqual(times === 2 ? ["propose", "receipt"] : []);
-    expect(await f.adapter.status(id)).toMatchObject({
-      receipt: { delivery: times === 2 ? "completed" : delivery },
-    });
-  } else {
-    await pollLater(f);
-    expect(carry).toHaveBeenCalledTimes(times);
-    expect(await f.adapter.status(id)).toMatchObject({ receipt: { delivery } });
-    expect(f.runtime.agreementMessages()).toHaveLength(times - 1);
-    if (times === 1) return;
-    options.carry = async () => [];
-    await pollLater(f);
-    expect(await f.adapter.status(id)).toMatchObject({ receipt: { delivery: "completed" } });
+    (f.adapter as unknown as Internals).options.carry = carry;
   }
+  await pollLater(f);
+  expect(carry).toHaveBeenCalledOnce();
+  expect(f.arrived).toHaveLength(seen);
+  expect(f.runtime.agreementMessages()).toEqual([]);
+  expect(await f.adapter.status(id)).toMatchObject({ receipt: { delivery } });
+});
+
+test("a carriage without the engine gets no message whose hand-off cannot be saved first", async () => {
+  const f = await fixture();
+  let offered = "";
+  f.pin({
+    custom: async (runtime) => {
+      const made = await offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A);
+      offered = required(made.outbound[0]).id;
+      return made;
+    },
+  });
+  const { options } = f.adapter as unknown as Internals;
+  const carry = vi.fn<Carriage>(async () => []);
+  options.carry = carry;
+  const disk = failSaves(f.saved, ({ transmissions }) => transmissions[offered] !== undefined);
+  const { id } = await f.adapter.propose("custom", {});
+  expect(carry).not.toHaveBeenCalled();
+  expect(await f.adapter.status(id)).toMatchObject({ receipt: { delivery: "waiting" } });
+  // Another caller's save takes nothing along of a hand-off that never began.
+  await f.runtime.checkpoint();
+  expect(attemptsOf(f, offered)).toEqual([]);
+  disk.mockRestore();
+  await pollLater(f);
+  await pollLater(f);
+  expect(carry).toHaveBeenCalledOnce();
+  expect(attemptsOf(f, offered)).toEqual(["uncertain", "sent"]);
+  expect(await f.adapter.status(id)).toMatchObject({ receipt: { delivery: "completed" } });
+});
+
+test.each([
+  "a stop",
+  "a withdrawal",
+])("a carriage without the engine gets no later message of a batch after %s", async (event) => {
+  const f = await fixture();
+  const made: OutboundMessage[] = [];
+  f.pin({
+    custom: async (runtime) => {
+      const one = await offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A);
+      const two = await offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A);
+      made.push(...one.outbound, ...two.outbound);
+      return { ...one, outbound: [...made] };
+    },
+  });
+  const { options } = f.adapter as unknown as Internals;
+  const sent: string[] = [];
+  options.carry = async (runtime, { id }) => {
+    sent.push(id);
+    if (event === "a stop")
+      vi.spyOn(runtime, "principalControl").mockReturnValue({
+        ...runtime.principalControl(),
+        stopped: true,
+      });
+    else await runtime.withdrawOffer(required(made[1]).conversation);
+    return [];
+  };
+  await f.adapter.propose("custom", {});
+  expect(made).toHaveLength(2);
+  expect(sent).toEqual([required(made[0]).id]);
 });
 
 test("replies are read also when the hand-off could not be saved", async () => {

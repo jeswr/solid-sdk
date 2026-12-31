@@ -726,6 +726,15 @@ const sameDelivery = (
 ): boolean =>
   seen.digest === digest && (!seen.documentDigest || seen.documentDigest === documentDigest);
 
+/**
+ * The digest of the bytes that a compact JWS signs, without its header and signature. Two documents
+ * can decode to the same message, and CORE-IN-2a compares the document.
+ */
+const compactPayloadDigest = (jws?: string): string | undefined => {
+  const payload = jws?.split(".")[1];
+  return payload ? digestBytes(Buffer.from(payload, "base64url")) : undefined;
+};
+
 const mandateIdentity = ({ digest, mandate: { id, version, validUntil } }: LoadedMandate) => ({
   digest,
   id,
@@ -870,7 +879,7 @@ interface ReleaseStep {
   replyDigest?: string;
   compactJws?: boolean;
   /** The task that the message was made for. */
-  task?: string;
+  bodyTask?: string;
 }
 
 type Continuation =
@@ -3687,6 +3696,7 @@ export class AgentRuntime {
     delivery: Pick<SeenEntry, "wireDigest" | "documentDigest"> | undefined = this.state.seen[
       msg.id
     ],
+    refusedIntegrity?: true,
   ) {
     const offer = this.state.recordMessages[msg.body.proposal]!;
     // The answer names the acceptance, and the gate may not have seen its identifier yet.
@@ -3706,6 +3716,7 @@ export class AgentRuntime {
     }
     if (refusalReason) {
       offer.refusalReason = refusalReason;
+      if (refusedIntegrity) offer.refusedIntegrity = true;
       const conv = this.mustConversation(msg.conversation);
       if (
         !isTerminal(conv.phase) &&
@@ -3968,7 +3979,7 @@ export class AgentRuntime {
             offer.conversation,
             "refuse",
             { ref: accept, reason: contextReasonOf(offer.refusalReason) },
-            { inReplyTo: accept, force: true },
+            { inReplyTo: accept, force: true, reasonOnly: offer.refusedIntegrity },
           ),
         ];
       const agreement = Object.values(this.state.agreements).find((a) => a.acceptance === accept);
@@ -10924,7 +10935,9 @@ export class AgentRuntime {
           conversation.history.some(
             (entry) =>
               entry.id === msg.inReplyTo && entry.direction === "out" && entry.released === true,
-          ));
+          )) ||
+        // Compaction leaves only the record of a settled offer.
+        (msg.kind === "accept" && msg.inReplyTo === msg.body.proposal && this.ownOffer(msg));
       if (
         (expected !== undefined && msg.inReplyTo !== expected) ||
         (msg.inReplyTo !== undefined && !answersOurs)
@@ -11019,7 +11032,8 @@ export class AgentRuntime {
       return this.result("rejected", { reason: "not-authorised", outbound: [] });
     };
     const ownOffer = signedBy && msg.kind === "accept" && this.ownOffer(msg);
-    if ((seen || ownOffer) && senderBlocked) {
+    const repeatsAnswer = checked.ok && this.repeatedAnswer(msg);
+    if ((seen || ownOffer || repeatsAnswer) && senderBlocked) {
       if (ownOffer) {
         for (const [id, hold] of Object.entries(this.state.trustHolds))
           if (hold.message.id === msg.id)
@@ -11048,7 +11062,7 @@ export class AgentRuntime {
           outbound: [],
         });
     }
-    if (checked.ok && this.repeatedAnswer(msg)) {
+    if (repeatsAnswer) {
       const admitted = this.state.recordMessages[msg.id];
       const envelope = this.signedEnvelope(wire);
       // CORE-IN-2a compares the sender and the document, and not the proof or its key. Another
@@ -11057,7 +11071,8 @@ export class AgentRuntime {
         !!signedBy &&
         (admitted?.answerActor
           ? admitted.answerActor === msg.from.actor &&
-            admitted.answerDocument === (admittedDocumentDigest ?? msgDigest)
+            admitted.answerDocument ===
+              (admittedDocumentDigest ?? compactPayloadDigest(envelope?.jws))
           : // An older record doesn't name the sender. Then only the very same envelope counts.
             !!envelope &&
             admitted?.direction === "in" &&
@@ -11096,7 +11111,8 @@ export class AgentRuntime {
                   entry.message?.inReplyTo === msg.id,
               )
             : [];
-        const { outbound, pending } = await this.releaseAnswer(offer);
+        const { outbound, pending }: PlanRun =
+          checked.ok || offer.refusedIntegrity ? await this.releaseAnswer(offer) : { outbound: [] };
         // The settlement answers the acceptance. An approved prose response
         // to its request is a separate delivery, subject to the same replay gate.
         if (outbound.length && replies.length) {
@@ -11139,7 +11155,7 @@ export class AgentRuntime {
       ownOffer &&
       (seen?.disposition === "pending-approval" || seen?.disposition === "approval-dropped");
     if (seen && !reconsidering) {
-      const entries = seen.responses
+      const entries = (checked.ok || msg.kind !== "accept" ? seen.responses : [])
         .map((id) => this.state.outbox[id])
         .filter((e): e is OutboxEntry => Boolean(e));
       for (const { intent } of entries) if (intent) await this.refreshApprovalActors(intent);
@@ -11232,8 +11248,14 @@ export class AgentRuntime {
       admission.failIntegrity(checked.reason, checked.detail);
       const other = await this.answerOtherAcceptance(msg, admission);
       if (other) return other;
-      const settled = await this.refuseAcceptanceConfiguration(msg, admission, replayIdentity);
+      const settled = await this.refuseAcceptanceConfiguration(
+        msg,
+        admission,
+        replayIdentity,
+        true,
+      );
       if (settled) return settled;
+      if (msg.kind === "accept") this.reject(checked.reason, checked.detail);
       return this.refuseConfiguration(
         msg,
         signedBy?.party ?? signedBy?.subject,
@@ -11242,9 +11264,9 @@ export class AgentRuntime {
         replayIdentity,
       );
     }
+    refuseChangedContent();
     const other = await this.answerOtherAcceptance(msg, admission, checked);
     if (other) return other;
-    refuseChangedContent();
     const heldAs = [
       ...Object.entries(this.state.trustHolds)
         .filter(([, { message }]) => message.id === msg.id && digestOf(message) === msgDigest)
@@ -12662,7 +12684,7 @@ export class AgentRuntime {
         msg.conversation,
         reason === "missing-context" ? "indeterminate" : "refuse",
         { ref: msg.id, reason },
-        { inReplyTo: msg.id, force: true, provisional: true },
+        { inReplyTo: msg.id, force: true, provisional: true, reasonOnly: !checked || undefined },
       );
       return this.result("accepted", { messageId: msg.id, reason, outbound: [answer] });
     } finally {
@@ -12692,6 +12714,7 @@ export class AgentRuntime {
     msg: AnyMessage,
     admission: ConfigurationIngress["admission"],
     replay: ConfigurationIngress["replay"],
+    refusedIntegrity?: true,
   ): Promise<StepResult | undefined> {
     if (
       msg.kind !== "accept" ||
@@ -12711,7 +12734,9 @@ export class AgentRuntime {
         : "The offered configuration is outside the receiver’s acceptance policy.",
     );
     if (!this.state.conversations[msg.conversation]) this.restoreClosedOffer(msg);
-    const { outbound } = await this.releaseAnswer(this.decideOffer(msg, reason, undefined, replay));
+    const { outbound } = await this.releaseAnswer(
+      this.decideOffer(msg, reason, undefined, replay, refusedIntegrity),
+    );
     this.persist();
     return this.result("rejected", { messageId: msg.id, reason, outbound });
   }
@@ -19154,7 +19179,14 @@ export class AgentRuntime {
       const conv = this.state.conversations[entry.conversation];
       if (!conv || (entry.intent && !entry.intent.recipientKey))
         throw new MessageReleaseError(this.unsupportedRoots());
-      await this.prepareRecipient(conv, entry.intent, message.evidence, message, message.to);
+      await this.prepareRecipient(
+        conv,
+        entry.intent,
+        message.evidence,
+        message,
+        message.to,
+        entry.conveyance?.task,
+      );
     }
     const refused = this.repeatRefusal(entry, message);
     if (refused)
@@ -19450,42 +19482,51 @@ export class AgentRuntime {
   }
 
   /**
-   * A binding confirms it durably took these outbound messages. With `uncertain`, it cannot tell
-   * whether this one message arrived: it is not sent again, and does not count as sent.
+   * A binding confirms it durably took these outbound messages. A host that sends without
+   * {@link transmit} names its `binding`, and calls this twice: with `uncertain` before it sends,
+   * so that nothing sends the message again if the outcome is never saved, and without it when
+   * the peer took the message.
    */
-  markHandedOff(ids: readonly Iri[], uncertain?: { readonly binding: string }): Promise<void> {
+  markHandedOff(
+    ids: readonly Iri[],
+    host?: { readonly binding: string; readonly uncertain?: true },
+  ): Promise<void> {
     return this.exclusive(async () => {
       const handedOff = this.now();
-      const outbox = { ...this.state.outbox };
-      const domain = { ...this.state.domain };
-      for (const id of ids) {
-        if (uncertain) {
-          this.noteUncertainHandOff(id, uncertain.binding);
+      this.saveSends(ids, () => {
+        const outbox = { ...this.state.outbox };
+        const domain = { ...this.state.domain };
+        for (const id of ids) {
           delete domain[`_agreementDue:${id}`];
-          continue;
+          if (host) this.noteHandOff(id, host.binding, !host.uncertain);
+          const e = outbox[id];
+          if (!host?.uncertain && e && !e.handedOff) outbox[id] = { ...e, handedOff };
         }
-        const e = outbox[id];
-        if (e && !e.handedOff) outbox[id] = { ...e, handedOff };
-        delete domain[`_agreementDue:${id}`];
-      }
-      // Work can go after a receipt that arrived, so this counts only once it is saved.
-      this.persist({ outbox, domain });
+        // Work can go after a receipt that arrived, so this counts only once it is saved.
+        return { outbox, domain };
+      });
     });
   }
 
-  private noteUncertainHandOff(id: Iri, binding: string): void {
+  private noteHandOff(id: Iri, binding: string, arrived: boolean): void {
     const entry = this.state.outbox[id];
     if (!entry || entry.handedOff) return;
+    const prior = this.state.transmissions[id];
+    if (arrived) {
+      // Only what this binding began can end here.
+      if (prior?.status === "uncertain" && prior.binding === binding)
+        this.noteTransmission(prior, "sent", {});
+      return;
+    }
     const { message, toActor, wire } = this.outboundFromEntry(entry);
-    const attempts = (this.state.transmissions[id]?.attempts ?? 0) + 1;
     this.noteTransmission(
       { messageId: id, binding, externalId: toActor ?? "unknown", wireDigest: wireDigest(wire) },
       "uncertain",
       {
-        attempts,
+        attempts: (prior?.attempts ?? 0) + 1,
         conversation: message.conversation,
         expiresAt: messageDeadline(message),
-        detail: "The binding could not tell whether the message arrived.",
+        detail: "The binding has the message and has not said that it arrived.",
       },
     );
   }
@@ -19573,19 +19614,41 @@ export class AgentRuntime {
       this.persist();
       return step;
     }
-    const { transmissions, ledgerAuditHead } = this.state;
-    const before = transmissions[req.messageId];
+    try {
+      this.saveSends([req.messageId], () => {
+        this.noteTransmission(req, "attempting", step.note);
+      });
+    } catch (error) {
+      step.status?.close();
+      throw error;
+    }
+    this.inFlight.add(req.messageId);
+    return step;
+  }
+
+  /**
+   * Save what `note` records about these messages. When the save fails, they and their record are
+   * again where they were before. What it returns becomes visible only after the save.
+   */
+  private saveSends(ids: readonly Iri[], note: () => Partial<RuntimeState> | void): void {
+    const { transmissions, domain, ledgerAuditHead } = this.state;
+    const before = ids.map((id) => {
+      const due = `_agreementDue:${id}`;
+      return { id, due, sent: transmissions[id], mark: domain[due] };
+    });
     // This count has a row of its own, which stays.
     this.recordRateRefusals();
     const head = this.ledger.head();
+    let prune: () => void;
     try {
-      this.noteTransmission(req, "attempting", step.note);
-      this.persist();
+      prune = this.saveThenPrune(note() ?? undefined);
     } catch (error) {
-      step.status?.close();
       if (this.snapshotNotSynced) throw error;
-      if (before) this.state.transmissions[req.messageId] = before;
-      else delete this.state.transmissions[req.messageId];
+      for (const { id, due, sent, mark } of before) {
+        if (sent) this.state.transmissions[id] = sent;
+        else delete this.state.transmissions[id];
+        if (mark !== undefined) this.state.domain[due] = mark;
+      }
       this.state.ledgerAuditHead = ledgerAuditHead;
       try {
         this.takeBack(head);
@@ -19594,8 +19657,11 @@ export class AgentRuntime {
       }
       throw error;
     }
-    this.inFlight.add(req.messageId);
-    return step;
+    try {
+      prune();
+    } catch {
+      // The snapshot names these rows, so they stay. The next save removes the old ones.
+    }
   }
 
   /**
@@ -20632,7 +20698,14 @@ export class AgentRuntime {
       )
         return ["not-authorised", "No verified route for this release."];
       try {
-        await this.prepareRecipient(conv, entry.intent, message.evidence, message, message.to);
+        await this.prepareRecipient(
+          conv,
+          entry.intent,
+          message.evidence,
+          message,
+          message.to,
+          entry.conveyance?.task,
+        );
       } catch (error) {
         if (!(error instanceof MessageReleaseError)) throw error;
         return [
@@ -22214,7 +22287,14 @@ export class AgentRuntime {
                         ? { kind: cont.type, body: cont }
                         : undefined;
               if (!payload) return this.unsupportedRoots();
-              await this.prepareRecipient(conv, pending.intent, evidence, payload);
+              await this.prepareRecipient(
+                conv,
+                pending.intent,
+                evidence,
+                payload,
+                conv.peer,
+                cont.type === "release-message" ? cont.bodyTask : undefined,
+              );
             }
             if (actionDigest(pending.intent) !== pending.actionDigest)
               return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
@@ -22829,7 +22909,7 @@ export class AgentRuntime {
           ...(cont.conditions ? { conditions: cont.conditions } : {}),
           ...(cont.replyDigest ? { authoredText: true, replyDigest: cont.replyDigest } : {}),
           ...(cont.compactJws ? { compactJws: true } : {}),
-          ...(cont.task ? { task: cont.task } : {}),
+          ...(cont.bodyTask ? { bodyTask: cont.bodyTask } : {}),
         };
         if (durable) {
           this.waitForAgreement(message, opts);
@@ -23327,6 +23407,7 @@ export class AgentRuntime {
     body: object,
     kind: MessageKind,
     challenged?: OperationRef,
+    task = this.options.gates?.taskId ?? conv.id,
   ) {
     const operation =
       (body as { operation?: OperationRef }).operation ??
@@ -23349,11 +23430,10 @@ export class AgentRuntime {
       ...this.options.gates?.vocabulary,
     };
     const known = {
-      identifiers: this.gateMemory.knownIdentifiers(
-        this.options.gates?.taskId ?? conv.id,
-        conv.id,
-        { gate: this.options.gates, content },
-      ),
+      identifiers: this.gateMemory.knownIdentifiers(task, conv.id, {
+        gate: this.options.gates,
+        content,
+      }),
       terms: new Set(this.trust.data.keys.map((key) => key.kid)),
     };
     return { operation, content, vocabulary, known };
@@ -23362,22 +23442,26 @@ export class AgentRuntime {
   private async prepareRecipient(
     conv: ConversationState,
     intent: ActionIntent,
-    evidence: readonly EvidenceItem[] | undefined,
+    evidence: readonly EvidenceItem[] | false | undefined,
     payload: { kind: MessageKind; body: object },
   ): Promise<ActionIntent>;
   private async prepareRecipient(
     conv: ConversationState,
     intent: ActionIntent | undefined,
-    evidence: readonly EvidenceItem[] | undefined,
+    evidence: readonly EvidenceItem[] | false | undefined,
     payload: { kind: MessageKind; body: object },
     address?: ConversationState["peer"],
+    task?: string,
   ): Promise<ActionIntent | undefined>;
   private async prepareRecipient(
     conv: ConversationState,
     intent: ActionIntent | undefined,
-    evidence: readonly EvidenceItem[] = [],
+    /** `false` when the message may carry none. */
+    evidence: readonly EvidenceItem[] | false = [],
     payload: { kind: MessageKind; body: object },
     address = conv.peer,
+    /** The task that a saved message was made for. */
+    task?: string,
   ) {
     const roots = this.outboundRoots!;
     const operation = intent?.operation ?? this.operationOf(conv);
@@ -23399,10 +23483,10 @@ export class AgentRuntime {
           address,
           operation,
           purpose,
-          this.releaseEvidence(evidence),
+          evidence ? this.releaseEvidence(evidence) : [],
           intent?.recipient,
           "actor",
-          { ...payload, ...this.releaseContent(conv, payload.body, payload.kind) },
+          { ...payload, ...this.releaseContent(conv, payload.body, payload.kind, undefined, task) },
         );
     if (reason) throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     if (intent?.recipientKey && !roots.matches(intent)) {
@@ -23438,7 +23522,14 @@ export class AgentRuntime {
         opts.intent?.action === "pay"
       )
         throw new MessageReleaseError(this.unsupportedRoots());
-      await this.prepareRecipient(conv, opts.intent, evidence, { kind, body }, opts.resume?.to);
+      await this.prepareRecipient(
+        conv,
+        opts.intent,
+        opts.reasonOnly ? false : evidence,
+        { kind, body },
+        opts.resume?.to,
+        opts.again?.conveyance?.task ?? opts.bodyTask,
+      );
       if (opts.held && !this.outboundRoots.matches(opts.held.intent))
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
@@ -23594,6 +23685,8 @@ export class AgentRuntime {
       challengedRequest?: ChallengedRequest;
       /** A closing reply can answer an authenticated message that was refused at admission. */
       refusedInbound?: Iri;
+      /** The message carries no evidence of any kind (CORE-E-9). */
+      reasonOnly?: true;
       /** An acceptance receipt states the time of admission, including after recovery. */
       admittedAt?: string;
       evidence?: readonly EvidenceItem[];
@@ -23634,7 +23727,7 @@ export class AgentRuntime {
       /** The saved reply that `resume` gives again. It is checked, and nothing else changes. */
       again?: OutboxEntry;
       /** The task that a message was made for that was held or that waited. */
-      task?: string;
+      bodyTask?: string;
       /** This message opens an exchange. If the gate stops it, the conversation ends. */
       opens?: boolean;
       compactJws?: boolean;
@@ -23727,6 +23820,7 @@ export class AgentRuntime {
       body,
       kind,
       opts.challengedRequest?.operation,
+      opts.again?.conveyance?.task ?? opts.bodyTask,
     );
     if (
       (kind === "refuse" || kind === "unsupported" || kind === "indeterminate") &&
@@ -23924,12 +24018,14 @@ export class AgentRuntime {
       classify(document, "input");
     }
     const proposedEvidence = opts.evidence ?? [];
-    const supplementaryEvidence = [
-      // Under 0.2 a delivery is taken only when the mandate behind it is shown.
-      ...(this.statusAnswers && kind === "deliver" ? this.ownEvidence(operation?.id) : []),
-      ...proposedEvidence,
-      ...(this.options.gates?.supplementaryEvidence ?? []),
-    ];
+    const supplementaryEvidence = opts.reasonOnly
+      ? []
+      : [
+          // Under 0.2 a delivery is taken only when the mandate behind it is shown.
+          ...(this.statusAnswers && kind === "deliver" ? this.ownEvidence(operation?.id) : []),
+          ...proposedEvidence,
+          ...(this.options.gates?.supplementaryEvidence ?? []),
+        ];
     const assembledEvidence =
       !opts.resume &&
       profileVersion(activeConfiguration(this.options.gates), "usage-control") === "0.2"
@@ -24328,7 +24424,12 @@ export class AgentRuntime {
         );
     }
     let credentialMessage: MessageNode | undefined;
-    if (!this.stopped && !opts.resumePacket && this.options.gates?.agreementCredential) {
+    if (
+      !this.stopped &&
+      !opts.resumePacket &&
+      !opts.reasonOnly &&
+      this.options.gates?.agreementCredential
+    ) {
       const credentialKey = this.keysByAlg.get("EdDSA");
       if (!credentialKey) throw new Error("The agreement credential needs an Ed25519 actor key.");
       credentialMessage = agreementMessageNode(message)!;
@@ -24721,7 +24822,7 @@ export class AgentRuntime {
         ? { approved: true, ...(opts.held && { approvedRelease: opts.held.intent }) }
         : {}),
       ...(opts.again ? { again: true } : {}),
-      task: opts.again?.conveyance?.task ?? opts.task,
+      task: opts.again?.conveyance?.task ?? opts.bodyTask,
       budgetExceeded:
         !opts.again &&
         !opts.intent &&
@@ -24736,7 +24837,7 @@ export class AgentRuntime {
               release.intent,
               {
                 type: "release-message",
-                task: release.task,
+                bodyTask: release.task,
                 ...(release.undecidedUse ? { undecidedUse: true } : {}),
                 ...(release.heldByRule ? { heldByRule: true } : {}),
                 ...(opts.yesNeeded ? { yesNeeded: opts.yesNeeded } : {}),
@@ -26569,7 +26670,7 @@ export class AgentRuntime {
         conditions: opts.conditions,
         approved: opts.approved,
         compactJws: opts.compactJws,
-        task: opts.task ?? this.options.gates?.taskId ?? message.conversation,
+        bodyTask: opts.bodyTask ?? this.options.gates?.taskId ?? message.conversation,
         replyDigest: opts.replyDigest,
         document: opts.resumePacket,
         after: opts.after,
@@ -27074,11 +27175,11 @@ export class AgentRuntime {
     if (!record) return;
     const { senderKid, documentDigest } = this.state.seen[message.id] ?? {};
     const { actor } = message.from;
+    const answerDocument = documentDigest ?? compactPayloadDigest(record.jws);
     this.state.recordMessages[message.id] = {
       ...record,
       acceptanceReceipt: true,
-      ...(senderKid &&
-        actor && { answerActor: actor, answerDocument: documentDigest ?? digestOf(message) }),
+      ...(senderKid && actor && answerDocument && { answerActor: actor, answerDocument }),
     };
   }
 
@@ -27602,6 +27703,11 @@ export class AgentRuntime {
   }
   /** Save the state with these changes, which count in this process only once they are saved. */
   private persist(changes?: Partial<RuntimeState>): void {
+    this.saveThenPrune(changes)();
+  }
+
+  /** Save, and give back the removal of old rows. That comes after the save and can fail alone. */
+  private saveThenPrune(changes?: Partial<RuntimeState>): () => void {
     this.assertOpen();
     this.throwIfSnapshotNotSynced();
     this.recordRateRefusals();
@@ -27616,7 +27722,7 @@ export class AgentRuntime {
     this.saveState(changes);
     // Before the pruning, because a later save would undo them if that fails.
     Object.assign(this.state, changes);
-    prune?.();
+    return () => prune?.();
   }
 
   private auditHeadToSave(): LedgerHead | undefined {

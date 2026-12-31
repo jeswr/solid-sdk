@@ -57,17 +57,21 @@ export interface Delivery {
   readonly binding: string;
 }
 /**
- * Carry one message and return the replies. A carriage that does not use `transmit` says with a
- * list, also an empty one, that the peer took the message, so it does not go again. It can also
- * return `waiting` when the agreement of the message is not in effect, `duplicate` when it was
- * sent before and did not go out again, so that this shows no reply, `not-sent` when it surely
- * did not go and has to be tried again, or `uncertain` when it may have arrived, or when the peer
+ * Carry one message and return the replies. A list, also an empty one, says that the peer took the
+ * message. It can also return `waiting` when the agreement of the message is not in effect,
+ * `duplicate` when it was sent before and did not go out again, so that this shows no reply,
+ * `not-sent` when it surely did not go, or `uncertain` when it may have arrived, or when the peer
  * answered this one message with an error in place of a result.
+ *
+ * `transmits` says that every message goes through the engine's `transmit`, which checks it right
+ * before the send and saves each try. Only then does the adapter try a message again by itself.
  */
-export type Carriage = (
+export type Carriage = ((
   runtime: AgentRuntime,
   out: OutboundMessage,
-) => Promise<readonly Delivery[] | "waiting" | "duplicate" | "not-sent" | "uncertain">;
+) => Promise<readonly Delivery[] | "waiting" | "duplicate" | "not-sent" | "uncertain">) & {
+  readonly transmits?: true;
+};
 export type Operation = (
   input: Record<string, unknown>,
   id: string,
@@ -122,7 +126,7 @@ type Member = {
 };
 type Following = Pick<Status, "members" | "exchanging">;
 /** The binding on record for a message that the host's own carriage could not account for. */
-const HOST_CARRIAGE = "host-carriage";
+const HOST = { binding: "host-carriage" } as const;
 /** In `exchanging`: the engine has not saved these messages yet. */
 const UNSAVED = "unsaved";
 type Link = { digest: string; from?: number; heldFrom?: number };
@@ -487,6 +491,10 @@ export class Adapter {
   private conversationOf(messages: readonly string[], held?: string): string | undefined {
     const { runtime } = this.options;
     const found = new Set([
+      ...runtime
+        .conversations()
+        .filter(({ id }) => runtime.outboxMessages(id).some((out) => messages.includes(out.id)))
+        .map(({ id }) => id),
       ...runtime
         .agreementMessages()
         .filter(({ id }) => messages.includes(id))
@@ -884,9 +892,18 @@ export class Adapter {
       const opened = this.openExchange(message.id);
       try {
         const { runtime, carry } = this.options;
-        const attempts = this.attempts(message.id);
+        // The engine does not see what such a carriage does. The message is taken from the ones to
+        // send before the carriage gets it, so that no failure afterwards makes it go twice.
+        const unseen = !carry.transmits && this.kept(message.id);
+        if (unseen) {
+          if (!this.mayGo(message.id)) {
+            this.closeExchange(message.id, opened);
+            continue;
+          }
+          await runtime.markHandedOff([message.id], { ...HOST, uncertain: true });
+        }
         const replies = await carry(runtime, message);
-        if (replies === "waiting") {
+        if (replies === "waiting" && !unseen) {
           // It goes as soon as its agreement is in effect, whatever pause came before.
           this.retries.forget(message.id);
           this.closeExchange(message.id, opened);
@@ -895,23 +912,23 @@ export class Adapter {
         // An earlier send can still have lost its reply, so its exchange stays as it was.
         if (replies === "duplicate") continue;
         // One message that did not get through does not hold back the others.
-        if (replies === "not-sent") {
+        if (replies === "not-sent" || replies === "waiting") {
           this.closeExchange(message.id, opened);
           delivery = "unresolved";
           continue;
         }
         if (replies === "uncertain") {
           delivery = "unresolved";
-          if (this.kept(message.id))
-            await runtime.markHandedOff([message.id], { binding: HOST_CARRIAGE });
           continue;
         }
-        // This carriage did not tell the engine that the message went. Its replies count also when
-        // that cannot be saved now.
-        if (this.kept(message.id))
-          await runtime.markHandedOff([message.id]).catch(() => {
+        const arrivedAtPeer = () =>
+          runtime.markHandedOff([message.id], HOST).catch(() => {
             delivery = "unresolved";
           });
+        // Whether the peer took our final answer to an acceptance shows only in its replies.
+        const answer = !carry.transmits && message.kind !== "accept" && this.owed(message.id);
+        // The replies count also when this cannot be saved now.
+        if (unseen && !answer) await arrivedAtPeer();
         const answered = new Set<string>();
         let arrived = false;
         let refused = false;
@@ -926,17 +943,7 @@ export class Adapter {
           if (parent) answered.add(parent);
         }
         if (refused && !arrived) delivery = "unresolved";
-        // The same for our final answer to an acceptance, unless the peer did not take it.
-        if (
-          message.kind !== "accept" &&
-          !refused &&
-          !declined &&
-          attempts === this.attempts(message.id) &&
-          this.owed(message.id)
-        )
-          await runtime.markHandedOff([message.id]).catch(() => {
-            delivery = "unresolved";
-          });
+        if (answer && !refused && !declined) await arrivedAtPeer();
         // A peer that has nothing to say can answer with a result that holds no message. That ends
         // every exchange but that of an acceptance. An answer of ours asks for no reply, so it is
         // done whatever else came back.
@@ -966,13 +973,6 @@ export class Adapter {
     if (!this.owed(message)) this.closeExchange(message, this.owners.get(message));
   }
 
-  /** How often the engine has handed this message to a binding. A host's own carriage may not ask it. */
-  private attempts(message: string) {
-    const { runtime } = this.options;
-    if (!runtime.holdsForAgreement) return 0;
-    return runtime.transmissions().find(({ messageId }) => messageId === message)?.attempts ?? 0;
-  }
-
   /** An acceptance waits for its final answer, whatever other reply came first. */
   private owed(message: string) {
     const { runtime } = this.options;
@@ -984,6 +984,15 @@ export class Adapter {
   private kept(message: string) {
     const { runtime } = this.options;
     return !!runtime.holdsForAgreement && runtime.messageProgress(message).state === "kept";
+  }
+
+  /** Whether the engine still lists this message as one to send. */
+  private mayGo(message: string) {
+    const { runtime } = this.options;
+    return (
+      !runtime.principalControl().stopped &&
+      runtime.agreementMessages().some(({ id, state }) => id === message && state === "due")
+    );
   }
 
   /**
