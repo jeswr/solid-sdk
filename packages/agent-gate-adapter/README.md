@@ -104,17 +104,10 @@ endpoint. Provision and rotate the channel credential with the peer. Both bindin
 guarded HTTPS POST and accept synchronous signed replies. There is no listener for
 independent peer submissions. In-process tests use the engine's direct byte carriage.
 
-A host can install its own `Carriage`. It returns the peer's replies. If the adapter is to try a
-message again by itself, the carriage must send it through the engine's `transmit` and say so with
-`transmits: true`. A carriage that calls `transmit` without this mark gets a refusal from it for a
-message that the engine keeps until it is sent.
-
-Without the mark, the adapter saves that the message is on its way before the carriage gets it, and
-does not try it again, whatever comes back. A list of replies, also an empty one, means that the
-peer took it. With `"not-sent"`, `"waiting"`, `"uncertain"` or an error the delivery stays
-`unresolved`, and the caller can start the operation again. Only an acceptance without its final
-answer, and that answer, still go again unchanged, because version 0.2 of the agreement rules asks
-for it. The peer's agent drops a second copy of them.
+For first-offer recovery, a `Carriage` must send every version 0.2 message through
+`runtime.transmit` and declare `transmits: true` when the offer is released.
+Other carriages continue to carry agreement work and commitment repeats, and adding the
+mark enables first-offer recovery for future releases.
 
 `directCarriage` and the engine's `DirectBus` are helpers for tests and examples in one process.
 They do not give a peer's adapter its admission receipt, and a reply that is lost on the way is not
@@ -317,9 +310,9 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
 The engine saves these messages with its own state, so they survive a restart. At start-up
 the adapter first ties them to their proposals and then goes on with them. A proposal that
 was cut off after its messages were noted is followed too. One that was cut off while its operation
-ran stays `unknown`, because nothing says which messages the operation made. The engine still
-sends those that it lists. If the operation left a question to the principal, the adapter finds
-that question again and the proposal becomes `ask-principal`.
+ran stays `unknown`, because nothing says which messages the operation made. The adapter still
+sends the listed messages eligible for its carriage. If the operation left a question to the
+principal, the adapter finds that question again and the proposal becomes `ask-principal`.
 
 An acceptance without its final answer, and a final answer that was not delivered, are sent
 again when the adapter checks for answers, with the same growing pause as below, until the
@@ -329,8 +322,8 @@ The adapter's own answer to an acceptance can wait as well, because its recipien
 because sealing it failed. The same check makes and sends it when that has passed, and refuses an
 acceptance whose question to the principal has expired.
 
-An offer that an operation of this agent made, and that was saved and never left, is sent later in
-the same way, for example after the process stopped or when the peer's tools could not be read. The
+With a carriage that opts in, an offer that this agent's own operation saved and never sent can
+go later, for example after the process stopped or when the peer's tools could not be read. The
 engine lists it until it is answered, withdrawn or has ended. These offers are not listed:
 
 - A counteroffer that goes back at once as the reply to the peer's message. There is no independent

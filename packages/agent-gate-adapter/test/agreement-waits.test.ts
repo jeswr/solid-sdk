@@ -295,7 +295,7 @@ async function fixture({
   let custom: ((runtime: AgentRuntime) => Promise<StepResult>) | undefined;
   let ownList: OwnListEntry[] = [];
   const agent = cast.get("buyer");
-  async function open() {
+  async function open(wrap = (carry: Carriage) => carry) {
     const tracked = trackCheckpoint(saved);
     const loaded = await TrustStore.load(cast.trust.get("buyer"));
     const resolver = cast.ownListResolver("buyer", loaded);
@@ -353,31 +353,33 @@ async function fixture({
           },
         ],
       ]),
-      carry: counter
-        ? directCarriage(peer)
-        : peerCarriage({ kind: "a2a", actor: supplier.actor, endpoint }, async (_url, frame) => {
-            await leaving?.(frame);
-            const result = await peer.receive(
-              { carriage: "a2a-request", frame },
-              { binding: A2A_BINDING },
-            );
-            arrived.push(result.kind ?? result.disposition);
-            // A peer that has nothing to say, for example to a receipt, gives an empty result.
-            if (result.kind === "receipt" && result.outbound.length === 0) {
-              const { id } = JSON.parse(Buffer.from(frame.body).toString());
-              return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, result: {} }) };
-            }
-            const reply = required(result.outbound[0]);
-            answers.push(reply);
-            const repeated = result.disposition === "duplicate";
-            if (repeated ? loseRepeats : lose !== undefined && result.kind === lose) {
-              if (!repeated) lose = undefined;
-              throw new Error("the reply was lost");
-            }
-            // The answer to a repeated acceptance names no message, so take the id of the request.
-            const { id } = JSON.parse(Buffer.from(frame.body).toString()) as { id: string };
-            return a2aResponse(carriageBytes(reply.wire), id, frame.path);
-          }),
+      carry: wrap(
+        counter
+          ? directCarriage(peer)
+          : peerCarriage({ kind: "a2a", actor: supplier.actor, endpoint }, async (_url, frame) => {
+              await leaving?.(frame);
+              const result = await peer.receive(
+                { carriage: "a2a-request", frame },
+                { binding: A2A_BINDING },
+              );
+              arrived.push(result.kind ?? result.disposition);
+              // A peer that has nothing to say, for example to a receipt, gives an empty result.
+              if (result.kind === "receipt" && result.outbound.length === 0) {
+                const { id } = JSON.parse(Buffer.from(frame.body).toString());
+                return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, result: {} }) };
+              }
+              const reply = required(result.outbound[0]);
+              answers.push(reply);
+              const repeated = result.disposition === "duplicate";
+              if (repeated ? loseRepeats : lose !== undefined && result.kind === lose) {
+                if (!repeated) lose = undefined;
+                throw new Error("the reply was lost");
+              }
+              // The answer to a repeated acceptance names no message, so take the id of the request.
+              const { id } = JSON.parse(Buffer.from(frame.body).toString()) as { id: string };
+              return a2aResponse(carriageBytes(reply.wire), id, frame.path);
+            }),
+      ),
       requestKey: agent.actorKey,
       ledger,
       receipts,
@@ -456,10 +458,24 @@ async function fixture({
       lose = kind;
       loseRepeats = kind === "accept";
     },
-    async restart() {
+    /** `wrap` changes the carriage before the adapter starts. */
+    async restart(wrap?: (carry: Carriage) => Carriage) {
       current.runtime.close();
-      current = await open();
+      current = await open(wrap);
     },
+    /** The principal's signed stop or resume. */
+    instruct: async (action: "stop" | "resume", sequence: number) =>
+      current.runtime[action](
+        await signPrincipalInstruction(agent.ownerKey, {
+          type: "PrincipalInstruction",
+          actor: buyer.actor,
+          issuer: buyer.party,
+          action,
+          sequence,
+          issuedAt: now().toISOString(),
+          validUntil: "2026-12-13T10:00:00Z",
+        }),
+      ),
     advance: (ms: number) => {
       time += ms;
     },
@@ -684,6 +700,7 @@ test("a step released just before a crash is sent after the restart", async () =
 test.each([
   "while the adapter runs",
   "after a restart",
+  "after a stop has ended",
 ])("an offer that could not leave is sent later, %s", async (when) => {
   const f = await fixture();
   const seen = f.arrived.length;
@@ -719,6 +736,13 @@ test.each([
   expect(f.arrived).toHaveLength(seen);
   expect(new Set(methods)).toEqual(new Set(["server/discover"]));
   down = false;
+  if (when === "after a stop has ended") {
+    await f.instruct("stop", 1);
+    f.advance(30_000);
+    await f.adapter.pollApprovals();
+    expect(f.arrived).toHaveLength(seen);
+    await f.instruct("resume", 2);
+  }
   if (when === "after a restart") await f.restart();
   else {
     f.advance(30_000);
@@ -1128,9 +1152,20 @@ test("an acceptance that was sent goes again when the process stopped before its
   });
 });
 
-test("an acceptance without its final answer goes again while the adapter runs", async () => {
+test.each([
+  true,
+  false,
+])("an acceptance without its final answer goes again while the adapter runs (marked: %s)", async (marked) => {
   const f = await fixture();
-  const { conversation } = await f.replace();
+  const { options } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  const accepts: string[] = [];
+  const wrapped: Carriage = (runtime, out) => {
+    if (out.kind === "accept") accepts.push(JSON.stringify(out.wire));
+    return carry(runtime, out);
+  };
+  options.carry = marked ? transmitting(wrapped) : wrapped;
+  const { conversation, receipt } = await f.replace();
   const proposed = await f.adapter.propose("step", { conversation });
   const repeats = () => f.arrived.filter((kind) => kind === "duplicate").length;
   await f.adapter.pollApprovals();
@@ -1152,6 +1187,12 @@ test("an acceptance without its final answer goes again while the adapter runs",
   f.advance(3_600_000);
   await f.adapter.pollApprovals();
   expect(repeats()).toBe(2);
+  // The first try and both repeats have the same bytes, and so has the final answer.
+  expect(accepts).toHaveLength(3);
+  expect(new Set(accepts).size).toBe(1);
+  const finals = f.answers.filter(({ id }) => id === receipt.id);
+  expect(finals).toHaveLength(3);
+  expect(new Set(finals.map(({ wire }) => JSON.stringify(wire))).size).toBe(1);
 });
 
 /** A carriage of the test that stands for one that uses the engine's `transmit`. */
@@ -1928,162 +1969,85 @@ test.each(
   );
 });
 
-/** What a carriage that does not call `transmit` can say, and what the delivery is then. */
-const unseen: [string, Carriage, "completed" | "unresolved"][] = [
-  ["took it", async () => [], "completed"],
-  ["did not send it", async () => "not-sent", "unresolved"],
-  ["had to wait", async () => "waiting", "unresolved"],
-  ["cannot tell", async () => "uncertain", "unresolved"],
-  [
-    "failed",
-    async () => {
-      throw new Error("the connection was lost");
-    },
-    "unresolved",
-  ],
-];
-
-test.each(
-  unseen.flatMap(([way, answer, delivery]) =>
-    (["", "a restart", "a lost save", "a lost save and a restart"] as const).map((then) => ({
-      way,
-      answer,
-      delivery,
-      then,
-    })),
-  ),
-)("an offer goes once when its carriage $way without the engine ($then)", async (given) => {
-  const { answer, then } = given;
+test("a wrapper without the mark still sends an offer through the engine", async () => {
   const f = await fixture();
   f.pin({ custom: (runtime) => offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A) });
   const { options } = f.adapter as unknown as Internals;
-  let disk: ReturnType<typeof failSaves> | undefined;
-  const carry = vi.fn<Carriage>(async (runtime, out) => {
-    // Before the carriage gets the message, the saved state no longer lists it to be sent.
-    expect(savedStatus(f, out.id)).toBe("uncertain");
-    expect(f.saved.load().domain[`_agreementDue:${out.id}`]).toBeUndefined();
-    if (then.startsWith("a lost save")) disk = failSaves(f.saved, () => true);
-    return answer(runtime, out);
-  });
-  options.carry = carry;
-  const { id } = await f.adapter.propose("custom", {});
-  const delivery = disk ? "unresolved" : given.delivery;
-  const status = await f.adapter.status(id);
+  const { carry } = options;
+  options.carry = (runtime, out) => carry(runtime, out);
+  const status = await f.adapter.status((await f.adapter.propose("custom", {})).id);
   if (status.outcome !== "go") throw new Error(JSON.stringify(status));
-  expect(status.receipt.delivery).toBe(delivery);
+  expect(status.receipt.delivery).toBe("completed");
   const offered = required(status.receipt.messages[0]);
-  expect(f.runtime.messageProgress(offered).state).toBe(
-    delivery === "completed" ? "sent" : "unconfirmed",
+  expect(f.arrived).toContain("propose");
+  expect(attemptsOf(f, offered)).toEqual(["attempting", "sent"]);
+});
+
+test("a carriage without the mark gets the work of an answered question, and no first offer", async () => {
+  const f = await fixture({ counter: true });
+  const own = required((await offerAgain(f.runtime, f.digest, CONFIG_ED25519)).outbound[0]);
+  askOnRelease(f.runtime, "propose");
+  const bytes = (out: OutboundMessage | undefined) => carriageBytes(required(out).wire);
+  const asked = await f.runtime.startNegotiation({
+    peer: supplier,
+    operation,
+    terms: { ...quote, replaces: [f.digest] },
+    models: [model],
+  });
+  const described = await f.peer.receive(bytes(asked.outbound[0]), { binding: DIRECT_BINDING });
+  const held = await f.runtime.receive(bytes(described.outbound[0]), { binding: DIRECT_BINDING });
+  const { outbound } = await f.runtime.submitApproval(
+    await f.cast.approval(
+      "buyer",
+      required(held.pendingApproval).actionDigest,
+      required(asked.conversation),
+    ),
   );
-  const seen = f.arrived.length;
-  // After a lost save the process ends without another one.
-  if (disk && then.endsWith("a restart")) vi.spyOn(f.runtime, "close").mockImplementation(() => {});
-  disk?.mockRestore();
-  if (then.endsWith("a restart")) {
-    await f.restart();
-    (f.adapter as unknown as Internals).options.carry = carry;
-  }
-  await pollLater(f);
-  expect(carry).toHaveBeenCalledOnce();
-  expect(f.arrived).toHaveLength(seen);
-  expect(f.runtime.agreementMessages()).toEqual([]);
-  expect(await f.adapter.status(id)).toMatchObject({ receipt: { delivery } });
-});
-
-test("a carriage without the engine gets no message whose hand-off cannot be saved first", async () => {
-  const f = await fixture();
-  let offered = "";
-  f.pin({
-    custom: async (runtime) => {
-      const made = await offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A);
-      offered = required(made.outbound[0]).id;
-      return made;
-    },
-  });
-  const { options } = f.adapter as unknown as Internals;
-  const carry = vi.fn<Carriage>(async () => []);
-  options.carry = carry;
-  const disk = failSaves(f.saved, ({ transmissions }) => transmissions[offered] !== undefined);
-  const { id } = await f.adapter.propose("custom", {});
-  expect(carry).not.toHaveBeenCalled();
-  expect(await f.adapter.status(id)).toMatchObject({ receipt: { delivery: "waiting" } });
-  // Another caller's save takes nothing along of a hand-off that never began.
-  await f.runtime.checkpoint();
-  expect(attemptsOf(f, offered)).toEqual([]);
-  disk.mockRestore();
-  await pollLater(f);
-  await pollLater(f);
-  expect(carry).toHaveBeenCalledOnce();
-  expect(attemptsOf(f, offered)).toEqual(["uncertain", "sent"]);
-  expect(await f.adapter.status(id)).toMatchObject({ receipt: { delivery: "completed" } });
-});
-
-test.each([
-  "a stop",
-  "a withdrawal",
-])("a carriage without the engine gets no later message of a batch after %s", async (event) => {
-  const f = await fixture();
-  const made: OutboundMessage[] = [];
-  f.pin({
-    custom: async (runtime) => {
-      const one = await offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A);
-      const two = await offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A);
-      made.push(...one.outbound, ...two.outbound);
-      return { ...one, outbound: [...made] };
-    },
-  });
-  const { options } = f.adapter as unknown as Internals;
+  const released = required(outbound[0]);
+  expect(f.runtime.agreementMessages().map(({ id }) => id)).toEqual([own.id, released.id]);
   const sent: string[] = [];
-  options.carry = async (runtime, { id }) => {
+  (f.adapter as unknown as Internals).options.carry = async (runtime, { id }) => {
     sent.push(id);
-    if (event === "a stop")
-      vi.spyOn(runtime, "principalControl").mockReturnValue({
-        ...runtime.principalControl(),
-        stopped: true,
-      });
-    else await runtime.withdrawOffer(required(made[1]).conversation);
+    await runtime.markHandedOff([id]);
     return [];
   };
-  await f.adapter.propose("custom", {});
-  expect(made).toHaveLength(2);
-  expect(sent).toEqual([required(made[0]).id]);
+  await pollLater(f);
+  await pollLater(f);
+  expect(sent).toEqual([released.id]);
+  expect(f.runtime.agreementMessages().map(({ id }) => id)).toEqual([own.id]);
 });
 
-test("replies are read also when the hand-off could not be saved", async () => {
+test("an offer that went without the mark does not go again once the host adds it", async () => {
   const f = await fixture();
   f.pin({ custom: (runtime) => offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A) });
-  const { options } = f.adapter as unknown as Internals;
-  options.carry = async (_runtime, out) => {
-    const { outbound } = await f.peer.receive(carriageBytes(out.wire), { binding: DIRECT_BINDING });
-    return outbound.map(({ wire }) => ({ input: carriageBytes(wire), binding: DIRECT_BINDING }));
+  const sent: string[] = [];
+  // The host sends the bytes itself and tells the engine nothing.
+  const raw: Carriage = async (_runtime, out) => {
+    sent.push(out.id);
+    await f.peer.receive(carriageBytes(out.wire), { binding: DIRECT_BINDING });
+    return [];
   };
-  const disk = failSaves(f.saved, ({ outbox }) =>
-    Object.values(outbox).some(({ kind, handedOff }) => kind === "propose" && handedOff),
-  );
-  const receive = vi.spyOn(f.runtime, "receive");
+  await f.restart(() => raw);
+  sent.length = 0;
   const { id } = await f.adapter.propose("custom", {});
-  expect(receive).toHaveBeenCalled();
-  expect(await f.adapter.status(id)).toMatchObject({ receipt: { delivery: "unresolved" } });
-  disk.mockRestore();
+  const status = await f.adapter.status(id);
+  if (status.outcome !== "go") throw new Error(JSON.stringify(status));
+  expect(status.receipt.messages).toHaveLength(1);
+  await pollLater(f);
+  await f.restart(() => raw);
+  await pollLater(f);
+  await f.restart(() => transmitting((...args) => raw(...args)));
+  await pollLater(f);
+  await pollLater(f);
+  expect(sent).toEqual(status.receipt.messages);
+  expect(f.runtime.agreementMessages()).toEqual([]);
 });
 
 test("an offer that another binding took does not go again after a try that did not send it", async () => {
   const f = await fixture({ counter: true });
   const mine = required((await offerAgain(f.runtime, f.digest, CONFIG_ED25519)).outbound[0]);
   const receive = vi.spyOn(f.peer, "receive");
-  const agent = f.cast.get("buyer");
-  const instruct = async (action: "stop" | "resume", sequence: number) =>
-    f.runtime[action](
-      await signPrincipalInstruction(agent.ownerKey, {
-        type: "PrincipalInstruction",
-        actor: buyer.actor,
-        issuer: buyer.party,
-        action,
-        sequence,
-        issuedAt: f.now().toISOString(),
-        validUntil: "2026-12-13T10:00:00Z",
-      }),
-    );
+  const { instruct } = f;
   let stopping: Promise<unknown> | undefined;
   const refused = await f.runtime.transmit(
     {

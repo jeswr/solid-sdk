@@ -989,7 +989,11 @@ type TransmitStep =
     };
 
 /** What one caller of {@link AgentRuntime.collectKept} keeps, and what no save has taken yet. */
-type Keeper = { readonly saved: Set<Iri>; readonly unsaved: Set<Iri> };
+type Keeper = {
+  readonly saved: Set<Iri>;
+  readonly unsaved: Set<Iri>;
+  readonly retryOwnOffers: boolean;
+};
 
 const OFFER_NOT_OPEN: [TransmissionRefusal, string] = ["no-agreement", "The offer is not open."];
 const REPLY_APPROVAL_ENDED =
@@ -1269,6 +1273,7 @@ export class AgentRuntime {
   private keeping?: {
     readonly keepers: readonly Keeper[];
     readonly before: ReadonlyMap<Iri, boolean>;
+    readonly unlistedOffers: Set<Iri>;
   };
   /** Provider sends from this process that timed out but have not settled (not cancelled). */
   private readonly inFlight = new Set<Iri>();
@@ -2876,7 +2881,11 @@ export class AgentRuntime {
         this.turnActive = true;
         const outboxBefore = new Set(Object.keys(this.state.outbox));
         const keepers = this.keepers.getStore();
-        this.keeping = keepers && { keepers, before: this.keptMessages() };
+        this.keeping = keepers && {
+          keepers,
+          before: this.keptMessages(),
+          unlistedOffers: new Set(),
+        };
         return fn()
           .finally(() => {
             this.statusAnswers?.endTurn();
@@ -2933,9 +2942,18 @@ export class AgentRuntime {
    * binding or for a question. A message counts once it is saved. One whose save failed goes to
    * `unsaved`: it stays in the live state, and the next save of any caller takes it along. What
    * other callers do meanwhile is not added. Work inside this work counts for both.
+   * Pass false for `retryOwnOffers` when the caller carries first offers without checked recovery.
    */
-  collectKept<T>(ids: Set<Iri>, work: () => Promise<T>, unsaved: Set<Iri> = new Set()): Promise<T> {
-    return this.keepers.run([...(this.keepers.getStore() ?? []), { saved: ids, unsaved }], work);
+  collectKept<T>(
+    ids: Set<Iri>,
+    work: () => Promise<T>,
+    unsaved: Set<Iri> = new Set(),
+    retryOwnOffers = true,
+  ): Promise<T> {
+    return this.keepers.run(
+      [...(this.keepers.getStore() ?? []), { saved: ids, unsaved, retryOwnOffers }],
+      work,
+    );
   }
 
   /** The messages that this state keeps, and whether a question to the principal holds them. */
@@ -2971,10 +2989,12 @@ export class AgentRuntime {
 
   private newlyKept(state: RuntimeState): Iri[] {
     if (!this.keeping) return [];
-    const { before } = this.keeping;
+    const { before, unlistedOffers } = this.keeping;
+    const kept = this.keptMessages(state);
+    for (const id of unlistedOffers) if (state.outbox[id]) kept.set(id, false);
     // An answered question lets its message go on. That an agreement took effect is not counted,
     // because it also releases the messages of other callers.
-    return [...this.keptMessages(state)].flatMap(([id, held]) =>
+    return [...kept].flatMap(([id, held]) =>
       !before.has(id) || (before.get(id) && !held) ? [id] : [],
     );
   }
@@ -19296,8 +19316,9 @@ export class AgentRuntime {
    * that no binding has taken yet. The engine keeps them, so a host needs no queue of its own:
    * after each step it transmits the `due` ones, and calls {@link recover} when one is `retry`.
    * A message leaves the list when it is transmitted, handed off, refused, or held for an approval.
+   * Pass false to list only the agreement work that already had recovery.
    */
-  agreementMessages(): readonly AgreementMessage[] {
+  agreementMessages(includeOwnOffers = true): readonly AgreementMessage[] {
     if (this.snapshotNotSynced) return [];
     const messages: AgreementMessage[] = [];
     // An expired message has nothing to wait for: the next try refuses it.
@@ -19316,6 +19337,7 @@ export class AgentRuntime {
           ...approvalOf(held?.intent ?? intent),
         });
       } else if (key.startsWith("_agreementDue:")) {
+        if (!includeOwnOffers && domainValue(value) === "own-offer") continue;
         const entry = this.state.outbox[key.slice("_agreementDue:".length)];
         if (!entry) continue;
         const { id, conversation } = entry;
@@ -19467,54 +19489,20 @@ export class AgentRuntime {
     this.savedSent = new Set(ids.filter((id) => this.wentOut(id, state)));
   }
 
-  /**
-   * A binding confirms it durably took these outbound messages. A host that sends without
-   * {@link transmit} names its `binding`, and calls this twice: with `uncertain` before it sends,
-   * so that nothing sends the message again if the outcome is never saved, and without it when
-   * the peer took the message.
-   */
-  markHandedOff(
-    ids: readonly Iri[],
-    host?: { readonly binding: string; readonly uncertain?: true },
-  ): Promise<void> {
+  /** A binding confirms it durably took these outbound messages. */
+  markHandedOff(ids: readonly Iri[]): Promise<void> {
     return this.exclusive(async () => {
       const handedOff = this.now();
-      this.saveSends(ids, () => {
-        const outbox = { ...this.state.outbox };
-        const domain = { ...this.state.domain };
-        for (const id of ids) {
-          delete domain[`_agreementDue:${id}`];
-          if (host) this.noteHandOff(id, host.binding, !host.uncertain);
-          const e = outbox[id];
-          if (!host?.uncertain && e && !e.handedOff) outbox[id] = { ...e, handedOff };
-        }
-        // Work can go after a receipt that arrived, so this counts only once it is saved.
-        return { outbox, domain };
-      });
+      const outbox = { ...this.state.outbox };
+      const domain = { ...this.state.domain };
+      for (const id of ids) {
+        const e = outbox[id];
+        if (e && !e.handedOff) outbox[id] = { ...e, handedOff };
+        delete domain[`_agreementDue:${id}`];
+      }
+      // Work can go after a receipt that arrived, so this counts only once it is saved.
+      this.persist({ outbox, domain });
     });
-  }
-
-  private noteHandOff(id: Iri, binding: string, arrived: boolean): void {
-    const entry = this.state.outbox[id];
-    if (!entry || entry.handedOff) return;
-    const prior = this.state.transmissions[id];
-    if (arrived) {
-      // Only what this binding began can end here.
-      if (prior?.status === "uncertain" && prior.binding === binding)
-        this.noteTransmission(prior, "sent", {});
-      return;
-    }
-    const { message, toActor, wire } = this.outboundFromEntry(entry);
-    this.noteTransmission(
-      { messageId: id, binding, externalId: toActor ?? "unknown", wireDigest: wireDigest(wire) },
-      "uncertain",
-      {
-        attempts: (prior?.attempts ?? 0) + 1,
-        conversation: message.conversation,
-        expiresAt: messageDeadline(message),
-        detail: "The binding has the message and has not said that it arrived.",
-      },
-    );
   }
 
   // ---------------------------------------------------------------- provider transmission
@@ -20002,7 +19990,8 @@ export class AgentRuntime {
     const due = `_agreementDue:${req.messageId}`;
     this.markRefusedSend(req);
     if (reason === "pending-agreement") {
-      this.setDomain(due, true, this.state.outbox[req.messageId]?.conversation);
+      if (!this.state.domain[due])
+        this.setDomain(due, true, this.state.outbox[req.messageId]?.conversation);
       return { status: "waiting", reason, detail };
     }
     // A stop ends with a resume, a failed lookup can pass and an adapter can come back. A call for
@@ -25301,22 +25290,24 @@ export class AgentRuntime {
           !opts.provisional &&
           !entry.namedApproval &&
           (this.publishingStep?.conversation === entry.conversation || opts.after !== undefined);
-        // A change can overtake this step before a binding takes it, so a host must find it.
-        const follow =
+        const canFollow =
           !opts.provisional &&
-          // Nothing else would bring back an own offer that never left. One that is made while a
-          // message is received goes back as its reply, and so does a counteroffer. A message that
-          // was held for a question is followed from its saved step.
-          ((message.kind === "propose" && opts.ownOffer && !this.current) ||
-            (!!conv.agreement &&
-              ["invoke", "deliver", "receipt", "challenge"].includes(message.kind))) &&
           this.commitments02(entry.conversation) &&
           !(message.kind === "receipt" && this.acceptanceAnswer(message));
+        const ownOffer = canFollow && message.kind === "propose" && opts.ownOffer && !this.current;
+        const follow = ownOffer
+          ? !this.keeping?.keepers.some(({ retryOwnOffers }) => !retryOwnOffers)
+          : canFollow &&
+            !!conv.agreement &&
+            ["invoke", "deliver", "receipt", "challenge"].includes(message.kind);
+        // The caller can follow this release even when its carriage owns recovery.
+        if (ownOffer && !follow) this.keeping?.unlistedOffers.add(entry.id);
+        const due = `_agreementDue:${entry.id}`;
         const followed = (domain: RuntimeState["domain"]) =>
-          follow
+          follow && !domain[due]
             ? {
                 ...domain,
-                [`_agreementDue:${entry.id}`]: { owner: entry.conversation, value: true },
+                [due]: { owner: entry.conversation, value: ownOffer ? "own-offer" : true },
               }
             : domain;
         if (opened) {

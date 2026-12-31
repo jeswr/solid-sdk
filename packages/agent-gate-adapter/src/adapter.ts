@@ -59,8 +59,8 @@ export interface Delivery {
  * `not-sent` when it surely did not go, or `uncertain` when it may have arrived, or when the peer
  * answered this one message with an error in place of a result.
  *
- * `transmits` says that every message goes through the engine's `transmit`, which checks it right
- * before the send and saves each try. Only then does the adapter try a message again by itself.
+ * `transmits` opts in to first-offer recovery and says that every message under agreement rules
+ * 0.2 goes through the engine's `transmit`, which checks the send and saves each try.
  */
 export type Carriage = ((
   runtime: AgentRuntime,
@@ -121,8 +121,6 @@ type Member = {
   reason?: string;
 };
 type Following = Pick<Status, "members" | "exchanging">;
-/** The binding on record for a message that the host's own carriage could not account for. */
-const HOST = { binding: "host-carriage" } as const;
 /** In `exchanging`: the engine has not saved these messages yet. */
 const UNSAVED = "unsaved";
 type Link = { digest: string; from?: number; heldFrom?: number };
@@ -476,8 +474,10 @@ export class Adapter {
    * `unsaved` which of them it could not save yet.
    */
   private collect<T>(kept: Set<string>, work: () => Promise<T>, unsaved?: Set<string>): Promise<T> {
-    const { runtime } = this.options;
-    return runtime.holdsForAgreement ? runtime.collectKept(kept, work, unsaved) : work();
+    const { runtime, carry } = this.options;
+    return runtime.holdsForAgreement
+      ? runtime.collectKept(kept, work, unsaved, carry.transmits === true)
+      : work();
   }
 
   /** The conversation of this hold or of these kept messages, when they name only one. */
@@ -882,19 +882,8 @@ export class Adapter {
       this.retries.attempted(message.id);
       const opened = this.openExchange(message.id);
       try {
-        const { runtime, carry } = this.options;
-        // The engine does not see what such a carriage does. The message is taken from the ones to
-        // send before the carriage gets it, so that no failure afterwards makes it go twice.
-        const unseen = !carry.transmits && this.kept(message.id);
-        if (unseen) {
-          if (!this.mayGo(message.id)) {
-            this.closeExchange(message.id, opened);
-            continue;
-          }
-          await runtime.markHandedOff([message.id], { ...HOST, uncertain: true });
-        }
-        const replies = await carry(runtime, message);
-        if (replies === "waiting" && !unseen) {
+        const replies = await this.options.carry(this.options.runtime, message);
+        if (replies === "waiting") {
           // It goes as soon as its agreement is in effect, whatever pause came before.
           this.retries.forget(message.id);
           this.closeExchange(message.id, opened);
@@ -903,7 +892,7 @@ export class Adapter {
         // An earlier send can still have lost its reply, so its exchange stays as it was.
         if (replies === "duplicate") continue;
         // One message that did not get through does not hold back the others.
-        if (replies === "not-sent" || replies === "waiting") {
+        if (replies === "not-sent") {
           this.closeExchange(message.id, opened);
           delivery = "unresolved";
           continue;
@@ -912,11 +901,6 @@ export class Adapter {
           delivery = "unresolved";
           continue;
         }
-        // The replies count also when this cannot be saved now.
-        if (unseen)
-          await runtime.markHandedOff([message.id], HOST).catch(() => {
-            delivery = "unresolved";
-          });
         const answered = new Set<string>();
         let arrived = false;
         let refused = false;
@@ -966,15 +950,6 @@ export class Adapter {
   private kept(message: string) {
     const { runtime } = this.options;
     return !!runtime.holdsForAgreement && runtime.messageProgress(message).state === "kept";
-  }
-
-  /** Whether the engine still lists this message as one to send. */
-  private mayGo(message: string) {
-    const { runtime } = this.options;
-    return (
-      !runtime.principalControl().stopped &&
-      runtime.agreementMessages().some(({ id, state }) => id === message && state === "due")
-    );
   }
 
   /**
@@ -1053,8 +1028,8 @@ export class Adapter {
     }
     await this.dispatchOwed();
     // The stop is asked for again before each message, because it can come during a send.
-    for (let next = this.retries.nextDue(); next; next = this.retries.nextDue())
-      await this.dispatch([next]);
+    const nextDue = () => this.retries.nextDue(this.options.carry.transmits === true);
+    for (let next = nextDue(); next; next = nextDue()) await this.dispatch([next]);
     this.retries.prune();
     if (this.following.size === 0) return;
     await this.publishApprovals();
