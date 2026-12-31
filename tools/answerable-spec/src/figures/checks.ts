@@ -30,13 +30,17 @@ export const checks: readonly Check[] = [
   ),
   check(
     "CORE-M-1",
-    "the sender signs, and a figure of a message shows each part that it has",
+    "the key of a signed message belongs to its sender, and a figure shows each part present",
     "that the proof covers each part",
   ),
-  check("CORE-M-2", "the sender and the recipient", "identifiers of messages, and times"),
+  check(
+    "CORE-M-2",
+    "the sender and the intended recipient or unrestricted audience",
+    "identifiers of messages, and times",
+  ),
   check(
     "CORE-M-4",
-    "a figure shows no part that the message lacks",
+    "the signed parts occur once each and a figure shows no part that the message lacks",
     "whether a part that is absent was needed",
   ),
   check(
@@ -61,6 +65,11 @@ export const checks: readonly Check[] = [
     "that both are in the same conversation",
   ),
   check(
+    "CORE-M-13",
+    "a public request names no sender, principal or operator and has no authority or evidence part",
+    "whether it asks only for what is public",
+  ),
+  check(
     "ID-1",
     "a printed identifier is one that the flow gives",
     "whether the configuration accepts its form",
@@ -72,7 +81,7 @@ export const checks: readonly Check[] = [
   ),
   check(
     "AU-3",
-    "a mandate names one agent, and its key where the published rule holds",
+    "a mandate names one agent by key under version 0.1 or by identifier under version 0.2",
     "the actions, the limits, the dates and the status of the mandate",
   ),
   check(
@@ -90,6 +99,11 @@ export const checks: readonly Check[] = [
     "the acceptance carries a mandate, and the approval where one was asked for",
     "that the terms are the ones offered",
   ),
+  check(
+    "BL-14",
+    "an unsigned request uses describe or invoke under public-read/0.1 or its mortgage variant",
+    "how the service checks a request",
+  ),
 ];
 
 /** The page with every check. */
@@ -99,7 +113,8 @@ export function checksPage(): string {
     "# What the tool checks of a flow",
     "",
     "The tool also checks the parts of each kind of message, where each type of document can travel, and",
-    "that the steps can happen in their order for both sides. That order comes from the model of the",
+    "the order of steps that have transitions for both sides. A domain kind without a transition",
+    "keeps the current phase and its order is unchecked. The transitions come from the model of the",
     "conversation in `formal/flows/`, which is a draft and not yet checked against the specification.",
     "A flow holds no message, so nothing here replaces the checks of an agent.",
     "",

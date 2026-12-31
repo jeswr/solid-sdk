@@ -16,6 +16,7 @@ import {
   step,
 } from "./conversation.ts";
 import { graphOf, localName, type Node, nodeOf } from "./graph.ts";
+import { domainKinds, permitsPublicRequest } from "./message-kinds.ts";
 import {
   challengePurpose,
   recordedMessage,
@@ -211,6 +212,7 @@ function checkApprovals(data: Store, steps: readonly Node[]): Finding[] {
 function run(
   data: Store,
   model: Conversation,
+  flow: Node,
   steps: readonly Node[],
   deliveryBy: "offeror" | "acceptor",
 ): Finding[] {
@@ -219,14 +221,34 @@ function run(
   /** What each agent remembers of its conversation with each other agent. */
   const memories = new Map<string, Memory>();
   const sent = new Map<string, Node[]>();
+  const extra = domainKinds(data, flow.value);
+  const config = flow.node("configuration")?.value;
+  // These labels distinguish the two sides of a conversation. They do not
+  // assert a sender identity or narrow the audience in the message itself.
+  type End = { value: string; label: string };
+  const ends = new Map<string, { sender: End; recipient: End }>();
   for (const node of steps) {
     const fail = (what: string) => findings.push({ where: node.value, what });
     if (!isA(data, node, "MessageStep")) continue;
-    const [sender, recipient] = [node.node("sender"), node.node("recipient")];
-    if (!sender || !recipient) {
+    const kind = node.node("kind")?.value;
+    const reply = ends.get(node.node("inReplyTo")?.value ?? "");
+    const from = node.node("sender");
+    const to = node.node("recipient");
+    const unsigned = !node.node("signingKey") && permitsPublicRequest(config, kind);
+    const unrestricted = node.flag("unrestrictedAudience");
+    if ((!from && !unsigned) || (!to && !unrestricted)) {
       fail("has no sender or no recipient");
       continue;
     }
+    let sender: End = from ?? { value: `asker of ${node.value}`, label: "The public requester" };
+    let recipient: End = to ??
+      reply?.sender ?? { value: `audience of ${node.value}`, label: "The audience" };
+    if (from && from.value === to?.value) {
+      // In a self-addressed exchange, the reply reverses the two roles as usual.
+      sender = reply?.recipient ?? sender;
+      recipient = reply?.sender ?? { value: `receiver at ${from.value}`, label: from.label };
+    }
+    ends.set(node.value, { sender, recipient });
     const pair = [sender.value, recipient.value].sort().join(" ");
     if (node.nodes("names").length + node.nodes("namesAgreementFrom").length > 1)
       fail("names more than one message or agreement, and the body has one reference");
@@ -236,6 +258,9 @@ function run(
     for (const wanted of node.nodes("asksToApprove"))
       if (!shown.some((one) => one.value === wanted.value))
         fail(`asks to approve "${wanted.label}", which the request did not carry`);
+    // Domain-specific steps have their own ordering rules. Without a transition
+    // for this kind, keep the phase of the surrounding Core conversation.
+    if (kind && extra.has(kind) && !data.countQuads(null, `${ANS}onKind`, kind, null)) continue;
     const body = bodyOf(node, sent.get(pair) ?? []);
     const sides = [
       [sender, recipient, "sent"],
@@ -269,11 +294,12 @@ function run(
 /** Whether the steps of a flow can happen in this order. The graph is that of `context.data`. */
 export function checkOrder(data: Store, flow: string): Finding[] {
   const model = loadConversation(data);
-  const steps = nodeOf(data, flow).list("steps");
+  const root = nodeOf(data, flow);
+  const steps = root.list("steps");
   if (steps.length === 0) return [{ where: flow, what: "has no steps" }];
   // The operation says who owes the delivery under an agreement. A flow does not name it.
   const [first = [], second = []] = (["acceptor", "offeror"] as const).map((deliveryBy) =>
-    run(data, model, steps, deliveryBy),
+    run(data, model, root, steps, deliveryBy),
   );
   const messages = first.length <= second.length ? first : second;
   return [...messages, ...checkApprovals(data, steps)];

@@ -37,7 +37,7 @@ const part_ = (name: string, rest = "") =>
 describe("the list of checks", () => {
   it("names the clauses that the rules check, and no other", () => {
     const { read } = openContext();
-    const sources = ["flow-rules", "figure", "sequence"].map((name) =>
+    const sources = ["flow-rules", "mandates", "figure", "sequence"].map((name) =>
       read(`tools/answerable-spec/src/figures/${name}.ts`),
     );
     const named = new Set(sources.join().match(/(?<=")(?:CORE-[A-Z]+|[A-Z]{2})-\d+(?=")/g));

@@ -70,7 +70,7 @@ export interface MessageNode extends Placed {
   readonly type: "message";
   readonly width: number;
   readonly rows: readonly { readonly id: string; readonly name: string; readonly text: string }[];
-  readonly signature: { readonly id: string; readonly text: string };
+  readonly signature: { readonly id: string; readonly icon: IconName; readonly text: string };
 }
 
 export type SceneNode = PartyNode | KeyNode | DocumentNode | MessageNode;
@@ -232,7 +232,7 @@ function drawMessage(node: MessageNode): Drawn {
   }
   body +=
     rect({ x: x + 6, y: top, w: w - 12, h: 31 }, 5, node.color) +
-    icon("pen-line", { x: x + 22, y: top + 15.5 }, 15, "ground") +
+    icon(node.signature.icon, { x: x + 22, y: top + 15.5 }, 15, "ground") +
     text(x + 34, top + 20.5, node.signature.text, { size: LABEL, bold: true, color: "ground" });
   beside(node.signature.id, top + 15.5);
   return { body, boxes: [box], ports };

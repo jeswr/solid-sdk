@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What the specifications require of a flow, whatever a figure shows of it. */
-import { ANS } from "../names.ts";
+import { permitsPublicRequest } from "../flows/message-kinds.ts";
+import { ANS, AWP, NS } from "../names.ts";
+import { checkMandate, checkMandateUse } from "./mandates.ts";
 import { type Document, type Flow, localName, type Rules, type Step } from "./read.ts";
 
 export interface Fault {
@@ -13,21 +15,21 @@ export interface Fault {
 export const MANDATE_CREDENTIAL =
   "https://answerableagents.org/ns/profile/authority/mandate-credential";
 
-/** Version 0.2 of mandate-signed: a mandate names the agent by its identifier and not by its key. */
-export const MANDATE_NAMES_AGENT = "https://answerableagents.org/ns/later-rule/mandate-names-agent";
+export { MANDATE_NAMES_AGENT } from "./mandates.ts";
 
+const partId = (name: string) => `${NS}message-part/${name}`;
 const type = (document: Document | undefined) => localName(document?.type ?? "");
 
 const ids = (step: Step) => step.forActions.map((action) => action.id);
 const sameActions = (actions: readonly string[], step: Step) =>
-  [...actions].sort().join() === ids(step).sort().join();
+  actions.length === step.forActions.length &&
+  actions.every((action) => ids(step).includes(action));
 
 /** The only two actions that one approval may cover (CORE-E-7). */
 const isAcceptanceWithDelivery = (actions: Step["forActions"]) =>
-  actions
-    .map((action) => localName(action.kind ?? ""))
-    .sort()
-    .join() === "accept,deliver";
+  actions.length === 2 &&
+  actions.some(({ kind }) => kind === `${AWP}kind/accept`) &&
+  actions.some(({ kind }) => kind === `${AWP}kind/deliver`);
 
 export function flowFaults(flow: Flow, rules: Rules): Fault[] {
   const faults: Fault[] = [];
@@ -73,7 +75,17 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
       fault(`${about} comes from someone who is not in the flow`, "CORE-M-6");
       continue;
     }
-    if (!issuer.roles.some((role) => rule.roles.includes(role)))
+    const authoredContent =
+      document.type === `${ANS}Statement` &&
+      flow.steps.some(
+        (step) =>
+          step.from === issuer.id &&
+          step.type === "Message" &&
+          step.parts.some(
+            (part) => part.part === partId("content") && part.carries.includes(document.id),
+          ),
+      );
+    if (!authoredContent && !issuer.roles.some((role) => rule.roles.includes(role)))
       fault(
         `${about} is signed by ${issuer.label}, who is no ${rule.roles.map(localName).join(" or ").toLowerCase()}`,
         ...rule.clauses,
@@ -94,18 +106,7 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
     }
     const targets = (name: string) =>
       document.references.filter((one) => one.property === name).map((one) => one.target);
-    if (type(document) === "Mandate") {
-      const [agent, ...others] = targets("namesAgent");
-      if (!agent || others.length) fault(`${about} does not name one agent`, "AU-3");
-      else if (entities.get(agent)?.actsFor !== issuer.id)
-        fault(`${about} is from ${issuer.label}, for whom ${nameOf(agent)} does not act`, "AU-2");
-      const keys = targets("namesKey");
-      if (flow.laterRules.includes(MANDATE_NAMES_AGENT)) {
-        if (keys.length) fault(`${about} names a key, although version 0.2 names none`, "AU-3");
-      } else if (!keys.length) fault(`${about} does not name the key of the agent`, "AU-3");
-      else if (agent && !keys.every((key) => holds(agent, key)))
-        fault(`${about} names a key that is not one of ${nameOf(agent)}`, "AU-3");
-    }
+    if (type(document) === "Mandate") checkMandate(flow, document, issuer, fault);
     if (type(document) === "Approval") {
       const actions = targets("namesAction");
       const answer = flow.steps.find((step) => step.produces.includes(document.id));
@@ -125,15 +126,7 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
       if (!document) continue;
       const names = (name: string) =>
         document.references.filter((one) => one.property === name).map((one) => one.target);
-      if (type(document) === "Mandate" && !names("namesAgent").includes(step.from ?? ""))
-        fault(`"${step.label}" rests on a mandate that names another agent`, "AU-3");
-      if (
-        type(document) === "Mandate" &&
-        step.signingKey &&
-        names("namesKey").length &&
-        !names("namesKey").includes(step.signingKey)
-      )
-        fault(`"${step.label}" is signed with another key than its mandate names`, "AU-3");
+      if (type(document) === "Mandate") checkMandateUse(flow, document, step, fault);
       if (type(document) !== "Approval") continue;
       if (!names("namesAction").includes(step.id))
         fault(`"${step.label}" rests on an approval of another action`, "CORE-E-7");
@@ -148,12 +141,23 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
       fault(`${about} has no known type`);
       continue;
     }
-    for (const [end, id] of [
-      ["starts with", step.from],
-      ["is addressed to", step.to],
-    ] as const)
-      if ((end === "starts with" || step.type !== "Action") && !(id && entities.has(id)))
-        fault(`${about} ${end} someone who is not in the flow`, "CORE-M-2");
+    const unsigned = step.type === "Message" && !step.signingKey;
+    const anyone = step.type === "Message" && step.unrestricted;
+    if (unsigned) {
+      if (!permitsPublicRequest(flow.configuration, step.kind))
+        fault(
+          `${about} cannot be sent without a proof in this configuration`,
+          "CORE-M-13",
+          "BL-14",
+        );
+      if (step.from || step.namesPrincipalOrOperator)
+        fault(`${about} names a sender, principal or operator in a public request`, "CORE-M-13");
+    } else if (!step.from || !entities.has(step.from))
+      fault(`${about} starts with someone who is not in the flow`, "CORE-M-2");
+    if (anyone && step.to)
+      fault(`${about} gives both a recipient and an unrestricted audience`, "CORE-M-2");
+    if (step.type !== "Action" && !anyone && (!step.to || !entities.has(step.to)))
+      fault(`${about} is addressed to someone who is not in the flow`, "CORE-M-2");
     for (const id of [...step.produces, ...step.presents, ...step.reliesOn])
       if (!documents.has(id)) fault(`${about} points to ${localName(id)}, which is not a document`);
     for (const id of step.about)
@@ -175,8 +179,20 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
       const action = step.forActions.find((one) => localName(one.kind ?? "") === kind);
       return (action && steps.get(action.id)?.index) ?? Infinity;
     };
-    if (isAcceptanceWithDelivery(step.forActions) && position("deliver") < position("accept"))
-      fault(`${about} covers a delivery that comes before its acceptance`, "CORE-E-7");
+    if (isAcceptanceWithDelivery(step.forActions)) {
+      const accept = flow.steps[position("accept")];
+      const delivery = flow.steps[position("deliver")];
+      if (position("deliver") < position("accept"))
+        fault(`${about} covers a delivery that comes before its acceptance`, "CORE-E-7");
+      else if (
+        accept &&
+        delivery &&
+        (delivery.namesAgreementFrom !== accept.id ||
+          delivery.from !== accept.from ||
+          delivery.to !== accept.to)
+      )
+        fault(`${about} covers a delivery for another acceptance or another party`, "CORE-E-7");
+    }
     if (step.type === "ApprovalCancellation") {
       const question = step.closes ? steps.get(step.closes) : undefined;
       if (question?.type !== "ApprovalRequest" || question.index >= step.index)
@@ -203,38 +219,86 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
     if (step.type !== "Message") continue;
 
     const kind = localName(step.kind ?? "");
-    const shown = [...step.reliesOn, ...step.parts.flatMap((part) => part.carries)];
+    const accepts = step.kind === `${AWP}kind/accept`;
     const wasAsked = flow.steps.some(
       (one) => one.type === "ApprovalRequest" && ids(one).includes(step.id),
     );
     const hasApproval = (from: readonly string[]) =>
-      from.some((id) => type(documents.get(id)) === "Approval");
-    if (kind !== "accept" && wasAsked && !hasApproval(shown))
+      from.some((id) => {
+        const document = documents.get(id);
+        return (
+          type(document) === "Approval" &&
+          document?.references.some(
+            (ref) => ref.property === "namesAction" && ref.target === step.id,
+          )
+        );
+      });
+    if (!accepts && wasAsked && !hasApproval(step.reliesOn))
       fault(`${about} needed an approval and does not rely on it`, "CORE-E-7");
 
     const rule = step.kind && rules.kinds.get(step.kind);
-    if (!rule) {
+    if (!step.kind || !rule || (rule.domain && !flow.domainKinds.has(step.kind))) {
       fault(`${about} has no known kind of message`, "CORE-M-7");
       continue;
     }
     const partName = (id: string) => rules.parts.get(id)?.label ?? localName(id);
     const present = step.parts.map((part) => part.part);
-    for (const part of rule.required)
+    // The table describes the recordings. A figure can omit parts it does not
+    // need (CORE-M-4), but still has the envelope and the kind's content.
+    const conveysData = step.parts.some(
+      (part) =>
+        [partId("content"), partId("evidence")].includes(part.part) && part.carries.length > 0,
+    );
+    const required = [
+      ...rule.required.filter((id) => {
+        if (rule.domain) return true;
+        if (id === partId("provenance")) return false;
+        if (id === partId("terms")) return conveysData || accepts || kind === "propose";
+        return true;
+      }),
+      ...(unsigned ? [] : rule.unlessPublic),
+    ];
+    for (const part of required)
       if (!present.includes(part))
         fault(
-          `${about} lacks the part "${partName(part)}" that every ${kind} has`,
+          `${about} lacks the part "${partName(part)}" needed by this ${kind}`,
           ...rule.clauses,
         );
-    for (const part of present)
-      if (!rule.allowed.includes(part))
+    if (
+      step.carriage?.length &&
+      (step.carriage.length !== 1 || step.carriage[0] !== partId("carriage"))
+    )
+      fault(`${about} has an outer part that is not carriage`, "CORE-M-4");
+    for (const [index, part] of present.entries()) {
+      if (!part) {
+        fault(`${about} must identify one part per row`, "CORE-M-4");
+        continue;
+      }
+      if (present.indexOf(part) !== index)
+        fault(`${about} repeats the part "${partName(part)}"`, "CORE-M-4");
+      if (unsigned && [partId("authority"), partId("evidence")].includes(part))
+        fault(`${about} carries "${partName(part)}" in a public request`, "CORE-M-13");
+      else if (!rule.allowed.includes(part))
         fault(`${about} has the part "${partName(part)}", which no ${kind} has`, ...rule.clauses);
-    if (!holds(step.from, step.signingKey))
+    }
+    if (!unsigned && !holds(step.from, step.signingKey))
       fault(
         `${about} is signed with a key that is not one of ${nameOf(step.from)}`,
         "CORE-M-1",
         "CORE-D-2",
       );
-    if (step.from === step.to) fault(`${about} is sent to its own sender`, "CORE-M-2");
+    // A reply to a directed message comes from its addressee, including a self-addressed one.
+    const original = step.inReplyTo ? steps.get(step.inReplyTo) : undefined;
+    if (original?.to && step.from && original.to !== step.from) {
+      const sent =
+        original.to === original.from
+          ? "is sent to its own sender"
+          : `is addressed to ${nameOf(original.to)}`;
+      fault(
+        `The step "${original.label}" ${sent} but answered by ${nameOf(step.from)}`,
+        "CORE-M-2",
+      );
+    }
     for (const [what, id] of [
       ["answers", step.inReplyTo],
       ["names", step.names],
@@ -243,11 +307,32 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
       if (id && (target?.type !== "Message" || target.index >= step.index))
         fault(`${about} ${what} a message that was not sent before it`, "CORE-M-11", "CORE-M-12");
     }
-    if (kind === "accept") {
-      const carried = step.parts.flatMap((part) => part.carries);
-      if (!carried.some((id) => type(documents.get(id)) === "Mandate"))
-        fault(`${about} accepts and carries no mandate`, "CM-4");
-      if (wasAsked && !hasApproval(carried))
+    if (accepts) {
+      // CM-4 places the authorization for this acceptance in the message itself.
+      const carried = step.parts
+        .filter((part) => part.part === partId("authority"))
+        .flatMap((part) => part.carries);
+      const reliesOn = (name: string) =>
+        step.reliesOn.filter((id) => type(documents.get(id)) === name);
+      const mandates = reliesOn("Mandate");
+      const approvals = reliesOn("Approval");
+      const supports = (id: string) => {
+        const category = type(documents.get(id));
+        return (
+          (category === "Mandate" && !mandates.length) ||
+          (category === "Approval" && !approvals.length && hasApproval([id]))
+        );
+      };
+      // Where a flow leaves the reliance implicit, check the authorization
+      // it carries. An explicitly selected mandate must itself travel.
+      if (
+        mandates.length
+          ? !mandates.every((id) => carried.includes(id))
+          : !carried.some((id) => type(documents.get(id)) === "Mandate")
+      )
+        fault(`${about} accepts and carries no mandate for this action`, "CM-4");
+      relies(step, carried.filter(supports));
+      if (wasAsked && (!hasApproval(carried) || !approvals.every((id) => carried.includes(id))))
         fault(`${about} needed an approval and does not carry it`, "CM-4");
     }
     for (const part of step.parts) {
@@ -257,7 +342,21 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
       for (const id of part.carries) {
         const document = documents.get(id);
         const allowed = document?.type && rules.types.get(document.type);
-        if (allowed && !allowed.parts.includes(part.part))
+        const statement = document?.type === `${ANS}Statement`;
+        const originalContent = statement && part.part === partId("content");
+        const attestation =
+          statement &&
+          part.part === partId("authority") &&
+          flow.steps
+            .slice(0, step.index)
+            .some(
+              (answer) =>
+                answer.type === "Approval" &&
+                answer.approved &&
+                answer.produces.includes(id) &&
+                ids(answer).includes(step.id),
+            );
+        if (allowed && !allowed.parts.includes(part.part) && !originalContent && !attestation)
           fault(
             `${about} carries "${document?.label}" in the part "${partName(part.part)}", where it cannot travel`,
             ...allowed.clauses,
@@ -265,7 +364,6 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
         if (document && type(document) === "Offer" && document.signingKey !== step.signingKey)
           fault(`${about} carries an offer that its own proof does not cover`, "CM-2");
       }
-      relies(step, part.carries);
     }
   }
   return faults;

@@ -314,3 +314,33 @@ ans:Approver a ans:Role ; rdfs:label "Approver" ; rdfs:comment "Who may approve 
 ans:Agent a ans:Role ; rdfs:label "Agent" ; rdfs:comment "Software that acts for a principal." .
 ans:Source a ans:Role ; rdfs:label "Source" ; rdfs:comment "An organization that signs statements that others rely on." .
 ans:Register a ans:Role ; rdfs:label "Register" ; rdfs:comment "A register that an agent asks about a party." .
+
+ans:unrestrictedAudience a rdf:Property;
+    vs:term_status "unstable";
+    rdfs:label "Unrestricted audience";
+    rdfs:comment "The message explicitly states that it has no intended recipient (CORE-M-2).";
+    rdfs:domain ans:MessageStep;
+    rdfs:range xsd:boolean.
+ans:principal a rdf:Property;
+    vs:term_status "unstable";
+    rdfs:label "Principal named in the header";
+    rdfs:comment "The principal named in the header of a signed message, when present.";
+    rdfs:domain ans:MessageStep;
+    rdfs:range ans:Entity.
+ans:operator a rdf:Property;
+    vs:term_status "unstable";
+    rdfs:label "Operator named in the header";
+    rdfs:comment "The operator named in the header of a signed message, when present.";
+    rdfs:domain ans:MessageStep;
+    rdfs:range ans:Entity.
+ans:carriage a rdf:Property;
+    vs:term_status "unstable";
+    rdfs:label "Carriage";
+    rdfs:comment "The unsigned carriage of this step, recorded separately from the rows for the signed parts.";
+    rdfs:domain ans:MessageStep;
+    rdfs:range ans:MessagePart.
+ans:addsKind a rdf:Property;
+    vs:term_status "unstable";
+    rdfs:label "Adds kind";
+    rdfs:comment "A message kind added by this domain profile, with the parts of its own shape (Core section 4.2).";
+    rdfs:range skos:Concept.
