@@ -1377,3 +1377,29 @@ it("keeps the first morning of an edited rule in later history and uses the medi
     ),
   ).toEqual(["missed"]);
 });
+
+describe("answer identity", () => {
+  it("stores the final answer of one batch without merging independent as-needed doses", async () => {
+    const { store } = setup();
+    await logDoses(store, OWNER, [
+      input(),
+      input({ id: "second", outcome: "skipped" }),
+      input({ id: "one", scheduledAt: null }),
+      input({ id: "two", scheduledAt: null }),
+    ]);
+    const result = await loadDoses(store, doseRange(NOW));
+    expect(result.filter((item) => item.scheduledAt)).toMatchObject([{ outcome: "skipped" }]);
+    expect(result.filter((item) => !item.scheduledAt)).toHaveLength(2);
+  });
+  it("a stale Undo never deletes another device's identical tap", async () => {
+    const { store } = setup();
+    await logDoses(store, OWNER, [input()]);
+    const [old] = await loadDoses(store, doseRange(NOW));
+    await removeDose(store, old as DoseRecord);
+    await logDoses(store, OWNER, [input({ id: "another" })]);
+    await expect(removeDose(store, old as DoseRecord)).rejects.toMatchObject({ status: 412 });
+    expect(await loadDoses(store, doseRange(NOW))).toMatchObject([
+      { iri: expect.stringMatching(/#another$/) },
+    ]);
+  });
+});

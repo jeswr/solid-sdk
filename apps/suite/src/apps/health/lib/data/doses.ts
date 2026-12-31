@@ -155,6 +155,10 @@ export async function logDoses(
         const same = existing ?? known.find((dose) => dose.iri === iri);
         if (same && same.outcome === input.outcome) continue;
         putDose(document, { ...input, iri, patient: owner });
+        // The next input must see the new answer even before this month is saved.
+        const answer = { ...input, iri };
+        if (same) known[known.indexOf(same)] = answer;
+        else known.push(answer);
         changed = true;
       }
       return changed;
@@ -176,12 +180,15 @@ export async function removeDose(
     store,
     dose.iri.split("#")[0] as string,
     (document) => {
-      // Only an online tap can be saved under an existing address. The offline
-      // sender always creates its own ID. Check the answer on every attempt.
-      const match = doses(document).find(
-        (other) => other.iri === dose.iri || (!queued && sameDose(other, dose)),
-      );
-      if (!match && !queued?.requireMatch) return false;
+      // A matching time alone could be a newer answer from a different tab.
+      const stored = doses(document);
+      const match = stored.find((other) => other.iri === dose.iri);
+      if (
+        !match &&
+        !queued?.requireMatch &&
+        (queued || !stored.some((other) => sameDose(other, dose)))
+      )
+        return false;
       if (!match || !sameAnswer(match, dose)) throw new HealthIoError(412, "undo dose");
       return dropDose(document, match.iri);
     },

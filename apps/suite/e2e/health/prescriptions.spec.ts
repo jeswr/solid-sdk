@@ -203,3 +203,43 @@ test("review a medicine edited in two tabs before saving both changes", async ({
   await expect(remote).toContainText("My draft");
   await other.close();
 });
+
+test("undo either queued dose without needing a connection", async ({ page, context }) => {
+  const sheet = page.getByRole("dialog");
+  await button(page, "Add medicine").first().press("Enter");
+  await sheet.getByLabel("Name", { exact: true }).fill("Course");
+  await button(page, "Add another time").press("Enter");
+  await button(page, "Save record").press("Enter");
+  await expect(sheet).toBeHidden();
+  await historySettled(page);
+  await ready(page, "/health", "Summary");
+  const panel = page.getByRole("region", { name: "Medicines", exact: true });
+  await expect(button(page, "Taken Course, 8:00")).toBeVisible();
+  await page.evaluate(() => {
+    const pod = Reflect.get(window, "__suiteDemoPod") as { fetch: typeof fetch };
+    const saved = pod.fetch;
+    pod.fetch = (input, init) =>
+      navigator.onLine ? saved(input, init) : Promise.reject(new TypeError("fetch failed offline"));
+  });
+  await context.setOffline(true);
+  try {
+    for (const hour of ["8:00", "20:00"]) {
+      await button(page, `Taken Course, ${hour}`).press("Enter");
+      await button(page, "Keep on this device").press("Enter");
+      await expect(button(page, `Undo Course, ${hour}`)).toBeVisible();
+    }
+    await button(page, "Undo Course, 8:00").press("Enter");
+    await expect(panel).toContainText("1 to take now");
+    await expect(button(page, "Undo Course, 20:00")).toBeVisible();
+    await expect(panel).toContainText("Waiting to send");
+    await button(page, "Undo Course, 20:00").press("Enter");
+    await expect(panel).not.toContainText("Waiting to send");
+    await expect(button(page, "Taken Course, 20:00")).toBeFocused();
+  } finally {
+    await context.setOffline(false);
+  }
+  await ready(page, "/health", "Summary");
+  await expect(button(page, "Taken Course, 8:00")).toBeVisible();
+  await expect(button(page, "Taken Course, 20:00")).toBeVisible();
+  await accessible(page);
+});

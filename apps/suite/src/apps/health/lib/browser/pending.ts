@@ -219,7 +219,9 @@ export function pendingDose(store: Pick<HealthStore, "base">, entry: PendingDose
   return { ...input, iri: doseIri(store, input) };
 }
 
-export class LogConflict extends Error {}
+export class LogConflict extends Error {
+  readonly status = 412;
+}
 const changed = () =>
   new LogConflict("This entry changed on your pod. Check it before discarding the copy here.");
 
@@ -265,9 +267,9 @@ export async function writeManual(
   );
 }
 
-/** Re-open the medicine and the month's doses after reconnecting. A more recent decision
+/** Re-open the medicine and the month's doses on every tap or retry. A more recent decision
  * made elsewhere always wins. Deleted or changed medicines require the person to review. */
-async function writeEntry(
+export async function writeEntry(
   store: HealthStore,
   owner: string,
   entry: PendingEntry,

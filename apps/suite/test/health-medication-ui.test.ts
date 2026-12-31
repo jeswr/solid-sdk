@@ -1546,3 +1546,116 @@ it("keeps a refused medicine draft, warns about unsaved changes before deleting 
   await submit();
   await eventually(() => expect(currentSheet()).toBeNull());
 });
+
+it(
+  "keeps the other dose available after local Undo with every request failing",
+  atClock("2026-11-01T12:00Z", async () => {
+    let reject = false;
+    let reads = 0;
+    const { session, store, add } = await setup(async (input, init, next) => {
+      if (reject) {
+        reads++;
+        throw new TypeError("fetch failed offline");
+      }
+      return next(input, init);
+    });
+    await add("medications", "pill", { ...repeatPill, times: ["08:00", "10:00"] });
+    const home = await openMedicineSummary(session);
+    const conn = (online: boolean) =>
+      act(async () => {
+        Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+        window.dispatchEvent(new Event(online ? "online" : "offline"));
+      });
+    const action = (name: string, hour: string) =>
+      button(`${name} Example pill, ${timeLabel(new Date(`2026-11-01T${hour}:00Z`))}`, home.host);
+    await eventually(() => action("Taken", "08"));
+    try {
+      await conn(false);
+      reject = true;
+      for (const hour of ["08", "10"]) {
+        await click(action("Taken", hour));
+        await eventually(() => click(button("Keep on this device")));
+        await eventually(() => action("Undo", hour));
+      }
+      await click(action("Undo", "08"));
+      await eventually(() => expect(waiting(session).entries).toHaveLength(1));
+      await act(async () => {});
+      expect.soft(reads).toBe(0);
+      expect(home.host.textContent).toContain("Waiting to send");
+      action("Undo", "10");
+      reject = false;
+      await conn(true);
+      await eventually(() => expect(waiting(session).entries).toHaveLength(0));
+      await eventually(async () =>
+        expect(await loadDoses(store, doseRange(new Date()))).toMatchObject([
+          { scheduledAt: new Date("2026-11-01T10:00Z") },
+        ]),
+      );
+    } finally {
+      reject = false;
+      await conn(true);
+      Reflect.deleteProperty(navigator, "onLine");
+      localStorage.clear();
+    }
+  }),
+);
+it.each([
+  "another answer",
+  "prescription",
+] as const)("does not overwrite %s changed during an online dose tap", async (race) => {
+  let armed = false;
+  let changed = false;
+  let writes = 0;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    const url = String(input);
+    const writing = init?.method === "PUT" && /doses\/[^/]+\.ttl$/.test(url);
+    if (writing) writes++;
+    if (
+      armed &&
+      (race === "another answer"
+        ? writing
+        : url.endsWith("/medications/pill.ttl") && (init?.method ?? "GET") === "GET")
+    ) {
+      armed = false;
+      const [original] = await loadRecords(store, "medications");
+      if (!original) throw new Error("No medicine");
+      if (race === "another answer")
+        await logDoses(store, OWNER, [
+          {
+            id: "other",
+            statement: original.iri,
+            outcome: "skipped",
+            scheduledAt: shift(new Date(), 0),
+            at: new Date(),
+          },
+        ]);
+      else
+        await saveRecord(
+          store,
+          OWNER,
+          "medications",
+          "pill",
+          { ...original, dose: "Other dose" },
+          { etag: original.etag as string },
+          new Date(),
+        );
+      changed = true;
+    }
+    return next(input, init);
+  });
+  await add("medications", "pill");
+  const home = await openMedicineSummary(session);
+  await eventually(() => button("Taken Example pill", home.host));
+  armed = true;
+  await click(button("Taken Example pill", home.host));
+  await eventually(() => expect(changed).toBe(true));
+  if (race === "another answer") {
+    await eventually(() => expect(home.host.textContent).toContain("Skipped"));
+    expect(await loadDoses(store, doseRange(new Date()))).toMatchObject([{ outcome: "skipped" }]);
+    expect(writes).toBe(1);
+  } else {
+    await eventually(() => expect(home.host.textContent).toContain("Other dose"));
+    expect(writes).toBe(0);
+    expect(await loadDoses(store, doseRange(new Date()))).toEqual([]);
+  }
+});

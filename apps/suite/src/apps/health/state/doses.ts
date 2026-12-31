@@ -2,13 +2,11 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { LogConflict, type PendingDose, pendingDose } from "../lib/browser/pending";
+import { LogConflict, type PendingDose, pendingDose, writeEntry } from "../lib/browser/pending";
 import {
   type DoseOutcome,
   type DoseRecord,
   doseIri,
-  logDoses,
-  medicationOf,
   otherAmount,
   regimenOf,
   removeDose,
@@ -147,25 +145,24 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
         scheduledAt,
         at,
       };
-      const wait = () =>
-        keep({
-          ...input,
-          type: "dose",
-          name: record.name,
-          etag: record.etag,
-          at: at.toISOString(),
-          scheduledAt: scheduledAt?.toISOString() ?? null,
-        });
-      if (offline) return wait();
+      const entry: PendingDose = {
+        id: input.id,
+        statement: record.iri,
+        outcome,
+        type: "dose",
+        name: record.name,
+        etag: record.etag,
+        at: at.toISOString(),
+        scheduledAt: scheduledAt?.toISOString() ?? null,
+      };
+      if (offline) return keep(entry);
       const dose = { ...input, iri: doseIri(store, input) };
-      return apply(keyOf(dose), dose, async () =>
-        logDoses(store, session.webId, [
-          { ...input, medication: await medicationOf(store, record) },
-        ]),
-      ).catch((error: unknown) => {
-        if (unreachable(error)) return wait();
-        throw error;
-      });
+      return apply(keyOf(dose), dose, () => writeEntry(store, session.webId, entry, {})).catch(
+        (error: unknown) => {
+          if (unreachable(error)) return keep(entry);
+          throw error;
+        },
+      );
     },
     [store, session, apply, offline, keep],
   );
@@ -173,12 +170,16 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
     async (dose: DoseRecord) => {
       const pending = copies.get(dose.iri);
       if (pending && sameAnswer(pending.dose, dose)) {
-        const write = prepareUndo(pending.entry, local.has(dose.iri));
+        const here = local.has(dose.iri);
+        const write = prepareUndo(pending.entry, here);
+        // The queue lock still checks for an upload in another tab. A purely
+        // local Undo refreshes device state without invalidating remote data.
+        if (offline && here) return write();
         return apply(keyOf(dose), null, write);
       }
       return apply(keyOf(dose), null, () => removeDose(store, dose));
     },
-    [store, apply, copies, local, prepareUndo],
+    [store, apply, copies, local, prepareUndo, offline],
   );
   return { status: state.status, doses, review, log, undo, local };
 }
