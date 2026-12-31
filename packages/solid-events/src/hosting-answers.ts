@@ -3,7 +3,7 @@
  * Select the current reply before looking at its permission to share. */
 import { extractMediaType, parseRdf } from "@jeswr/fetch-rdf";
 import { publicName } from "./guest-list.js";
-import { validator } from "./hosting-documents.js";
+import { completeBody, validator } from "./hosting-documents.js";
 import { writeBriefing } from "./hosting-effects.js";
 import { ensure, hostingId, validHostingWebId, validId } from "./hosting-protocol.js";
 import { check, type HostView, type OwnerStore, sameReviewed } from "./hosting-store.js";
@@ -82,7 +82,7 @@ async function readPrivate(store: OwnerStore, input: RequestInfo | URL, init?: R
       type === "text/turtle" &&
       response.body,
   );
-  const graph = await parseRdf(response.clone().body as ReadableStream<Uint8Array>, type, {
+  const graph = await parseRdf(completeBody(response.clone()), type, {
     baseIRI: url,
     maxBytes: 65536,
     maxQuads: 24,

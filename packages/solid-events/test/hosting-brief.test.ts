@@ -179,3 +179,41 @@ it("keeps the competing request on a conflict and handles a step down across act
     actionText: "Other tab",
   });
 });
+
+it("rejects a truncated but otherwise valid briefing, a partial request or a redirect before a send", async () => {
+  const { fetch, text, puts } = await room();
+  const bytes = new TextEncoder().encode(text).length;
+  for (const [url, header, value] of [
+    [brief, "content-length", String(bytes + 1)],
+    [brief, "content-length", String(bytes - 1)],
+    [request, "content-length", "100"],
+    [request, "content-range", "bytes 0-0/10"],
+    [brief, "content-location", "https://other.example/offer"],
+  ] as const) {
+    const changed: typeof globalThis.fetch = async (input, init) => {
+      const result = await fetch(input, init);
+      if (input === url) result.headers.set(header, value);
+      return result;
+    };
+    await expect(openBriefing(changed, contact, factory)).rejects.toThrow();
+  }
+  expect(puts).toEqual([]);
+});
+it("measures the decoded briefing, respecting exact byte lengths and encoded transfer sizes", async () => {
+  const { fetch, text } = await room();
+  for (const encoding of [false, true]) {
+    const measured: typeof globalThis.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (input === brief) {
+        response.headers.set(
+          "content-length",
+          encoding ? "95" : String(new TextEncoder().encode(text).length),
+        );
+        if (encoding) response.headers.set("content-encoding", "gzip");
+        response.headers.set("content-location", brief);
+      }
+      return response;
+    };
+    expect((await openBriefing(measured, contact, factory)).stage).toBe("active");
+  }
+});

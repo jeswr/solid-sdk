@@ -22,15 +22,38 @@ export function validator(value: string | null): string {
   return value;
 }
 export function responseAt(url: string, response: Response) {
-  const location = response.headers.get("location");
+  const locations = ["location", "content-location"].map((name) => response.headers.get(name));
   ensure(
     !response.redirected &&
       (!response.url || response.url === url) &&
-      (!location || location === url || location === new URL(url).pathname),
+      !response.headers.has("content-range") &&
+      locations.every(
+        (location) => location === null || location === url || location === new URL(url).pathname,
+      ),
     "The server changed the address.",
   );
 }
 
+/** A valid Turtle prefix could omit the rest of the graph. Compare declared
+ * lengths while streaming. Browser fetch already decodes compressed bytes. */
+export function completeBody(response: Response) {
+  const { body, headers } = response;
+  ensure(body && !headers.has("content-range"));
+  const length = headers.get("content-length");
+  if (length === null || headers.has("content-encoding")) return body;
+  let bytes = 0;
+  return body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+      flush() {
+        ensure(String(bytes) === length, "Incomplete hosting record.");
+      },
+    }),
+  );
+}
 export async function getHostingFile(fetch: typeof globalThis.fetch, url: string, kind: Kind) {
   const [maxBytes, maxQuads] = limits[kind];
   const response = await fetch(url, {
@@ -43,8 +66,8 @@ export async function getHostingFile(fetch: typeof globalThis.fetch, url: string
     throw Object.assign(new HostingError("Can’t check access."), { status: response.status });
   const etag = validator(response.headers.get("etag"));
   const media = extractMediaType(response.headers.get("content-type"));
-  ensure(media === "text/turtle" && response.body);
-  const dataset = await parseRdf(response.body, media, {
+  ensure(media === "text/turtle");
+  const dataset = await parseRdf(completeBody(response), media, {
     baseIRI: url,
     maxBytes,
     maxQuads,
