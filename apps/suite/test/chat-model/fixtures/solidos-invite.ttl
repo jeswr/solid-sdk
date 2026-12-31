@@ -1,0 +1,4 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Captured from mashlib 3.1.2, solid-logic 6.2.0 chat/chatLogic.ts:204–207 on CSS 7.
+<> a <http://www.w3.org/ns/pim/meeting#LongChatInvite> ;
+        <http://www.w3.org/1999/02/22-rdf-syntax-ns#seeAlso> <http://localhost:3142/alice/IndividualChats/localhost%3A3142/index.ttl#this> .

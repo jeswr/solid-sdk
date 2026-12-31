@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // Rooms kept in other people's pods. Nothing here sends a request on its own, and nothing sends one
 // to another pod before the person agreed to open that exact room (`RoomGrants`). Everything read
 // from such a room is treated as hostile: its server chooses every byte.
 import { createPodScopedFetch, isWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
-import { invitationRoom } from "../model";
+import { MAX_ROOM_URL_LENGTH } from "../../../../lib/chat-invitation-room";
+import { invitationRoom, roomContainer } from "../model";
 
 /** Bytes read for one of the room's documents. A longer one is left out, as unreadable data. */
 export const MAX_REMOTE_BYTES = 1024 * 1024;
@@ -95,14 +97,18 @@ export class RoomGrants {
   };
 }
 
-/**
- * The room a link names, when it is a room Chat may offer to open in another pod: a
- * `…/chat/rooms/<slug>/` folder in its one canonical spelling, so what the consent shows is what
- * is opened, and never a whole pod or another kind of folder.
- */
+/** solid-logic 6.2.0 util/utils.ts:48 uses the invitee's host, including a port if present. */
+export function individualChat(value: string, recipient?: string): string | undefined {
+  const peer = /\/IndividualChats\/([a-z0-9.-]+(?:(?::|%3A)\d{1,5})?)\/$/.exec(value)?.[1];
+  if (!peer || value.length > MAX_ROOM_URL_LENGTH) return undefined;
+  if (recipient && peer.replace("%3A", ":") !== new URL(recipient).host) return undefined;
+  return new URL(value).href === value && roomContainer(value) === value ? value : undefined;
+}
+
+/** Offer consent only for a room folder in its one canonical spelling, never a whole pod. */
 export function remoteRoom(value: string, storage: string): string | undefined {
   try {
-    const room = invitationRoom(value);
+    const room = individualChat(value) ?? invitationRoom(value);
     return new URL(room).href === room && !isWithinPodScope(storage, room) ? room : undefined;
   } catch {
     return undefined;

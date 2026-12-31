@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { readContainerMembers } from "@jeswr/ldp-container";
@@ -11,7 +12,31 @@ import {
   roomInvitation,
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
-import { ChatModelError, invitationRoom, loadRooms, roomContainer } from "../model";
+import type { DatasetCore } from "@rdfjs/types";
+import {
+  ChatModelError,
+  invitationRoom,
+  loadRooms,
+  NS,
+  propertyCount,
+  RDF_TYPE,
+  roomContainer,
+  singleRef,
+} from "../model";
+import { individualChat } from "./remote";
+
+const LONG_CHAT_INVITE = `${NS.MEETING}LongChatInvite`;
+
+/** solid-logic 6.2.0 chat/chatLogic.ts:204–207 uses rdf:seeAlso on the document itself. */
+export function solidOsInvitation(url: string, data: DatasetCore) {
+  if (singleRef(data, url, RDF_TYPE) !== LONG_CHAT_INVITE) return;
+  const actual = `${NS.RDF}seeAlso`;
+  const standard = `${NS.RDFS}seeAlso`;
+  if (propertyCount(data, url, actual) + propertyCount(data, url, standard) !== 1) return;
+  const link = singleRef(data, url, actual) ?? singleRef(data, url, standard);
+  if (!link?.endsWith("/index.ttl#this")) return;
+  return { type: LONG_CHAT_INVITE, object: link.slice(0, -"index.ttl#this".length) };
+}
 
 export interface InvitationDelivery {
   webId: string;
@@ -210,16 +235,20 @@ export async function readInvitations({
     reader,
     webId,
     signal,
-    kind: "invitation",
     // No result cap: the reader returns remembered children from earlier scans as well, and a
     // cap filled in poster-chosen date order could hide them again. The inbox listing's byte
     // budget bounds how many there can be.
     limit: Number.MAX_SAFE_INTEGER,
     normalise(item) {
-      if (!item.object) return null;
-      const room = invitationRoom(item.object, storage);
-      if (joined.has(room)) return null;
+      const individual = item.type === LONG_CHAT_INVITE;
+      if (!item.object || (!individual && item.type !== "Offer")) return null;
+      const room = individual
+        ? individualChat(item.object, webId)
+        : invitationRoom(item.object, storage);
+      if (!room || joined.has(room)) return null;
       const own = isWithinPodScope(storage, room);
+      // SolidOS supplies no sender. Never use such a link to check files in our own pod.
+      if (individual && own) return null;
       // Every room keeps one item per claimed sender, so a newer Offer never displaces another
       // sender's Offer for the same room.
       return {

@@ -2,9 +2,11 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+import { readFileSync } from "node:fs";
 import { Parser } from "n3";
 import { expect, it, vi } from "vitest";
-import { ChatClient } from "../src/apps/chat/lib/client";
+import { ChatClient, remoteRoom } from "../src/apps/chat/lib/client";
 import {
   deliveryFetch,
   MAX_SCAN_REQUESTS,
@@ -968,4 +970,61 @@ it("never delivers an invitation into the sender's own storage", async () => {
   expect(room.invitations).toMatchObject([{ webId: BOB, delivered: false }]);
   expect(profile.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
   expect(pod.snapshot().resources.some(([url]) => url.startsWith(`${ROOT}public/`))).toBe(false);
+});
+
+it("shows a SolidOS individual invite without inventing a sender or opening the other pod", async () => {
+  const captured = readFileSync(
+    new URL("./chat-model/fixtures/solidos-invite.ttl", import.meta.url),
+    "utf8",
+  );
+  const room = `${FOREIGN}alice/IndividualChats/8.8.8.8/`;
+  const target = `${room}index.ttl#this`;
+  const invite = captured.replace(
+    "http://localhost:3142/alice/IndividualChats/localhost%3A3142/",
+    room,
+  );
+  const { client, fetch } = await inboxFixture([
+    invite,
+    invite
+      .replace("1999/02/22-rdf-syntax-ns#", "2000/01/rdf-schema#")
+      .replace(room, `${FOREIGN}other/IndividualChats/8.8.8.8/`),
+    invite.replace("#this", "#it"),
+    invite.replace("8.8.8.8/", "not-me.example/"),
+    invite.replace(FOREIGN, ROOT),
+    invite.replace("IndividualChats/", "notes/"),
+    invite.replace("<>", "<#unrelated>"),
+    invite.replace("LongChatInvite", "Other"),
+    invite.replace("seeAlso", "unknown"),
+    invite.replace(`<${target}>`, `<${target}>, <https://other.example/>`),
+    invite.replace(room, `${FOREIGN}${"x".repeat(MAX_ROOM_URL_LENGTH)}/IndividualChats/8.8.8.8/`),
+    invite
+      .replace(room, `${FOREIGN}other/../IndividualChats/8.8.8.8/`)
+      .replace("index.ttl", "index.ttl?x"),
+    offer(target),
+  ]);
+  const result = await client.invitations();
+  expect(result.invitations).toEqual([
+    { room, verified: false },
+    { room: `${FOREIGN}other/IndividualChats/8.8.8.8/`, verified: false },
+  ]);
+  expect(result.notifications?.[room]).toEqual([`${INBOX}0.ttl`]);
+  expect(remoteRoom(room, ROOT)).toBe(room);
+  expect(remoteRoom(`${FOREIGN}IndividualChats/localhost%3A3142/`, ROOT)).toBe(
+    `${FOREIGN}IndividualChats/localhost%3A3142/`,
+  );
+  for (const value of [
+    `${FOREIGN}IndividualChats/`,
+    `${FOREIGN}IndividualChats/user%2Fother/`,
+    `${FOREIGN}IndividualChats/8.8.8.8/nested/`,
+    `${FOREIGN}IndividualChats/8.8.8.8/?query`,
+    `${ROOT}IndividualChats/8.8.8.8/`,
+    `${FOREIGN}old/../IndividualChats/8.8.8.8/`,
+  ])
+    expect(remoteRoom(value, ROOT)).toBeUndefined();
+  await expect(client.room(room)).rejects.toMatchObject({ code: "closed" });
+  expect(
+    fetch.mock.calls.every(
+      ([url, init]) => String(url).startsWith(ROOT) && (!init?.method || init.method === "GET"),
+    ),
+  ).toBe(true);
 });
