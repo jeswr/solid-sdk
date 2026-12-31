@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { readFileSync } from "node:fs";
+import { readFileSync } from "fs";
 import { expect, it } from "vitest";
 import { registrableDomain } from "../src/browser.js";
 import { publicSuffixRules } from "../src/public-suffix-rules.js";
