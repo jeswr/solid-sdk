@@ -39,7 +39,7 @@ export function createFormNotificationSource(session: FormReaderSession): Notifi
             if (form.deleted) return;
             const times = await arrivals.distinct(form, signal, since.when);
             const latest = times[0];
-            const count = newSince(times, since);
+            const count = newSince(times, since, arrivals.times);
             if (!latest || !count) return;
             const title = form.label?.trim() || "Untitled form";
             return {

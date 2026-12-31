@@ -27,6 +27,7 @@ import {
   createFormsStore,
   discard,
   FormChangedError,
+  listedArrivals,
   MAX_ANSWER_BYTES,
   readingModel,
   type StoredForm,
@@ -1473,6 +1474,35 @@ describe("storages of other kinds", () => {
         buildForm("https://x.example/a.ttl#form", { label: "Tea" }, [["text", "Name"]]),
       )
     ).model;
+  it.each([
+    true,
+    false,
+  ])("matches the notice when only some copies list sizes (first entry sized %s)", async (firstSized) => {
+    const when = new Date(60_000);
+    const entries = [0, 1, 2].map((index) => ({
+      kind: "resource",
+      url: `${Answers}${index}.ttl`,
+      modified: when,
+      size: index === (firstSized ? 1 : 0) ? undefined : 300 + index,
+    }));
+    const { store, storage, files } = await plain(entries);
+    const model = await tea(store);
+    const { body } = await writeAnswer(model, `${Answers}first.ttl#response`, {
+      [firstOf(model)]: "Green",
+    });
+    for (const [index, { url }] of entries.entries()) files.set(url, " ".repeat(index) + body);
+    const page = await store.answers(model);
+    expect(page.answers).toHaveLength(1);
+    expect(page.answers[0]?.urls).toHaveLength(3);
+    const get = vi.spyOn(storage, "readRdf");
+    const listing = await listedArrivals(storage as never, model.shape);
+    const times = await listing.distinct(model, new AbortController().signal, when.getTime());
+    expect(times).toEqual([when, when]);
+    expect(get.mock.calls.map(([url]) => url)).toEqual(
+      entries.filter(({ size }) => size).map(({ url }) => url),
+    );
+    expect(page.newestCount).toBe(times.length);
+  });
   it("groups retries before paging and deletes just the recorded copies", async () => {
     const entries = Array.from({ length: ANSWERS_PER_PAGE + 1 }, (_, index) => ({
       kind: "resource",

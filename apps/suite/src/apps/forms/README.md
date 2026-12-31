@@ -158,15 +158,17 @@ and makes no folders or access changes.
 Anyone can write to an open form's folder. `FormsStore.answers` groups retries across the whole
 listing before dividing it into pages, newest first. For other pages it can compare short keys
 without keeping the answers in memory. Deleting an answer includes all recorded copies on any
-page. The counts in the list compare only answers of one size, and a notification opens
-none on a server that lists no sizes. Documents too large to be answers are set aside unread, so they
+page. A copy can have another name, extra spacing or a different order of statements.
+Forms compares the answer ID, sender and typed values. The order of multiple selections
+does not affect this comparison or change the order shown to the reader.
+Documents too large to be answers are set aside unread, so they
 take no answer's place. It keeps only the form's own questions and counts what it cannot read. A
 folder too large to list is an error of its own (`TooManyAnswersError`), never a partial list.
 
 A sender's address is shown as something the sender said, with the name it has in the reader's own
 contacts, if any. Nothing that an answer mentions is ever fetched: reading the profile at that
-address would tell its owner when the answer is read. The time is the storage's own. Retries
-count once when the answer id, sender and answers match. Answers stay readable after a question's
+address would tell its owner when the answer is read. The time is the storage's own.
+Answers stay readable after a question's
 choices or limits change (`readingModel`).
 
 A tick in the table covers the versions of all copies of an answer. Refreshing clears that
@@ -175,18 +177,23 @@ If an answer has changed, its files stay with it.
 Forms shows the locations of items that changed or could not be verified.
 
 "New" counts compare with the newest answer seen on this device (`lib/seen.ts`, removed at
-sign-out), because reading never writes to the storage. The device keeps both the newest time
-and the number of answers received at that time. This works even if the storage rounds its
-clock to the second. "Open in Sheets" copies this page of answers into a new
+sign-out), because reading never writes to the storage. The device keeps the newest time
+and the number of answers first received then. When that time includes copies it also
+keeps the file count, so reformatting an older file cannot make a seen copy look new.
+No names or answer text are kept in this history. A separate reply in the same second
+still counts. "Open in Sheets" copies this page of answers into a new
 spreadsheet (`state/answers-workbook.ts`). In Sheets, Data → Refresh form answers can add a new tab
 with the latest answers from all pages. Earlier sheets stay as they were.
 
 The notification tray uses this same device history. It starts quietly on a new device,
 then checks folder listings for new arrivals before reading the title of a form outside Trash.
-Forms compares possible retries privately even if they differ in size or have different file
-names. A match uses the first arrival time. Unreadable documents stay
-separate. Only times and the form title reach the tray. Attachments and quiz keys are never
-opened for this check. Closing a form keeps the notice until its answers are seen.
+To check for copies of seen answers, Forms compares eligible files privately across
+sizes and uses the first arrival time of each match. An initial notice before any answers
+have been seen and a quick count without previous reads only check files with a size
+in common. A notice never opens an answer without a listed size. Those files may count
+separately until Answers is opened. Unreadable documents stay separate. Only times and
+the form title reach the tray. Attachments and quiz keys are never opened for this check.
+Closing a form keeps the notice until its answers are seen.
 With device storage unavailable the list of answers still works, but no new count is shown.
 
 ## Editing

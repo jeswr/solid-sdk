@@ -136,7 +136,7 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
         if (!live) return;
         const [access, arrivals] = await Promise.all([
           readAccess(opened, form),
-          opened.store.arrivals(model).catch(() => undefined),
+          opened.store.arrivalSummary(model).catch(() => undefined),
         ]);
         if (!live) return;
         setState((current) => ({
@@ -147,8 +147,8 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
                   ...entry,
                   access,
                   ...(arrivals && {
-                    answers: arrivals.length,
-                    fresh: countNew(session.webId, url, arrivals),
+                    answers: arrivals.times.length,
+                    fresh: countNew(session.webId, url, arrivals.times, arrivals.listed),
                   }),
                 }
               : entry,

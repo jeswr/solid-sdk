@@ -78,8 +78,12 @@ export interface ReceivedAnswers {
   pages: number;
   /** When the newest document arrived, whether or not it can be read. */
   newest: Date | undefined;
-  /** Used by storage with a resolution of one second. */
+  /** Count for callers that have just one number for the notice. */
   newestCount?: number;
+  /** First arrivals at this time, including comparisons made only in Forms. */
+  newestDistinct?: number;
+  /** Files at that same time, including copies seen in this listing. */
+  newestFiles?: number;
   /** How many answers there are on all pages, before any is read. */
   total: number;
 }
@@ -265,7 +269,16 @@ function answerReader(form: FormModel) {
       ...(once && parse(once, subject, dataset)),
       ...parse(model, subject, dataset),
     };
-    const id = JSON.stringify([subject, sender, Object.entries(values)]);
+    // Fields are read in model order, but the RDF values of one field are
+    // unordered. Keep the supplied order for display. Sort only the comparison.
+    const fields = Object.entries(values).map(([key, value]) => [
+      key,
+      [value]
+        .flat()
+        .map((item) => JSON.stringify(item))
+        .sort(),
+    ]);
+    const id = JSON.stringify([subject, sender, fields]);
     return { subject, sender, values, id };
   };
 }
@@ -326,6 +339,11 @@ export interface FormsStore {
   count(form: FormModel): Promise<number>;
   /** When each answer first arrived, newest first. */
   arrivals(form: FormModel): Promise<(Date | undefined)[]>;
+  /** Include the listing when comparing with this device's last visit. */
+  arrivalSummary(form: FormModel): Promise<{
+    times: (Date | undefined)[];
+    listed: (Date | undefined)[];
+  }>;
   /** One page of answers, newest first. A page past the end gives the last one. */
   answers(form: FormModel, page?: number): Promise<ReceivedAnswers>;
   /** Bind the selection before asking for confirmation. Confirming returns the addresses kept. */
@@ -354,16 +372,11 @@ export function createFormsStore(options: {
   /** The last thing this tab tried to save, to recognise its own save after a lost reply. */
   const attempts = new Map<string, Store>();
   /** A cached answer and its version must always come from the same read. */
-  const read = new Map<
-    string,
-    {
-      form: FormModel;
-      stamp: string;
-      etag: string | null;
-      key: string;
-      answer?: ReturnType<ReturnType<typeof answerReader>> & { dataset: DatasetCore };
-    }
-  >();
+  const read = new Map<string, CheckedAnswer>();
+  const arrivalSummary = async (form: FormModel, dates = true) => {
+    const listing = await listedArrivals(storage, form.shape, dates, read);
+    return { times: await listing.distinct(form), listed: listing.times };
+  };
   /** Pictures that were shown or added in this tab, so that Undo can put a deleted one back. */
   const held = new Map<string, { blob: Blob; etag: string | null }>();
   const uploads = new Map<string, { etag: string; blob: Blob }>();
@@ -1015,11 +1028,9 @@ export function createFormsStore(options: {
       if (model.deleted) await storage.delete(url, { ifMatch: etag as string });
       else await discard(storage, url);
     },
-    count: async (form) =>
-      (await listedArrivals(storage, form.shape, false))
-        .distinct(form)
-        .then((times) => times.length),
-    arrivals: (form) => answerTimes(storage, form),
+    count: async (form) => (await arrivalSummary(form, false)).times.length,
+    arrivals: async (form) => (await arrivalSummary(form)).times,
+    arrivalSummary,
     async answers(form, asked = 0) {
       const { answers: listed, files } = await listAnswers(storage, form);
       const filesOf = Map.groupBy(files, ({ url }) => fileOwner(url));
@@ -1112,10 +1123,6 @@ export function createFormsStore(options: {
         },
       );
       const found = results.filter((item) => item !== undefined);
-      // First arrival counts, even when a later copy is displayed.
-      const copies = new Set(
-        groups.flatMap((group) => group.slice(0, -1).map(({ entry }) => entry.url)),
-      );
       // Keep the version of each unreadable item before showing it.
       await mapConcurrent(unreadable, async (url) => {
         if (observed.has(url)) return;
@@ -1136,7 +1143,18 @@ export function createFormsStore(options: {
         }
         observed.set(url, head.etag);
       });
-      const arrivals = listed.filter(({ url }) => !copies.has(url));
+      const newest = listed[0]?.sent;
+      const atNewest = ({ sent }: (typeof listed)[number]) => sent?.getTime() === newest?.getTime();
+      const newestFiles = listed.filter(atNewest).length;
+      // Only the oldest file in each group is a first arrival. A notice
+      // cannot compare unsized or non-Turtle files, even in a mixed listing.
+      const firstArrivals = (notice: boolean) =>
+        groups.reduce((count, group) => {
+          const compared = notice
+            ? group.filter(({ entry }) => entry.possibleAnswer && entry.size > 0)
+            : group;
+          return count - compared.slice(0, -1).filter(({ entry }) => atNewest(entry)).length;
+        }, newestFiles);
       return {
         answers: found.map(({ answer }) => answer),
         versions: observed,
@@ -1146,11 +1164,10 @@ export function createFormsStore(options: {
         page,
         pages,
         total: groups.length,
-        newest: listed[0]?.sent,
-        // Without listed sizes a notice opens nothing, so it counts copies too.
-        newestCount: (listed[0]?.size ? arrivals : listed).filter(
-          ({ sent }) => sent?.getTime() === listed[0]?.sent?.getTime(),
-        ).length,
+        newest,
+        newestCount: firstArrivals(true),
+        newestDistinct: firstArrivals(false),
+        newestFiles,
       };
     },
     async prepareAnswerDeletion(urls, form, selection) {
@@ -1263,29 +1280,42 @@ async function listAnswers(storage: StorageClient, form: Pick<FormModel, "shape"
   return { answers, files };
 }
 
-async function answerTimes(storage: StorageClient, form: FormModel) {
-  return (await listedArrivals(storage, form.shape)).distinct(form);
+interface CheckedAnswer {
+  form: FormModel;
+  stamp: string;
+  etag: string | null;
+  key: string;
+  answer?: ReturnType<ReturnType<typeof answerReader>> & { dataset: DatasetCore };
 }
 
-/** Check the listing first. Only a collision needs a private comparison, and
- * only dates leave Forms. Neither the name nor the size proves two answers agree. */
-export async function listedArrivals(storage: StorageClient, shape: string, dates = true) {
+/** Check the listing first. Only dates leave Forms. */
+export async function listedArrivals(
+  storage: StorageClient,
+  shape: string,
+  dates = true,
+  read?: Map<string, CheckedAnswer>,
+) {
   const { answers } = await listAnswers(storage, { shape }, dates);
   const times = answers.map(({ sent }) => sent);
   return {
     times,
     async distinct(form: FormModel, signal?: AbortSignal, since?: number) {
-      // A copy sent again can have another name, but it says the same in the same bytes.
-      // Answers of any other size are never opened just to count them. Where a server lists
-      // no sizes, Forms compares them all, and a notice (`since`) opens none.
-      const bySize = Map.groupBy(
-        answers.filter(
-          ({ possibleAnswer, size }) =>
-            possibleAnswer && size <= MAX_ANSWER_BYTES && (size > 0 || since === undefined),
-        ),
-        ({ size }) => size,
+      const candidates = answers.filter(
+        ({ possibleAnswer, size }) =>
+          possibleAnswer && size <= MAX_ANSWER_BYTES && (size > 0 || since === undefined),
       );
-      const possible = answers.filter((answer) => (bySize.get(answer.size)?.length ?? 0) > 1);
+      // An initial count or notice has no seen answers to compare against.
+      // Keep unique sizes private there. A copy of an answer already seen
+      // can be any size, so compare it with every eligible arrival.
+      let possible = candidates;
+      if (since === 0 || (!dates && !candidates.some(({ url }) => read?.get(url)?.form === form))) {
+        const repeated = new Set(
+          [...Map.groupBy(candidates, ({ size }) => size)].flatMap(([size, group]) =>
+            group.length > 1 ? [size] : [],
+          ),
+        );
+        possible = candidates.filter(({ size }) => repeated.has(size));
+      }
       if (
         possible.length < 2 ||
         (since !== undefined && !possible.some(({ sent }) => Number(sent) >= since))
@@ -1294,15 +1324,19 @@ export async function listedArrivals(storage: StorageClient, shape: string, date
       const readAnswer = answerReader(form);
       const keys = await mapConcurrent(
         possible,
-        async ({ url }) => {
+        async ({ url, stamp }) => {
           signal?.throwIfAborted();
+          const known = read?.get(url);
+          if (stamp && known?.stamp === stamp && known.form === form) return known.key;
           try {
-            const { dataset } = await storage.readRdf(url, {
+            const { dataset, etag } = await storage.readRdf(url, {
               maxBytes: MAX_ANSWER_BYTES,
               revalidate: true,
               ...(signal && { signal }),
             });
-            return await comparisonKey(readAnswer(dataset).id);
+            const key = await comparisonKey(readAnswer(dataset).id);
+            if (stamp) read?.set(url, { form, stamp, etag, key });
+            return key;
           } catch {
             // Unreadable documents still need the author's attention.
             return undefined;

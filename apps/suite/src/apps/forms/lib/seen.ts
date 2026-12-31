@@ -34,6 +34,13 @@ export function onAnswers(person: string, refresh: () => void) {
     window.removeEventListener("storage", elsewhere);
   };
 }
+function asCount(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+function receipt(seen: Seen, form: string, when: number) {
+  const key = `${form}#${when}`;
+  return { when, count: seen[key], files: seen[`${key}#files`] };
+}
 /** A local timestamp is only a hint. It never supplies a URL to fetch. */
 export function knownForms(person: string, folder: string) {
   const seen = load(person);
@@ -45,13 +52,14 @@ export function knownForms(person: string, folder: string) {
           /^[a-z0-9][\w-]*\.ttl$/i.test(url.slice(folder.length)) &&
           Number.isFinite(when),
       )
-      .map(([url, when]) => [url, { when, count: seen[`${url}#${when}`] }]),
+      .map(([url, when]) => [url, receipt(seen, url, when)]),
   );
 }
 
 export function newSince(
   arrivals: readonly (Date | undefined)[],
-  last: { when: number; count: number | undefined },
+  last: { when: number; count: number | undefined; files?: number | undefined },
+  listed = arrivals,
 ) {
   let later = 0;
   let same = 0;
@@ -59,14 +67,18 @@ export function newSince(
     if (at && at.getTime() > last.when) later++;
     if (at?.getTime() === last.when) same++;
   }
-  const { count } = last;
+  const count = asCount(last.count);
+  const files = asCount(last.files);
   // Earlier tabs stored only a timestamp. Treat the answers at that time as already seen.
-  return (
-    later +
-    (typeof count === "number" && Number.isSafeInteger(count) && count >= 0
-      ? Math.max(0, same - count)
-      : 0)
-  );
+  if (count === undefined) return later;
+  let fresh = Math.max(0, same - count);
+  // Reformatting an older file can make a copy at the last seen time look
+  // like a first arrival. No new file arrived at that time in this case.
+  if (fresh && files !== undefined && files > count) {
+    const atTime = listed.filter((at) => at?.getTime() === last.when).length;
+    fresh = Math.min(fresh, Math.max(0, atTime - files));
+  }
+  return later + fresh;
 }
 /** Remember that everything that has arrived so far was seen. */
 export function markSeen(
@@ -74,6 +86,7 @@ export function markSeen(
   form: string,
   arrivals: readonly (Date | undefined)[],
   newestCount?: number,
+  newestFiles?: number,
 ) {
   if (deviceWritesEnded({ webId: person })) return;
   const seen = load(person);
@@ -81,15 +94,23 @@ export function markSeen(
   // Several answers can have exactly the same storage time. Keep their count
   // beside the original timestamp so an older tab can still read and advance it.
   const tied = newestCount ?? arrivals.filter((at) => at?.getTime() === newest).length;
-  const last = seen[form];
+  const last = asCount(seen[form]);
   const count = `${form}#${newest}`;
+  const files = `${count}#files`;
+  const listed = newestFiles ?? tied;
+  const known = asCount(seen[count]) ?? 0;
+  const knownFiles = asCount(seen[files]) ?? known;
   if (
-    typeof last === "number" &&
-    (last > newest || (last === newest && (seen[count] ?? 0) >= tied))
+    last !== undefined &&
+    (last > newest || (last === newest && known >= tied && knownFiles >= listed))
   )
     return;
-  const next = { ...seen, [form]: newest, [count]: tied };
-  if (last !== newest) delete next[`${form}#${last}`];
+  const next = { ...seen, [form]: newest, [count]: Math.max(known, tied) };
+  if (listed > tied) next[files] = Math.max(knownFiles, listed);
+  if (last !== undefined && last !== newest) {
+    delete next[`${form}#${last}`];
+    delete next[`${form}#${last}#files`];
+  }
   try {
     localStorage.setItem(`${PREFIX}${person}`, JSON.stringify(next));
     if (Object.hasOwn(seen, form)) signalAnswers();
@@ -105,11 +126,13 @@ export function countNew(
   person: string,
   form: string,
   arrivals: readonly (Date | undefined)[],
+  listed = arrivals,
 ): number {
   const seen = load(person);
   const last = Object.hasOwn(seen, form) ? seen[form] : undefined;
-  if (typeof last === "number")
-    return newSince(arrivals, { when: last, count: seen[`${form}#${last}`] });
-  markSeen(person, form, arrivals);
+  if (typeof last === "number") return newSince(arrivals, receipt(seen, form, last), listed);
+  const newest = listed[0]?.getTime();
+  const atNewest = (date: Date | undefined) => date?.getTime() === newest;
+  markSeen(person, form, listed, arrivals.filter(atNewest).length, listed.filter(atNewest).length);
   return 0;
 }

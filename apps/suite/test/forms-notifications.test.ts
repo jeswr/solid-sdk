@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { toValues } from "../src/apps/forms/lib/answers";
 import { sendAnswer } from "../src/apps/forms/lib/data/fill";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
+import { writeAnswer } from "../src/apps/forms/lib/data/store";
 import { answersFolder } from "../src/apps/forms/lib/form-url";
 import { countNew, markSeen, signalAnswers } from "../src/apps/forms/lib/seen";
 import { buildForm } from "../src/apps/forms/lib/templates";
@@ -189,6 +190,37 @@ it("keeps an empty access check out of arrival notifications", async () => {
   expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
 });
 
+it("retains the count of copies when a tab only knows about the first arrivals", () => {
+  const url = `${ROOT}forms/counts.ttl`;
+  const time = new Date(5_000);
+  markSeen(ALICE, url, [time], 0, 1);
+  markSeen(ALICE, url, [time], 0, 2);
+  markSeen(ALICE, url, [time], 0);
+  expect(countNew(ALICE, url, [time], [time, time])).toBe(0);
+  expect(countNew(ALICE, url, [time], [time, time, time])).toBe(1);
+  markSeen(ALICE, url, [new Date(6_000)]);
+  expect(localStorage.getItem(`forms:seen:1:${ALICE}`)).not.toContain("#5000");
+});
+
+it("updates just the current form when a device has unreadable counts", () => {
+  const url = `${ROOT}forms/counts.ttl`;
+  const key = `forms:seen:1:${ALICE}`;
+  const kept = { toString: null };
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      [url]: 3000,
+      [`${url}#3000`]: kept,
+      [`${url}#3000#files`]: kept,
+      other: kept,
+    }),
+  );
+  const at = new Date(3000);
+  markSeen(ALICE, url, [at], 1, 2);
+  expect(countNew(ALICE, url, [at, at], [at, at, at])).toBe(1);
+  expect(JSON.parse(localStorage.getItem(key) as string).other).toEqual(kept);
+});
+
 it("counts a retried answer once in the tray, the forms list and Answers", async () => {
   const { source, form, session, library, requests } = await fixture();
   const { model, url } = form;
@@ -293,6 +325,178 @@ it("recognises a retry when storage assigns an unrelated document name", async (
     body: copy,
   });
   expect(await source.list(signal())).toEqual([]);
+});
+
+it.each([
+  "same tick",
+  "later",
+])("counts a reformatted copy of a seen answer once (%s)", async (arrival) => {
+  const { source, form, session, library, folder, pod } = await fixture();
+  const { model, url } = form;
+  const { store } = library;
+  const values = toValues(model, { [model.fields[0]?.key as string]: "Green" });
+  const send = (id: string) => sendAnswer(model, values, { id, session, route: "own" });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    await send("survey-1");
+    const times = await store.arrivals(model);
+    expect((await store.answers(model)).answers).toHaveLength(1);
+    markSeen(ALICE, url, times);
+    if (arrival === "later") vi.setSystemTime(Date.now() + 60_000);
+    const contents = await (await pod.fetch(`${folder}survey-1.ttl`)).text();
+    const posted = await pod.fetch(folder, {
+      method: "POST",
+      headers: { "content-type": "text/turtle", slug: "reformatted.ttl" },
+      body: `\n  ${contents}\n`,
+    });
+    expect(posted.ok).toBe(true);
+    expect(await source.list(signal())).toEqual([]);
+    expect(await store.count(model)).toBe(1);
+    const received = await store.answers(model);
+    expect(received.answers).toHaveLength(1);
+    expect(received.answers[0]?.urls).toHaveLength(2);
+    markSeen(ALICE, url, [received.newest], received.newestCount);
+    expect(await source.list(signal())).toEqual([]);
+    expect(await store.arrivals(model)).toEqual(times);
+    expect(await store.count(model)).toBe(1);
+    await send("survey-2");
+    expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+    expect(countNew(ALICE, url, await store.arrivals(model))).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a seen copy read when the original is reformatted later", async () => {
+  const { source, form, session, library, folder, pod } = await fixture();
+  const { model, url } = form;
+  const { store } = library;
+  const values = toValues(model, { [model.fields[0]?.key as string]: "Green" });
+  const send = (id: string) => sendAnswer(model, values, { id, session, route: "own" });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    await send("survey-1");
+    vi.setSystemTime(Date.now() + 60_000);
+    await send("survey-1");
+    const page = await store.answers(model);
+    expect(page.answers).toHaveLength(1);
+    markSeen(ALICE, url, [page.newest], page.newestCount, page.newestFiles);
+    expect(await source.list(signal())).toEqual([]);
+    vi.setSystemTime(Date.now() + 60_000);
+    const original = `${folder}survey-1.ttl`;
+    const contents = await (await pod.fetch(original)).text();
+    const changed = await pod.fetch(original, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: `\n  ${contents}\n`,
+    });
+    expect(changed.ok).toBe(true);
+    expect(await source.list(signal())).toEqual([]);
+    expect(countNew(ALICE, url, await store.arrivals(model))).toBe(0);
+    await send("survey-2");
+    expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("counts a new submission in the same second as a seen copy of an earlier answer", async () => {
+  const { source, form, session, library } = await fixture();
+  const { model, url } = form;
+  const { store } = library;
+  const values = toValues(model, { [model.fields[0]?.key as string]: "Green" });
+  const send = (id: string) => sendAnswer(model, values, { id, session, route: "own" });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    await send("survey-1");
+    vi.setSystemTime(Date.now() + 60_000);
+    await send("survey-1");
+    const page = await store.answers(model);
+    expect(page.newestCount).toBe(0);
+    expect(page.newestFiles).toBe(1);
+    markSeen(ALICE, url, [page.newest], page.newestCount, page.newestFiles);
+    await send("survey-2");
+    expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+    const { times, listed } = await store.arrivalSummary(model);
+    expect(times).toHaveLength(2);
+    expect(listed).toHaveLength(3);
+    expect(countNew(ALICE, url, times, listed)).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the list and tray in step when an unsized copy and a new reply share a time", async () => {
+  const { source, form, session, library } = await fixture({ sizes: false });
+  const { model, url } = form;
+  const { store } = library;
+  const values = toValues(model, { [model.fields[0]?.key as string]: "Green" });
+  const send = (id: string) => sendAnswer(model, values, { id, session, route: "own" });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    await send("survey-1");
+    await send("survey-1");
+    const page = await store.answers(model);
+    markSeen(ALICE, url, [page.newest], page.newestDistinct ?? page.newestCount, page.newestFiles);
+    expect(await source.list(signal())).toEqual([]);
+    await send("survey-2");
+    expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+    const { times, listed } = await store.arrivalSummary(model);
+    expect(countNew(ALICE, url, times, listed)).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("compares the choices in an answer independently of the order of its statements", async () => {
+  const { session, library, source, pod } = await fixture();
+  const { store } = library;
+  const { model, url } = await store.create(
+    buildForm("https://example.org/new.ttl#form", { label: "Picnic" }, [
+      [
+        "choices",
+        "When?",
+        {
+          options: [
+            { value: "Morning", termType: "Literal" },
+            { value: "Evening", termType: "Literal" },
+          ],
+        },
+      ],
+    ]),
+    "picnic",
+  );
+  await library.access.open(model.shape, { kind: "anyone" });
+  const folder = answersFolder(model.shape);
+  const key = model.fields[0]?.key as string;
+  const id = "response-1";
+  await sendAnswer(model, toValues(model, { [key]: ["Morning", "Evening"] }), {
+    id,
+    session,
+    route: "own",
+  });
+  const seen = await store.arrivals(model);
+  markSeen(ALICE, url, seen);
+  const { body } = await writeAnswer(model, `${folder}${id}.ttl#response`, {
+    [key]: ["Evening", "Morning"],
+  });
+  expect(
+    (
+      await pod.fetch(folder, {
+        method: "POST",
+        headers: { "content-type": "text/turtle", slug: "copy.ttl" },
+        body: `\n  ${body}\n`,
+      })
+    ).ok,
+  ).toBe(true);
+  const received = await store.answers(model);
+  expect(received.answers).toHaveLength(1);
+  expect(received.answers[0]?.urls).toHaveLength(2);
+  expect(await store.arrivals(model)).toEqual(seen);
+  expect(await source.list(signal())).toEqual([]);
+  await sendAnswer(model, toValues(model, { [key]: ["Morning"] }), { id, session, route: "own" });
+  expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Picnic”");
+  expect((await store.answers(model)).answers).toHaveLength(2);
 });
 
 it("never opens answers of different sizes to count them", async () => {

@@ -863,6 +863,32 @@ test("sending the same saved response twice gives one notice and one answer", as
   await expect(
     page.getByRole("link", { name: "1 answer to Garden shifts", exact: true }),
   ).toBeVisible();
+  // Another tab rewrites one copy with extra spacing. Only the next
+  // submission is new, even when it gives exactly the same answers.
+  const address = resources.find(([url]) => url.startsWith(folder) && url.endsWith(".ttl"))?.[0];
+  if (!address) throw new Error("Missing answer");
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.map(([url, file]) => {
+      if (url !== address) return [url, file];
+      const text = new TextDecoder().decode(file.body);
+      const body = new TextEncoder().encode(`\n  ${text}\n`);
+      return [url, { ...file, body, etag: '"spaced"', modified: Date.now() }];
+    }),
+  }));
+  await page.reload();
+  await expect(
+    page.getByRole("link", { name: "1 answer to Garden shifts", exact: true }),
+  ).toBeVisible();
+  await page.goto(link);
+  await page.getByRole("textbox", { name: /^Your name/ }).fill("Ash");
+  await page.getByRole("checkbox", { name: "Morning", exact: true }).click();
+  await button(page, "Send answers").click();
+  await expect(page.getByRole("heading", { name: "Your answers were sent" })).toBeVisible();
+  await page.goto("/notifications");
+  await expect(notice).toBeVisible();
+  await notice.click();
+  await expect(page.getByRole("heading", { name: "2 answers", exact: true })).toBeVisible();
 });
 
 test("Enter chooses a single matching contact and the author still decides whether to share", async ({
