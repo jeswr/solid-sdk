@@ -81,6 +81,7 @@ carried in answers.
 
 ## Profiles
 
+<!-- generated:profiles-16 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `register-chain` | Own list, then a chain of registers | Baseline | Modeled on trusted lists, trust framework registers, vLEI chains, federation trust chains | This work | `https://answerableagents.org/ns/profile/trust/register-chain` |
@@ -88,6 +89,7 @@ carried in answers.
 | `federation` | Federation membership | Sketch | OpenID Federation 1.0 | Standard | `https://answerableagents.org/ns/profile/trust/federation` |
 | `trusted-index` | Trusted index | Defined | SCITT (RFC 9943), DCAT 3 | Standard | `https://answerableagents.org/ns/profile/trust/trusted-index` |
 | `reputation` | Reputation | Sketch | | Research | `https://answerableagents.org/ns/profile/trust/reputation` |
+<!-- /generated:profiles-16 -->
 
 ### `register-chain`
 

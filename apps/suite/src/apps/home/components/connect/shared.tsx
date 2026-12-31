@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { Badge } from "@jeswr/suite-ui";
+import { DEMO_CONNECTOR } from "@jeswr/suite-vocab";
 import {
   Activity,
   AppWindow,
@@ -32,7 +33,7 @@ import {
   Wind,
 } from "lucide-react";
 import type { CSSProperties } from "react";
-import { type ConnectorEntry, DEMO_CONNECTOR } from "../../lib/connect/catalogue";
+import type { ConnectorEntry } from "../../lib/connect/catalogue";
 
 export function DemoDataBadge() {
   return (

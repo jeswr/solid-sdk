@@ -1,13 +1,17 @@
 # AUTHORED-BY Claude Opus 5.6
 # The two columns of the profile tables that vocab/answerable-profiles.ttl doesn't have: what a
 # profile builds on, in the words of its document, and how mature that is. A profile that builds on
-# nothing published has no ans:buildsOn. The terms are a DRAFT, NOT PUBLISHED (see ../terms.ttl).
+# nothing published has no ans:buildsOn. Each ans:SpecTable at the end has the rows of one table in
+# their order, and the tool writes that table into its document. The terms are a DRAFT, NOT PUBLISHED
+# (see ../terms.ttl).
 @prefix ans: <https://answerableagents.org/ns#> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix profile: <https://answerableagents.org/ns/profile/> .
+@prefix table: <https://answerableagents.org/ns/table/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
 
 ans:buildsOn a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Builds on" ;
     rdfs:comment "What a layer profile builds on, verbatim from the table of its document. The standards themselves are the objects of prof:isProfileOf." ;
@@ -167,3 +171,98 @@ ans:maturity a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Maturity" 
     ans:maturity "This work".
 
 <https://answerableagents.org/ns/profile/accountability/reputation-post> ans:maturity "Research".
+
+table:profiles-10 a ans:SpecTable; rdfs:label "Profiles of 10-transport";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/transport/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/transport/direct-http>
+        <https://answerableagents.org/ns/profile/transport/a2a>
+        <https://answerableagents.org/ns/profile/transport/mcp>
+        <https://answerableagents.org/ns/profile/transport/email>
+        <https://answerableagents.org/ns/profile/transport/solid-inbox>
+    ).
+
+table:profiles-11 a ans:SpecTable; rdfs:label "Profiles of 11-data-access";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/data-access/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/data-access/by-value>
+        <https://answerableagents.org/ns/profile/data-access/by-reference-solid>
+        <https://answerableagents.org/ns/profile/data-access/by-query>
+        <https://answerableagents.org/ns/profile/data-access/aggregate-mpc>
+    ).
+
+table:profiles-12 a ans:SpecTable; rdfs:label "Profiles of 12-identity";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/identity/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/identity/pinned-key>
+        <https://answerableagents.org/ns/profile/identity/webid>
+        <https://answerableagents.org/ns/profile/identity/did>
+        <https://answerableagents.org/ns/profile/identity/email-endpoint>
+        <https://answerableagents.org/ns/profile/identity/anonymous>
+    ).
+
+table:profiles-13 a ans:SpecTable; rdfs:label "Profiles of 13-shared-meaning";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary>
+        <https://answerableagents.org/ns/profile/meaning/registry-lookup>
+        <https://answerableagents.org/ns/profile/meaning/negotiated>
+        <https://answerableagents.org/ns/profile/meaning/plain-language-upgrade>
+    ).
+
+table:profiles-14 a ans:SpecTable; rdfs:label "Profiles of 14-delegated-authority";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/authority/mandate-signed>
+        <https://answerableagents.org/ns/profile/authority/mandate-credential>
+        <https://answerableagents.org/ns/profile/authority/authorization-server>
+        <https://answerableagents.org/ns/profile/authority/agent-registry>
+    ).
+
+table:profiles-15 a ans:SpecTable; rdfs:label "Profiles of 15-authenticity";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/authenticity/jws>
+        <https://answerableagents.org/ns/profile/authenticity/data-integrity>
+        <https://answerableagents.org/ns/profile/authenticity/origin-hosted>
+        <https://answerableagents.org/ns/profile/authenticity/selective-disclosure>
+        <https://answerableagents.org/ns/profile/authenticity/zk-query-proof>
+    ).
+
+table:profiles-16 a ans:SpecTable; rdfs:label "Profiles of 16-trust-framework";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/trust/register-chain>
+        <https://answerableagents.org/ns/profile/trust/pinned-list>
+        <https://answerableagents.org/ns/profile/trust/federation>
+        <https://answerableagents.org/ns/profile/trust/trusted-index>
+        <https://answerableagents.org/ns/profile/trust/reputation>
+    ).
+
+table:profiles-16b a ans:SpecTable; rdfs:label "Profiles of 16b-reliance";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/reliance/precedence-rules>
+        <https://answerableagents.org/ns/profile/reliance/stated-confidence>
+        <https://answerableagents.org/ns/profile/reliance/corroboration>
+        <https://answerableagents.org/ns/profile/reliance/quality-certificate>
+    ).
+
+table:profiles-17 a ans:SpecTable; rdfs:label "Profiles of 17-usage-control";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/usage-control/odrl-rules>
+        <https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten>
+        <https://answerableagents.org/ns/profile/usage-control/human-approval>
+        <https://answerableagents.org/ns/profile/usage-control/solid-access-control>
+    ).
+
+table:profiles-19 a ans:SpecTable; rdfs:label "Profiles of 19-accountability";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/accountability/local-ledger>
+        <https://answerableagents.org/ns/profile/accountability/pod-mirror>
+        <https://answerableagents.org/ns/profile/accountability/regulator-claim>
+        <https://answerableagents.org/ns/profile/accountability/vendor-fault>
+        <https://answerableagents.org/ns/profile/accountability/reputation-post>
+    ).

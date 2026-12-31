@@ -84,6 +84,7 @@ import { required } from "./helpers/runtime-controls.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const end = "2026-11-13T10:00:00.000Z";
+const later = (instant: string) => new Date(Date.parse(instant) + 3600_000).toISOString();
 const person = "https://reviewer.example/profile#me";
 const reviewerActor = "urn:reviewer:agent";
 const org = "urn:publisher";
@@ -444,12 +445,13 @@ async function fixture({
     on = runtime,
     params = adapterInput ?? parameters,
     about = conversation,
+    key = `${task}:effect`,
   ) =>
     on.runTask({
       taskId: task,
       kind: "publish-note",
       plan: {
-        key: `${task}:effect`,
+        key,
         adapter,
         activityType: "urn:activity:publish-note",
         intent: {
@@ -602,8 +604,13 @@ async function fixture({
     ledger,
     pending,
     reviewer,
-    openReviewer: async (saved = { store: new MemoryStateStore(), ledger: new MemoryLedger() }) =>
-      (await cast.runtime("reviewer", [], [], [configuration], saved)).runtime,
+    openReviewer: async (
+      saved = { store: new MemoryStateStore(), ledger: new MemoryLedger() },
+      keys = cast.trust.get("reviewer")?.keys ?? [],
+    ) => {
+      cast.trust.set("reviewer", { ...required(cast.trust.get("reviewer")), keys });
+      return (await cast.runtime("reviewer", [], [], [configuration], saved)).runtime;
+    },
     other,
     roleKey,
     profiles,
@@ -921,6 +928,8 @@ it.each([
     const state = store.load();
     const { jws } = await compactForm(f, messageId);
     state.recordMessages[messageId] = { ...required(state.recordMessages[messageId]), jws };
+    const { documentDigest: _document, ...seen } = required(state.seen[messageId]);
+    state.seen[messageId] = seen;
     store.save(state);
   }
   const later = await f.openReviewer(saved);
@@ -928,6 +937,65 @@ it.each([
   const answer = await later.approveNamedApproval(messageId);
   if (compact) expect(answer).toBeUndefined();
   else expect(answer).toBeDefined();
+});
+
+it.each([
+  ["before the answer", CONFIG_AUTHENTICITY_DI, false],
+  ["after the answer", CONFIG_AUTHENTICITY_DI, true],
+  ["before the answer", CONFIG_ED25519, false],
+  ["after the answer", CONFIG_ED25519, true],
+])("keeps a question whose sender has no local key after a restart %s (%s)", async (_, configuration, answered) => {
+  const f = await fixture({ configuration });
+  const saved = { store: new MemoryStateStore(), ledger: new MemoryLedger() };
+  const reviewer = await f.openReviewer(saved);
+  const { messageId } = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+  const { wire } = required(f.store.load().outbox[messageId]);
+  await reviewer.receive(wire);
+  const first = answered ? await reviewer.approveNamedApproval(messageId) : undefined;
+  const later = await f.openReviewer(saved, []);
+  expect(later.pendingIncomingNamedApprovals()).toHaveLength(answered ? 0 : 1);
+  const answer = required(await later.approveNamedApproval(messageId));
+  if (answered) expect(answer).toBe(first);
+  expect(await later.approveNamedApproval(messageId)).toBe(answer);
+});
+
+it("looks up an interrupted compact request and then sends it in the required form", async () => {
+  const f = await fixture({ configuration: CONFIG_AUTHENTICITY_DI });
+  const [first] = await f.runtime.pendingNamedApprovalRequests();
+  const { messageId } = required(first);
+  const wire = await compactForm(f, messageId);
+  const state = f.store.load();
+  state.outbox[messageId] = { ...required(state.outbox[messageId]), wire };
+  f.store.save(state);
+  const request = { ...required(first), wireDigest: wireDigest(wire) };
+  expect(await (await f.open()).checkTransmission(request)).toMatchObject({
+    status: "refused",
+    reason: "configuration-mismatch",
+  });
+  state.transmissions[messageId] = {
+    messageId,
+    binding: "named-approval",
+    externalId: messageId,
+    wireDigest: request.wireDigest,
+    status: "attempting",
+    attempts: 1,
+    createdAt: at,
+    updatedAt: at,
+  };
+  f.store.save(state);
+  const runtime = await f.open();
+  const io = {
+    send: vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "unused" })),
+    lookup: vi.fn(async () => ({ outcome: "absent" as const })),
+    finalAbsence: true as const,
+    idempotentResend: true as const,
+  };
+  expect(await runtime.transmit(request, io)).toMatchObject({ status: "refused" });
+  expect(io.lookup).toHaveBeenCalledOnce();
+  expect(io.send).not.toHaveBeenCalled();
+  const next = required((await runtime.pendingNamedApprovalRequests())[0]);
+  expect(next.messageId).not.toBe(messageId);
+  expect((await sendRequest(runtime, next)).result.status).toBe("sent");
 });
 
 it("refuses only the request that is larger than the document limit", async () => {
@@ -3485,6 +3553,31 @@ it.each([
   }
 });
 
+it("sends its approval request whatever the agent's own words say about the count", async () => {
+  const f = await fixture({ webId: true });
+  try {
+    const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+    const { outbox } = f.runtime["state"];
+    expect(outbox[request.messageId]?.conveyance).toMatchObject({
+      bodyClaims: [],
+      task: outbox[request.messageId]?.conversation,
+    });
+    Object.assign(f.runtime["options"].gates as object, {
+      vocabulary: { "input.count": { type: "number", claimType: "fictional" } },
+    });
+    expect(
+      await f.runtime.transmit(request, {
+        send: async (_, lastCheck) => {
+          lastCheck();
+          return { outcome: "accepted", providerRef: "named-request" };
+        },
+      }),
+    ).toMatchObject({ status: "sent" });
+  } finally {
+    f.runtime.close();
+  }
+});
+
 it.each([
   true,
   false,
@@ -3530,4 +3623,37 @@ it("keeps the issuer's elapsed duty in the signed statement and rejects an added
       }),
     ).toMatchObject({ outcome: "stop", reason: "terms-not-acceptable" });
   }
+});
+
+it("asks no named approver about a question that has ended (sst-ans.417)", async () => {
+  const f = await fixture({ recordPolicy: { period: "P30D" } });
+  f.advance("2026-12-13T08:59:59.000Z");
+  const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+  f.advance("2026-12-13T09:00:00.000Z");
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  const send = vi.fn();
+  expect(await f.runtime.transmit(request, { send })).toMatchObject({ status: "refused" });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  undefined,
+  { period: "P30D" },
+])("takes a fresh answer after one that had expired (policy %s)", async (recordPolicy) => {
+  const f = await fixture({ recordPolicy });
+  const answer = await f.sign({ id: "urn:approval:slow" });
+  f.advance(end);
+  expect(await f.runtime.submitOrganisationApproval(answer)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(f.ledger.entries().map(({ record }) => record.type)).not.toContain("approval-refused");
+  expect(f.released()).toBe(0);
+  const fresh = await f.submit({
+    id: "urn:approval:fresh",
+    issuedAt: end,
+    validUntil: "2026-11-13T11:00:00.000Z",
+  });
+  expect(fresh.disposition).toBe("accepted");
 });
