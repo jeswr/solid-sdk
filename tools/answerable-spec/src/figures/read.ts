@@ -10,6 +10,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, type Store } from "n3";
+import { domainKinds, isDomainKind } from "../flows/message-kinds.ts";
 import { ANS, RDF, RDFS } from "../names.ts";
 
 const property = (name: string) => (name.includes(":") ? name : ANS + name);
@@ -125,6 +126,12 @@ export interface Step extends Named {
   readonly to?: string;
   readonly kind?: string;
   readonly inReplyTo?: string;
+  readonly namesAgreementFrom?: string;
+  /** A deliberate absence of an intended recipient (CORE-M-2). */
+  readonly unrestricted?: boolean;
+  /** Unsigned outer part, kept separate from the signed rows. */
+  readonly carriage?: readonly string[];
+  readonly namesPrincipalOrOperator?: boolean;
   readonly names?: string;
   readonly signingKey?: string;
   readonly parts: readonly Part[];
@@ -151,6 +158,7 @@ export interface Flow extends Named {
   readonly invented?: string;
   /** Profiles that this flow uses together, where no published configuration does. */
   readonly profiles: readonly string[];
+  readonly domainKinds: ReadonlySet<string>;
   /** Accepted rules of a later version, which this flow follows in place of the registered ones. */
   readonly laterRules: readonly string[];
   readonly entities: readonly Entity[];
@@ -168,6 +176,8 @@ export interface Rules {
     string,
     {
       readonly required: readonly string[];
+      readonly unlessPublic: readonly string[];
+      readonly domain: boolean;
       readonly allowed: readonly string[];
       readonly clauses: readonly string[];
     }
@@ -262,6 +272,10 @@ function readStep(step: Thing): Step {
     ...optional("to", to ? step.id(to) : undefined),
     ...optional("kind", step.id("kind")),
     ...optional("inReplyTo", step.id("inReplyTo")),
+    ...optional("namesAgreementFrom", step.id("namesAgreementFrom")),
+    unrestricted: step.text("unrestrictedAudience") === "true",
+    carriage: step.ids("carriage"),
+    namesPrincipalOrOperator: !!(step.id("principal") || step.id("operator")),
     ...optional("names", step.id("names")),
     ...optional("signingKey", step.id("signingKey")),
     forActions: step.things("forAction").map((action) => ({
@@ -272,7 +286,7 @@ function readStep(step: Thing): Step {
     ...optional("closes", question?.value),
     ...optional("completes", step.id("completes")),
     parts: step.things("part").map((part) => ({
-      part: part.id("messagePart") ?? "",
+      part: part.ids("messagePart").length === 1 ? (part.id("messagePart") ?? "") : "",
       carries: part.ids("carries"),
       drawnFrom: part.ids("drawnFrom"),
     })),
@@ -335,6 +349,7 @@ export function readFlows(data: Store): Map<string, Flow> {
       ...optional("invented", flow.text("invented")),
       laterRules: flow.ids("followsLaterRule"),
       profiles: flow.ids("assumesProfile"),
+      domainKinds: domainKinds(data, flow.value),
       entities: entities.map((entity) => ({
         id: entity.value,
         label: entity.label,
@@ -378,12 +393,15 @@ export function readRules(data: Store): Rules {
     kinds: new Map(
       [...kinds].map((id) => {
         const kind = thing(id);
-        const required = [...kind.ids("requiresPart"), ...kind.ids("requiresPartUnlessPublic")];
+        const required = kind.ids("requiresPart");
+        const unlessPublic = kind.ids("requiresPartUnlessPublic");
         return [
           id,
           {
             required,
-            allowed: [...required, ...kind.ids("optionalPart")],
+            unlessPublic,
+            domain: isDomainKind(data, id),
+            allowed: [...required, ...unlessPublic, ...kind.ids("optionalPart")],
             clauses: kind.ids("statedBy").map(localName),
           },
         ];

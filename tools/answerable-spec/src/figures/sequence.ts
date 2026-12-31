@@ -28,17 +28,30 @@ export function layoutSequence(
   figure: Figure,
   flow: Flow,
   _rules: Rules,
-  look: ReadonlyMap<string, Look>,
+  actors: ReadonlyMap<string, Look>,
   faults: Fault[],
 ) {
+  // These columns indicate the form of the message. Neither names an actor of the flow.
+  const request = Symbol();
+  const anyone = Symbol();
+  const look = new Map<string | symbol, Look>(actors);
+  look.set(request, { label: "Unsigned public request", icon: "globe", color: "grey" });
+  look.set(anyone, { label: "Anyone", icon: "globe", color: "grey" });
+  const start = (step: Step) => step.from ?? (step.type === "Message" ? request : undefined);
+  const end = (step: Step) => step.to ?? (step.unrestricted ? anyone : undefined);
   // The figure's own order counts. Without one, entities stand in the order in which they act.
   const chosen = figure.depictions.filter((one) => look.has(one.of));
   const acting = flow.steps
-    .flatMap((step) => [step.from, step.to])
+    .flatMap((step) => [start(step), end(step)])
     .filter((id) => id !== undefined);
-  const columns = [...new Set([...chosen.map((one) => one.of), ...(chosen.length ? [] : acting)])];
+  const columns = [
+    ...new Set([
+      ...chosen.map((one) => one.of),
+      ...acting.filter((id) => !chosen.length || typeof id === "symbol"),
+    ]),
+  ];
   for (const id of new Set(acting))
-    if (!columns.includes(id))
+    if (typeof id === "string" && !columns.includes(id))
       faults.push({
         what: `it leaves out ${look.get(id)?.label ?? localName(id)}, who takes part in a step`,
         clauses: ["CORE-M-10"],
@@ -80,7 +93,7 @@ export function layoutSequence(
   const names = columns.map((id) => wrap(look.get(id)?.label ?? "", NAME_WIDTH, NAME));
   const halves = names.map((lines) => Math.max(...lines.map((line) => textWidth(line, NAME))) / 2);
   const needs = flow.steps.map((step) => ({
-    ends: [step.from, step.to].map((id) => columns.indexOf(id ?? "")),
+    ends: [start(step), end(step)].map((id) => columns.indexOf(id ?? "")),
     width: Math.max(rowWidth(chipsOf(step)) + 18, SHORTEST_LABEL),
   }));
   const places = placeColumns(halves, needs);
@@ -102,8 +115,8 @@ export function layoutSequence(
   const strips: Rect[] = [];
   const said: string[] = [];
   for (const [index, step] of flow.steps.entries()) {
-    const from = x.get(step.from ?? "");
-    const to = x.get(step.to ?? "") ?? from;
+    const from = x.get(start(step) ?? "");
+    const to = x.get(end(step) ?? "") ?? from;
     if (from === undefined || to === undefined) continue;
     const color = look.get(step.from ?? "")?.color ?? "grey";
     const kind = step.type === "Message" ? localName(step.kind ?? "") : "";
@@ -112,7 +125,7 @@ export function layoutSequence(
     const self = from === to;
     const room = self ? 2 * Math.min(from, CANVAS_WIDTH - from) - 60 : Math.abs(to - from) - 46;
     const words = notes.get(step.id)?.label ?? step.label;
-    const lead = kind ? `${kind}: ` : "";
+    const lead = kind ? `${kind}${self ? " to self" : ""}: ` : "";
     const lines = wrap(`${lead}${words}`, Math.max(room, 150), { size: LABEL });
     const center = self ? from : (from + to) / 2;
     const left = Math.min(from, to);
@@ -178,10 +191,11 @@ export function layoutSequence(
       }
       y += 20;
     }
-    const who = look.get(step.from ?? "")?.label;
+    const who = look.get(start(step) ?? "")?.label;
     const other = look.get(step.to ?? "")?.label;
+    const audience = step.unrestricted ? "for anyone" : self ? "to itself" : `to ${other}`;
     const verb = {
-      Message: `sends ${kind} to`,
+      Message: step.from ? `sends ${kind} ${audience}` : `(${kind}) ${audience}`,
       ApprovalRequest: "asks",
       Approval: step.approved ? "approves for" : "says no to",
       ApprovalCancellation: "ends the question to",
@@ -189,7 +203,7 @@ export function layoutSequence(
       Action: "acts",
     }[step.type ?? "Action"];
     said.push(
-      `${number}. ${who} ${verb}${self ? "" : ` ${other}`}: ${words}${chips.length ? ` (with ${chips.map((chip) => `${chip.label}, signed by ${chip.signer}`).join("; ")})` : ""}`.replace(
+      `${number}. ${who} ${verb}${self || step.type === "Message" ? "" : ` ${other}`}: ${words}${chips.length ? ` (with ${chips.map((chip) => `${chip.label}, signed by ${chip.signer}`).join("; ")})` : ""}`.replace(
         /\.(?=$| \()/,
         "",
       ),

@@ -9,7 +9,7 @@
 
 **Configuration.** None that is published. The flow uses these profiles together, which is proposed: <https://answerableagents.org/ns/profile/authenticity/selective-disclosure>, <https://answerableagents.org/ns/profile/authority/mandate-credential>.
 
-Checked: the sender signs, and a figure of a message shows each part that it has (CORE-M-1); each document has its own signer, and the figure shows them (CORE-M-6); a mandate comes from the principal that its agent acts for, and another issuer needs a profile that allows one (AU-2); a register qualifies or cites something that is in the flow (TF-4). Not checked: that the proof covers each part (CORE-M-1); whether a statement is true or allowed to be passed on (CORE-M-6); that the issuer was instructed (AU-2); which statements it answers for, and its signed answer (TF-4); AU-1, CORE-M-5, TF-5 as a whole. [All checks](checks.md).
+Checked: the key of a signed message belongs to its sender, and a figure shows each part present (CORE-M-1); each document has its own signer, and the figure shows them (CORE-M-6); a mandate comes from the principal that its agent acts for, and another issuer needs a profile that allows one (AU-2); a register qualifies or cites something that is in the flow (TF-4). Not checked: that the proof covers each part (CORE-M-1); whether a statement is true or allowed to be passed on (CORE-M-6); that the issuer was instructed (AU-2); which statements it answers for, and its signed answer (TF-4); AU-1, CORE-M-5, TF-5 as a whole. [All checks](checks.md).
 
 ## The figure in words
 

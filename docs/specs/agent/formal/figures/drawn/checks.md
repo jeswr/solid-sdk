@@ -2,7 +2,8 @@
 # What the tool checks of a flow
 
 The tool also checks the parts of each kind of message, where each type of document can travel, and
-that the steps can happen in their order for both sides. That order comes from the model of the
+the order of steps that have transitions for both sides. A domain kind without a transition
+keeps the current phase and its order is unchecked. The transitions come from the model of the
 conversation in `formal/flows/`, which is a draft and not yet checked against the specification.
 A flow holds no message, so nothing here replaces the checks of an agent.
 
@@ -11,17 +12,19 @@ A flow holds no message, so nothing here replaces the checks of an agent.
 | CORE-D-2 | each signing key belongs to whoever signs | that a signature is valid |
 | CORE-E-7 | an approval of the actions that were asked about, from the approver who was asked, before them; that it covers one action, or an acceptance with its delivery; that each of these messages relies on it | the digests, the expiry, that it is used once, and that the mandate lets this approver approve |
 | CORE-E-14 | each answer of an approver, and each end of a question, has the question before it | how long a question stays open |
-| CORE-M-1 | the sender signs, and a figure of a message shows each part that it has | that the proof covers each part |
-| CORE-M-2 | the sender and the recipient | identifiers of messages, and times |
-| CORE-M-4 | a figure shows no part that the message lacks | whether a part that is absent was needed |
+| CORE-M-1 | the key of a signed message belongs to its sender, and a figure shows each part present | that the proof covers each part |
+| CORE-M-2 | the sender and the intended recipient or unrestricted audience | identifiers of messages, and times |
+| CORE-M-4 | the signed parts occur once each and a figure shows no part that the message lacks | whether a part that is absent was needed |
 | CORE-M-6 | each document has its own signer, and the figure shows them | whether a statement is true or allowed to be passed on |
 | CORE-M-7 | the kind of each message is known | that the digest of the terms is right |
 | CORE-M-10 | each agent acts for someone in the flow, and a sequence shows everyone who acts | what the header and a copy for people say |
 | CORE-M-11 | a message answers one that was sent before it | whether the request is still open |
 | CORE-M-12 | a message names one that was sent before it | that both are in the same conversation |
+| CORE-M-13 | a public request names no sender, principal or operator and has no authority or evidence part | whether it asks only for what is public |
 | ID-1 | a printed identifier is one that the flow gives | whether the configuration accepts its form |
 | AU-2 | a mandate comes from the principal that its agent acts for, and another issuer needs a profile that allows one | that the issuer was instructed |
-| AU-3 | a mandate names one agent, and its key where the published rule holds | the actions, the limits, the dates and the status of the mandate |
+| AU-3 | a mandate names one agent by key under version 0.1 or by identifier under version 0.2 | the actions, the limits, the dates and the status of the mandate |
 | TF-4 | a register qualifies or cites something that is in the flow | which statements it answers for, and its signed answer |
 | CM-2 | the sender of an offer signed it | the terms in full, the offeree and the deadline |
 | CM-4 | the acceptance carries a mandate, and the approval where one was asked for | that the terms are the ones offered |
+| BL-14 | an unsigned request uses describe or invoke under public-read/0.1 or its mortgage variant | how the service checks a request |

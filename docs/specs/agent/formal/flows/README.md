@@ -14,6 +14,31 @@ requirement, and the text counts where they differ from it.
 A conversation is described from one side. Both agents keep their own state, so each message is
 one transition for the sender and one for the recipient.
 
+## How a figure describes a message
+
+For an unsigned public request, leave out the sender, signing key, principal, operator,
+authority and evidence. Under BL-14 this is available for `describe` and `invoke` with
+`public-read/0.1` and its mortgage variant. A message for anyone has
+`ans:unrestrictedAudience` set to true and no recipient. A directed message may go to
+its own sender. Each side of that exchange has its own conversation state.
+
+Each `ans:part` row identifies one signed part. To show how the message travels, use
+`ans:carriage` with the value `part:carriage` alongside those rows. A figure may omit
+unneeded provenance and, for an invocation or delivery with no statements, terms.
+The comparisons with recordings still use the actual parts of the recorded messages.
+
+A domain profile can link to a kind with `ans:addsKind`. Describe the kind with
+`ans:requiresPart` and `ans:optionalPart`. A flow uses the profiles its configuration
+selects or, for a proposed combination without a configuration, its `ans:assumesProfile`
+links. The tool checks the parts of a domain message. It follows its order only where
+the conversation graph has transitions for the kind.
+
+Use `ans:reliesOn` for a document used to authorize the action and `ans:carries` for a
+document that travels in a message. Both can apply. Under CM-4 an acceptance carries its
+own mandate and the approval it needed. Name the mandate it relies on explicitly if the
+message also shows an earlier one. A published mandate can identify its agent solely
+through `ans:namesKey`. The graph represents the thumbprint by a reference to the key.
+
 ## What the conversation covers
 
 An event in `conversation.ttl` is a message that a gate has already released or admitted. The file

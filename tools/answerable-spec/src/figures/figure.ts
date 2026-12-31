@@ -124,6 +124,9 @@ function messageScene(
     faults.push({ what: "the message that it draws is not a message of its flow", clauses: [] });
     return undefined;
   }
+  const unsigned = !step.from && !step.signingKey;
+  const self = step.from && step.from === step.to;
+  const audience = step.unrestricted ? " for anyone" : self ? " to self" : "";
   const shown = new Map(figure.depictions.map((one) => [one.of, one]));
   if (!shown.has(step.id)) {
     faults.push({ what: "it does not place the message that it draws", clauses: [] });
@@ -234,7 +237,7 @@ function messageScene(
           what: `it shows a part "${part.label}" that the message lacks`,
           clauses: ["CORE-M-4"],
         });
-    const sender = look.get(standsFor(step?.from ?? "") ?? "");
+    const sender = look.get(step?.from ?? "");
     return {
       type: "message",
       id: one.of,
@@ -245,12 +248,16 @@ function messageScene(
       width: one.width ?? 218,
       rows: order.map(([id, part]) => ({
         id: rowId(one.of, id),
-        name: part.label.replace(" and proof", "").replace(" and quality", ""),
+        name:
+          localName(id) === "header" ? `Header${audience}` : part.label.replace(" and quality", ""),
         text: one.parts.get(id) ?? "",
       })),
       signature: {
         id: signatureId(one.of),
-        text: `Signed by ${(sender?.label ?? "nobody").replace(/^The /, "the ")}`,
+        icon: unsigned ? "globe" : "pen-line",
+        text: unsigned
+          ? "Unsigned public request"
+          : `Signed by ${(sender?.label ?? "nobody").replace(/^The /, "the ")}`,
       },
     };
   }
@@ -265,6 +272,9 @@ function messageScene(
   const words = names(flow, rules);
   const arrows: SceneArrow[] = [];
   const said: string[] = [];
+  if (unsigned) said.push(`This is an unsigned public request${audience}`);
+  else if (step.unrestricted) said.push("This message is for anyone");
+  else if (self) said.push("The sender addresses this message to itself");
   const omitted: string[] = [];
   const usedWordings = new Set<unknown>();
   const usedOmissions = new Set<unknown>();
