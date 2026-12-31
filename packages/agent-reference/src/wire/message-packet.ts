@@ -249,6 +249,12 @@ export function messageProofOptions(wireId: string, local?: LocalConfigurations)
   return { suite, local, jwsVersion: messageJwsVersion(wireId, local) };
 }
 
+/** Whether a message under this configuration can be a compact JWS (CORE-L-17). */
+export function sealsAsCompactJws(wireId: string, local?: LocalConfigurations): boolean {
+  const { suite, jwsVersion } = messageProofOptions(wireId, local);
+  return suite === "jws" && jwsVersion === "0.1";
+}
+
 export function usesVersionedJws(local?: LocalConfigurations): boolean {
   return (
     !!local &&

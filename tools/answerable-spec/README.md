@@ -31,8 +31,9 @@ A part writes nothing itself. Put its code in a folder of its own (`src/<area>/`
 file in `src/parts/` short.
 
 A block stands between two marker comments, each on its own line. [`src/blocks.ts`](src/blocks.ts)
-has their exact form. Add the markers around today's text by hand. The first generation has to
-give that text byte for byte.
+has their exact form. Inside a list item, indent both markers and the text by the same amount, so
+that the block doesn't end the item. Add the markers around today's text by hand. The first
+generation has to give that text byte for byte.
 
 ```md
 <!-- generated:threats-b1 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
@@ -84,12 +85,22 @@ The part [`flows`](src/parts/flows.ts) compares what a recording says with the m
 conversation. A match is no proof that the run followed the specification, and "not checked" means
 just that. See [`formal/flows`](../../docs/specs/agent/formal/flows/README.md).
 
-## The overview tables
+## The tables of documents 00, 01 and 06
 
-[`formal/overview/checks-and-layers.ttl`](../../docs/specs/agent/formal/overview/checks-and-layers.ttl)
-says which layers each check draws on. The part [`foundation`](src/parts/foundation.ts) compares that
-with the table of checks in document 00, and the layers and kinds of message of document 01
-with the published vocabularies. It writes nothing.
+The part [`foundation`](src/parts/foundation.ts) writes six tables: the checks and their layers in
+document 00, the layers and the kinds of message in document 01, and the inbound checks, the outbound
+checks and the outcomes in document 06. Their content comes from the published vocabularies and from
+`formal/answerable-decision-semantics.ttl`. [`formal/overview/`](../../docs/specs/agent/formal/overview/)
+adds what only a table says: the order of its rows, the layers that a check draws on, and a few words
+about an outcome.
+
+## The profile tables
+
+[`formal/profiles/tables.ttl`](../../docs/specs/agent/formal/profiles/tables.ttl) says what each profile
+builds on and how mature that is. The rest of a row comes from the published profile vocabulary. The
+part [`profiles`](src/parts/profiles.ts) writes the table of each document that has an
+`ans:SpecTable` there, and compares the rows of the other documents with the RDF. The tables of
+document 18 are only compared, because an open change edits that document.
 
 ## The proofs
 

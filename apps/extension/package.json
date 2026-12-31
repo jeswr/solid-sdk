@@ -15,13 +15,15 @@
     "test:watch": "vitest",
     "generate:client-id": "node scripts/render-client-id.ts",
     "build": "pnpm run generate:client-id && webpack --config webpack.config.cjs",
+    "build:agent": "pnpm run generate:client-id && webpack --config webpack.config.cjs --env agent",
     "build:dev": "pnpm run generate:client-id && webpack --config webpack.config.cjs --mode development --watch",
     "gate": "pnpm run lint && pnpm run typecheck && pnpm test && pnpm run build",
     "test:e2e": "pnpm run build && playwright test --config e2e/playwright.config.ts",
     "package:store": "pnpm run build && node scripts/package-store.ts",
-    "clean": "rm -rf dist store"
+    "clean": "rm -rf dist dist-agent store"
   },
   "dependencies": {
+    "@jeswr/agent-vault": "workspace:*",
     "@jeswr/fetch-rdf": "workspace:*",
     "@jeswr/guarded-fetch": "workspace:*",
     "@jeswr/pod-access": "workspace:*",

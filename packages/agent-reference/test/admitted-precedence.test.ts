@@ -17,6 +17,7 @@ import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
 import { CONFIG_ED25519, CONFIG_EMAIL, CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { OperationHandler } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { reissue } from "../src/setup.js";
 import { FileLedger } from "../src/store/ledger.js";
@@ -379,6 +380,9 @@ async function fixture(describeFor?: OperationHandler["describeFor"], reviewChal
       return runtime.submitApproval(await f.cast.approval(principal.name, digest, conversation));
     },
     conversation: (id: string) => runtime.conversation(id),
+    runtime: () => runtime,
+    ledger: () => ledger,
+    now: f.now,
     advance: f.advance,
     emailDecision: () => f.trace.events().findLast((event) => event.kind === "decision"),
     recall(includeSuperseded = false) {
@@ -725,6 +729,62 @@ it.each([
     await f.sendDelivery(conversation, agreement, [statement(stronger, 12, "updated")]),
   ).toMatchObject({ admitted: true });
   expect(f.conversation(conversation)?.requests?.[agreement]?.delivered).toBe(true);
+});
+
+it.each(
+  ["the exchange has closed", "the delivery has arrived", "the window has ended"].flatMap(
+    (when) => [
+      [when, "live"],
+      [when, "restarted"],
+    ],
+  ),
+)("keeps back the challenge to a delivery once %s (%s)", async (when, mode) => {
+  const f = await fixture(undefined, true);
+  const { conversation, agreement } = await f.openAgreement();
+  const held = await f.sendDelivery(conversation, agreement, conflicts);
+  const approval = required(held.pendingApproval);
+  const out = required((await f.approve(approval.actionDigest, conversation)).outbound[0]);
+  const { message, wire } = out;
+  if (message.kind !== "challenge") throw new Error("Expected challenge");
+  if (mode === "restarted") await f.restart();
+  expect(f.runtime().mayRepeatReply(out.id)).toBe(true);
+  const request = () => required(f.conversation(conversation)?.requests?.[agreement]);
+  if (when === "the exchange has closed") {
+    f.runtime()["closeLocally"](conversation, "refused", "closed for the test");
+    expect(request().replacementChallenge).toBe(out.id);
+  } else if (when === "the delivery has arrived") {
+    expect(
+      await f.sendDelivery(conversation, agreement, [statement(stronger, 12, "updated")]),
+    ).toMatchObject({ admitted: true });
+    expect(request().replacementChallenge).toBeUndefined();
+  } else f.advance(Date.parse(message.body.needs.expiresAt) - f.now().getTime());
+  expect(f.now().getTime()).toBeLessThan(Date.parse(message.expiresAt));
+  if (mode === "restarted") {
+    f.runtime()["persist"]();
+    await f.restart();
+  }
+  const reason = when === "the window has ended" ? "expired" : "protocol-violation";
+  const start = f.ledger().entries().length;
+  const send = vi.fn();
+  expect(f.runtime().mayRepeatReply(out.id)).toBe(false);
+  expect(
+    await f
+      .runtime()
+      .transmit(
+        { messageId: out.id, binding: "test", externalId: "test", wireDigest: wireDigest(wire) },
+        { send },
+      ),
+  ).toMatchObject({ status: "refused", reason });
+  expect(send).not.toHaveBeenCalled();
+  const rows = f
+    .ledger()
+    .entries()
+    .slice(start)
+    .map(({ record }) => record);
+  expect(rows.filter(({ type }) => type === "gate-decision")).toMatchObject([
+    { outcome: "stop", reason },
+  ]);
+  expect(rows.filter(({ type }) => type === "transmission-refused")).toHaveLength(1);
 });
 
 it.each([
