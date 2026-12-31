@@ -356,10 +356,12 @@ class EnvelopeCarrier implements AgentExecutor {
       // The peer sends its work once it knows that this side has admitted the receipt, so the
       // repeat of an admitted one says that it was accepted. A plain `duplicate` leaves it open.
       const admitted = step?.disposition === "duplicate" && step.repeatsAdmittedAnswer;
+      // The owner's own reason can say what a mandate allows, so it stays here.
+      const reason = step?.peerReason ?? step?.reason;
       return reply({
         disposition: admitted ? "accepted" : (step?.disposition ?? "rejected"),
-        ...(step?.reason
-          ? { reason: step.reason }
+        ...(reason
+          ? { reason }
           : report.input?.bindingOutcome && report.input.bindingOutcome !== "ok"
             ? { reason: report.input.bindingOutcome }
             : {}),
