@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 /**
  * The shared federated **Contacts** model — typed read/write accessors over the
  * SolidOS `vcard:AddressBook` family (an address book, its people/groups index
@@ -114,6 +115,8 @@ import {
   VCARD_WORK,
   xsd,
 } from "./vocab.js";
+
+export { currentProfileJobs } from "./contact-profile.js";
 
 /**
  * Resolve a possibly-relative reference (e.g. `"people.ttl"`) against a base
