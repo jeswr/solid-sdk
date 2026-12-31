@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 "use client";
 
 /**
@@ -14,7 +15,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Loader2, Save, Trash2 } from "lucide-react";
-import { WorkflowError, issuesStore, isWebId, type Issue, type IssuePriority, type IssueState } from "@/lib/issues";
+import { WorkflowError, issuesStore, isWebId, type Issue, type IssuePriority, type IssueState, type IssueTrackerChoice } from "@/lib/issues";
 import { useStore, useItem } from "@/components/use-productivity";
 import { PeoplePicker } from "@/components/people-picker";
 import { useSession } from "@/components/session-provider";
@@ -53,7 +54,7 @@ function IssueEditor({ url }: { url?: string }) {
   const isNew = !url;
 
   const router = useRouter();
-  const store = useStore<Issue>(issuesStore);
+  const store = useStore<Issue>(issuesStore) as ReturnType<typeof issuesStore> | undefined;
   const { issueAssignments } = useSession();
   const { data: item, loading, error } = useItem(store, url);
 
@@ -66,12 +67,25 @@ function IssueEditor({ url }: { url?: string }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [state, setState] = useState<IssueState>("open");
+  const [boards, setBoards] = useState<IssueTrackerChoice[]>([]);
+  const [tracker, setTracker] = useState("");
   const [priority, setPriority] = useState<IssuePriority | "">("");
   const [assignee, setAssignee] = useState("");
   const [mentions, setMentions] = useState<string[]>([]);
   const [etag, setEtag] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    if (!isNew || !store?.trackerChoices) return;
+    let active = true;
+    void store.trackerChoices().then(choices => {
+      if (active) setBoards(choices);
+    }).catch(() => {
+      if (active) setBoards([]);
+    });
+    return () => { active = false; };
+  }, [isNew, store]);
 
   useEffect(() => {
     if (item) {
@@ -108,6 +122,7 @@ function IssueEditor({ url }: { url?: string }) {
         title: titleChanged ? title.trim() : title,
         description: description === item?.data.description ? description : description.trim() || undefined,
         state,
+        ...(tracker ? { tracker } : {}),
         created: item?.data.created, // preserve original open date on edit
         assignee: assigneeChanged ? assignee.trim() || undefined : item?.data.assignee,
         creator: item?.data.creator,
@@ -180,6 +195,29 @@ function IssueEditor({ url }: { url?: string }) {
         </div>
       ) : (
         <form onSubmit={onSave} className="flex max-w-xl flex-col gap-5">
+          {isNew && boards.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="issue-tracker">Tracker</Label>
+              <select
+                id="issue-tracker"
+                value={tracker}
+                onChange={e => {
+                  const id = e.target.value;
+                  setTracker(id);
+                  setState(boards.find(board => board.id === id)?.initial ?? "open");
+                }}
+                className="h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm"
+              >
+                <option value="">My issues</option>
+                {boards.map(board => <option key={board.id} value={board.id}>{board.title}</option>)}
+              </select>
+              {tracker && (
+                <p className="text-sm text-muted-foreground">
+                  People with access to this tracker can read this issue.
+                </p>
+              )}
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="issue-title">Title</Label>
             <Input
@@ -198,10 +236,11 @@ function IssueEditor({ url }: { url?: string }) {
               <select
                 id="issue-state"
                 value={state}
+                disabled={Boolean(tracker)}
                 onChange={(e) => setState(e.target.value as IssueState)}
                 className="h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
-                {STATES.map((s) => (
+                {STATES.filter(s => !item?.data.allowedStates || item.data.allowedStates.includes(s.value)).map((s) => (
                   <option key={s.value} value={s.value}>
                     {s.label}
                   </option>
@@ -266,7 +305,7 @@ function IssueEditor({ url }: { url?: string }) {
             <Button type="button" variant="ghost" asChild>
               <Link href="/issues">Cancel</Link>
             </Button>
-            {!isNew && (
+            {!isNew && !url?.includes("#") && (
               <Button
                 type="button"
                 variant="destructive"

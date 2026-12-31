@@ -480,6 +480,12 @@ interface IssuesStoreOptions {
   fetchImpl?: typeof fetch;
 }
 
+export interface IssueTrackerChoice {
+  id: string;
+  title: string;
+  initial: IssueState;
+}
+
 /** Issue-specific authorship rules over the shared conditional CRUD. */
 class IssuesStore extends ProductivityStore<Issue> {
   constructor(private readonly opts: IssuesStoreOptions) {
@@ -488,6 +494,17 @@ class IssuesStore extends ProductivityStore<Issue> {
 
   override async ensureRegistered(): Promise<void> {
     await registerPrivateIssues(this.opts, { forClass: ISSUE_CLASS, container: this.container });
+  }
+
+  async trackerChoices(): Promise<IssueTrackerChoice[]> {
+    return (await registeredTrackers(this.opts)).map((tracker) => {
+      const first = tracker.workflow.statuses.find(status => status.iri === tracker.initialState);
+      return {
+        id: tracker.id,
+        title: tracker.title || new URL(".", tracker.id).pathname.split("/").at(-2) || tracker.id,
+        initial: first?.terminal ? "closed" : first?.slug === "in-progress" ? "in-progress" : "open",
+      };
+    });
   }
 
   override async list(): Promise<StoredItem<Issue>[]> {
@@ -552,7 +569,7 @@ class IssuesStore extends ProductivityStore<Issue> {
     const added = Task.buildIssue(url, tracker, {
       title: data.title,
       description: data.description,
-      state: "open",
+      state: data.state === "closed" ? "closed" : "open",
       creator: this.opts.webId,
       assignee: isWebId(data.assignee) ? data.assignee : undefined,
       priority: data.priority,
@@ -573,7 +590,7 @@ class IssuesStore extends ProductivityStore<Issue> {
 }
 
 /** Build an Issues store bound to the active pod + WebID. */
-export function issuesStore(opts: IssuesStoreOptions): ProductivityStore<Issue> {
+export function issuesStore(opts: IssuesStoreOptions): IssuesStore {
   return new IssuesStore(opts);
 }
 

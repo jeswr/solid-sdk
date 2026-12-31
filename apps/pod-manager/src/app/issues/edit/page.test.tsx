@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -43,6 +44,60 @@ vi.mock("@jeswr/suite-ui", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@jeswr/suite-ui")>()),
   toast: { error: vi.fn(), success: vi.fn() },
 }));
+
+it("keeps local creation as the default and shows who can see a selected board issue", async () => {
+  vi.clearAllMocks();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const id = "https://pod.example/Planning/index.ttl#this";
+  Object.assign(store, { trackerChoices: async () => [{ id, title: "Planning", initial: "open" }] });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<IssueEditorPage />));
+    const selector = container.querySelector<HTMLSelectElement>("#issue-tracker")!;
+    expect(selector.value).toBe("");
+    expect(selector.textContent).toContain("Planning");
+    await act(() => {
+      selector.value = id;
+      selector.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.textContent).toContain("People with access to this tracker");
+    expect(container.querySelector<HTMLSelectElement>("#issue-state")!.value).toBe("open");
+    const title = container.querySelector("#issue-title")!;
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, "Bake bread");
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(() => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(session.issueAssignments.createFromUser).toHaveBeenCalledWith(
+      store, expect.objectContaining({ title: "Bake bread", tracker: id, state: "open" }), [],
+    );
+  } finally {
+    Reflect.deleteProperty(store, "trackerChoices");
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers only valid states and cannot delete the whole SolidOS board", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  params.set("id", "https://pod.example/Planning/state.ttl#Iss1");
+  Object.assign(previous.data, { allowedStates: ["open", "closed"] });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(() => root.render(<IssueEditorPage />));
+    const states = container.querySelectorAll<HTMLOptionElement>("#issue-state option");
+    expect([...states].map(s => s.value)).toEqual(["open", "closed"]);
+    expect(container.textContent).not.toContain("Delete");
+    expect(container.querySelector("#issue-tracker")).toBeNull();
+  } finally {
+    Reflect.deleteProperty(previous.data, "allowedStates");
+    params.delete("id");
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it.each(["create", "edit"])("sends only selected mentions to the %s operation", async (action) => {
   vi.clearAllMocks();

@@ -194,6 +194,7 @@ it("does not advertise private issues when the profile names only a public index
 
 it("adds a new issue to a selected registered board without changing its sharing", async () => {
   const { pod, store, fetchImpl } = await setup();
+  expect(await store().trackerChoices()).toEqual([{ id: tracker, title: "Planning", initial: "open" }]);
   const before = pod.dataset(state);
   const added = await store().create({
     title: "Stay in",
