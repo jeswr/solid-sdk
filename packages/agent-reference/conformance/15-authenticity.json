@@ -91,7 +91,7 @@
       "tests": ["test/anonymous.test.ts", "test/runtime-graph-ingress.test.ts"],
       "traces": ["mortgage-main--baseline.json", "mortgage-main--identity-anonymous.json"],
       "reasons": ["unsigned-not-allowed"],
-      "note": "Unsigned describe and invoke requests are accepted only under a configuration that lists those kinds and otherwise refused with unsigned-not-allowed, but the verifier reports intact for them where the clause requires unsigned-public-request."
+      "note": "Unsigned describe and invoke requests are accepted only under a configuration that lists those kinds and otherwise refused with unsigned-not-allowed, but the verifier reports intact for them where Core section 9 asks for the nearest pinned Pass code and the public-request rule."
     }
   ]
 }

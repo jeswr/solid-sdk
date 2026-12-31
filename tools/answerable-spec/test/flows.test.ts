@@ -508,9 +508,13 @@ describe("the recorded messages of one side", () => {
       from: to,
       to: from,
     });
-    const events = (reason: string, inReplyTo = "urn:second"): TraceEvent[] => {
+    const events = (
+      reason: string,
+      inReplyTo: string | undefined = undefined,
+      ref = "urn:second",
+    ): TraceEvent[] => {
       Object.assign(answer.packet.layers.header.raw, { inReplyTo });
-      answer.packet.layers.content.raw = { ref: "urn:second", reason };
+      answer.packet.layers.content.raw = { ref, reason };
       const gate = { seq: 2, agent, part: "inbound-gate", gateRun: run };
       return [
         { ...second, seq: 1, messageId: "urn:second", gateRun: run },
@@ -529,9 +533,12 @@ describe("the recorded messages of one side", () => {
         },
       ];
     };
-    expect(seen(...events("missing-context"))).toEqual({ found: [], unjoined: [] });
+    // The header may name the acceptance too. The body says which one the answer is about.
+    for (const link of [undefined, "urn:second"])
+      expect(seen(...events("missing-context", link))).toEqual({ found: [], unjoined: [] });
     // An answer that is bound to another message stays in.
     expect(seen(...events("missing-context", "urn:other")).found).not.toEqual([]);
+    expect(seen(...events("missing-context", undefined, "urn:other")).found).not.toEqual([]);
     // Any other answer of this kind stays in, at both sides.
     expect(seen(...events("lookup-failed")).found.map(({ kind }) => kind)).toEqual([
       "indeterminate",

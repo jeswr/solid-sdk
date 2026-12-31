@@ -73,6 +73,18 @@ describe("suite registry", () => {
     expect(() => r.configure(next)).toThrow(/does not implement .*checks\/0\.2/);
     expect(r.check(next)).toMatchObject([{ layer: "vocabularies", problem: "constraint" }]);
     expect(r.check(fixingChecks("0.1"))).toEqual([]);
+    // What is checked is what is registered, also when the given object changes its answer.
+    let read = 0;
+    const changing = {
+      ...BASELINE,
+      id: "changing",
+      get vocabularies() {
+        read += 1;
+        return read === 1 ? [] : next.vocabularies;
+      },
+    };
+    expect(() => r.configure(changing)).toThrow(/does not implement/);
+    expect(r.configuration("changing")).toBeUndefined();
     const reasons = "https://answerableagents.org/ns/vocab/reason-codes/0.2";
     const versions = { ...BASELINE.versions, commitments: "0.2" };
     expect(r.check({ ...BASELINE, versions, vocabularies: [reasons] })).toHaveLength(1);

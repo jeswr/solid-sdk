@@ -222,8 +222,8 @@ what it offers to everyone.
 
 A request under this profile is a public request (CORE-M-13). It names no sender, principal
 or operator and carries no proof, because there is no name for a key to belong to. The
-service checks it as CORE-E-1a says and records `unsigned-public-request`. A request that
-names a sender, a principal or an operator for the requester, or carries a proof, is not made under this profile: it is an ordinary message
+service checks it as CORE-E-1a says and records the result under Answerable Core §9. A request
+that names a sender, a principal or an operator for the requester, or carries a proof, is not made under this profile: it is an ordinary message
 and is checked as one under the identity profile the service uses for named parties.
 Naming the service that is asked, as the audience, or naming an organization or a product
 the question is about, is not naming the requester and does not take a request out of

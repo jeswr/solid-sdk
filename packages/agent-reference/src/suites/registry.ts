@@ -131,7 +131,9 @@ export const REASONS_WITH_CONVERSATION = "https://answerableagents.org/ns/vocab/
 
 /** Decision Semantics 5.2: published versions that this engine does not implement yet. */
 export function unsupportedVersions(
-  configuration: Pick<Configuration, "layers" | "versions" | "vocabularies">,
+  configuration: Pick<Configuration, "versions" | "vocabularies"> & {
+    readonly layers: Readonly<Record<string, SuiteId>>;
+  },
 ): string | undefined {
   const { layers, vocabularies = [] } = configuration;
   if (vocabularies.includes(CHECKS_WITH_CONVERSATION))
@@ -251,18 +253,18 @@ export class SuiteRegistry {
 
   /** Register a configuration; refuses an invalid one and a second one with the same id. */
   configure(config: Configuration): Configuration {
-    const problems = this.check(config);
-    if (problems.length > 0)
-      throw new Error(`configuration ${config.id} is invalid: ${JSON.stringify(problems)}`);
-    if (this.configurations.has(config.id))
-      throw new Error(`configuration ${config.id} is already registered`);
     const frozen = Object.freeze({
       ...config,
       layers: Object.freeze({ ...config.layers }),
       ...(config.versions && { versions: Object.freeze({ ...config.versions }) }),
       ...(config.vocabularies && { vocabularies: Object.freeze([...config.vocabularies]) }),
     });
-    this.configurations.set(config.id, frozen);
+    const problems = this.check(frozen);
+    if (problems.length > 0)
+      throw new Error(`configuration ${frozen.id} is invalid: ${JSON.stringify(problems)}`);
+    if (this.configurations.has(frozen.id))
+      throw new Error(`configuration ${frozen.id} is already registered`);
+    this.configurations.set(frozen.id, frozen);
     return frozen;
   }
 

@@ -212,7 +212,8 @@ rule:conversation-misfit a ans:CheckRule; vs:term_status "unstable"; ans:applies
         "`protocol-violation` applies to any other misfit, including exceeding the per-conversation message limit.",
         "For a proposal whose link and round otherwise fit, apply the profile's round limit before the per-conversation message limit.",
         "Apply the commitments rules for a settled offer before this list. An invalid withdrawal gives `protocol-violation` before the closed-exchange test. For an acceptance of an open offer, apply the deadline rule of the commitments profile in force after the peer, closure and digest checks and before the remaining fit checks.",
-        "An `accept` after the offer's time is refused with `expired`.";
+        "An `accept` after the offer's time is refused with `expired`.",
+        "Refuse a wrong link or round with `protocol-violation` and a valid round above the applicable limit with `round-limit`.";
     ans:atCheck check:conversation;
     ans:givesVerdict v:fail;
     ans:outcome o:refuse;
@@ -224,6 +225,7 @@ rule:conversation-misfit a ans:CheckRule; vs:term_status "unstable"; ans:applies
         [ ans:verdictReason r:terms-digest-mismatch; rdfs:comment "The digest of a proposal differs from its terms, or that of an acceptance differs from the open offer." ]
         [ ans:verdictReason r:expired; rdfs:comment "After the peer, closure and digest checks, the acceptance misses the deadline of the open offer under the applicable commitments profile. Neither the settled-offer rule nor rule:conversation-waits applies." ]
         [ ans:verdictReason r:no-agreement; rdfs:comment "The invocation names an agreement absent from or different from the one in the exchange. Neither absence nor difference fails an otherwise fitting request for a step under either agreement in a pending replacement or early end. Apply rule:pending-step-at-resolution." ]
+        [ ans:verdictReason r:round-limit; rdfs:comment "The proposal’s link and round otherwise fit, but the round exceeds the applicable profile limit." ]
         [ ans:verdictReason r:protocol-violation; rdfs:comment "Any other misfit, also a message over the limit of the conversation. For a proposal whose link and round otherwise fit, the round limit of the profile comes before that limit." ]
     );
     rdfs:comment "The inbound check conversation, where neither rule:conversation-fits nor rule:conversation-waits holds. The first case that applies gives the reason. The rules of the commitments profile for a settled offer come before the list. Integrity, a repeat of a message, a kind or a configuration that the receiver does not support, a step down and the limit on rounds have rules of their own.".

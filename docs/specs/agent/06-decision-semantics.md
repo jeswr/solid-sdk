@@ -384,8 +384,8 @@ next in the exchange.
   itself. A public request has no proof (CORE-M-13). Its integrity check establishes what
   CORE-E-1a lists and nothing else. A public request that passes integrity gives `pass`. Record
   `unsigned-public-request` when the pinned registry lists it. If the pinned registry omits it,
-  apply Core §9's fallback for `public-read/0.1`, including disclosure of the recording gap
-  under CF-10. A failed public request gives `fail` with the first applicable reason in
+  apply Core §9's fallback for the configuration in force and disclose the recording gap under
+  CF-10. A failed public request gives `fail` with the first applicable reason in
   CORE-E-1a's order: a reading error, `unsigned-not-allowed`, `wrong-audience`, `expired`, or
   `replay-conflict`. A public request never gives `intact`. The verdict cites the
   configuration's public-request rule.

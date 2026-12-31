@@ -243,7 +243,7 @@ export function observations(trace: Trace): Observations {
       if (
         about.length === 1 &&
         only?.waits &&
-        recorded.inReplyTo === recorded.body.ref &&
+        (recorded.inReplyTo ?? recorded.body.ref) === recorded.body.ref &&
         isWait(recorded.kind, recorded.body.reason)
       ) {
         provisional.add(identity(event, recorded));

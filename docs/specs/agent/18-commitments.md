@@ -63,7 +63,9 @@ when.
 - **CM-3. The terms digest.** How the exact terms are identified, so that both sides can be
   shown to have agreed to the same thing (CORE-M-7).
 - **CM-4. The acceptance.** How acceptance refers to the offer, who can accept, and what
-  authority the acceptance carries with it. A party that wants different terms MUST send a new
+  authority the acceptance carries with it. Under checks 0.2 or under `signed-offer-acceptance`
+  0.2 with core reason codes 0.2, a party that wants different terms MUST send a new `propose`.
+  Under other configurations, acceptance of terms that differ from the offer in any way is a new
   offer.
 - **CM-5. Approval.** Which commitments need approval and which need the principal's own
   approval. How approval is bound to the terms digest (CORE-OUT-7). The mandate identifies
@@ -148,8 +150,11 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   The provisional reply leaves the offer, agreement and conversation unchanged at both ends.
   After the decision it waited behind ends, evaluate an identical retry afresh if it passes the
   applicable delivery checks and still has no final answer.
-- Any other `accept` of a settled offer is refused, with `protocol-violation` where an `accept`
-  was admitted and with `conversation-closed` where none was. That refusal touches neither the
+- A different `accept` of a settled offer that passes the applicable delivery checks is refused
+  with `protocol-violation` where an `accept` was admitted and with `conversation-closed` where
+  none was. A first delivery after its own time window closes is refused with `expired` and gets
+  a signed final answer. An exact retry with a stored final answer follows CORE-IN-2a. That
+  refusal touches neither the
   agreement nor its exchange, and the offeror need not keep it, because the settled offer always
   gives the same one.
 - An answer that cannot go out yet waits and does not change. A stop by the principal, a blocked

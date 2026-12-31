@@ -51,7 +51,7 @@ framework's question. How much weight the statement gets is the reliance layer's
   proof. A configuration MAY list kinds of request that may travel without one, as public
   requests (CORE-M-13). The list is part of the configuration, not of the profile. Under
   such a configuration a message of a listed kind with no proof is checked under
-  CORE-E-1a, and the verifier reports `unsigned-public-request`: no object was verified
+  CORE-E-1a. Record the integrity result under Answerable Core §9. No object was verified
   and no key was used. A message with no proof that is of any other kind, or that
   names or carries what CORE-M-13 forbids, is refused with `unsigned-not-allowed`. One
   that is eligible and fails another part of CORE-E-1a is refused with the code that

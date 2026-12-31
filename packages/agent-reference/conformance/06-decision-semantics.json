@@ -181,7 +181,7 @@
         "bad-signature",
         "sender-key-mismatch"
       ],
-      "note": "Integrity verifies proofs against independently sourced keys and publishes failures for an unpinned signer, malformed or unsigned input, invalid signatures and a sender key mismatch. A public request passes integrity with intact and the rule text for signed messages, where CORE-IN-1 now requires unsigned-public-request and the public-request rule."
+      "note": "Integrity verifies proofs against independently sourced keys and publishes failures for an unpinned signer, malformed or unsigned input, invalid signatures and a sender key mismatch. A public request passes integrity with intact and the rule text for signed messages, where CORE-IN-1 requires the public-request rule and, as the pinned registry has no unsigned-public-request, the fallback of Core section 9."
     },
     {
       "id": "CORE-IN-2",
