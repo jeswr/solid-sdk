@@ -23,7 +23,7 @@ import type { useDoses } from "../state/doses";
 import { useHealth } from "../state/health-context";
 import { AllergyNotice, type AllergyState } from "./allergy-check";
 import { active, lastTaken, takenText } from "./as-needed";
-import { DoseReview, usePress } from "./dose-row";
+import { DoseReview, LastLoadedMedicines, usePress } from "./dose-row";
 import { HealthSheet } from "./health-sheet";
 import { zoneName } from "./record-sheet";
 
@@ -126,6 +126,7 @@ export function MedicationDetail({
       returnTo={returnTo}
       onClose={onClose}
     >
+      {doses.stale && <LastLoadedMedicines />}
       {allergies && (
         <AllergyNotice {...allergies} warnings={allergyWarnings(allergies.items, [record.name])} />
       )}

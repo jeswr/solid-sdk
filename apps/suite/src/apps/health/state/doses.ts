@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
+import { toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LogConflict, type PendingDose, pendingDose, writeEntry } from "../lib/browser/pending";
 import {
@@ -31,7 +32,7 @@ const keyOf = (dose: Pick<DoseRecord, "statement" | "scheduledAt" | "iri">) =>
 
 /** The logged doses of the last two months, with a tap shown at once and undone if it fails. */
 export function useDoses(medicines: ReturnType<typeof useRecords>) {
-  const { store, session, clock, mutate, opening, device } = useHealth();
+  const { store, session, clock, mutate, opening, device, invalidate } = useHealth();
   const { entries, offline, keep, prepareUndo, sentDoses, failures } = device;
   const copies = useMemo(() => {
     const pending = new Map<string, { dose: DoseRecord; entry: PendingDose }>();
@@ -50,7 +51,16 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
     }),
     [store, day, opening, sentDoses],
   );
-  const state = useHealthResource(loader, never);
+  const snapshotKey = useMemo(() => ({ store, day }), [store, day]);
+  const state = useHealthResource(loader, never, snapshotKey);
+  const stale = Boolean(
+    ("data" in state && state.stale) || ("data" in medicines && medicines.stale),
+  );
+  useEffect(() => {
+    if (!stale) return;
+    window.addEventListener("online", invalidate);
+    return () => window.removeEventListener("online", invalidate);
+  }, [stale, invalidate]);
   const [edits, setEdits] = useState<Edit[]>([]);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
   const prescriptions = useMemo(
@@ -159,7 +169,7 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
       const dose = { ...input, iri: doseIri(store, input) };
       return apply(keyOf(dose), dose, () => writeEntry(store, session.webId, entry, {})).catch(
         (error: unknown) => {
-          if (unreachable(error)) return keep(entry);
+          if (unreachable(error)) return keep({ ...entry, unconfirmed: true });
           throw error;
         },
       );
@@ -170,16 +180,27 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
     async (dose: DoseRecord) => {
       const pending = copies.get(dose.iri);
       if (pending && sameAnswer(pending.dose, dose)) {
-        const here = local.has(dose.iri);
-        const write = prepareUndo(pending.entry, here);
-        // The queue lock still checks for an upload in another tab. A purely
-        // local Undo refreshes device state without invalidating remote data.
-        if (offline && here) return write();
-        return apply(keyOf(dose), null, write);
+        // The queue lock still checks for an upload in another tab. A refused
+        // send or a lost reply may already have left a copy on the pod.
+        const here =
+          offline &&
+          local.has(dose.iri) &&
+          !failures.has(pending.entry.id) &&
+          !pending.entry.unconfirmed;
+        if (here) {
+          try {
+            await prepareUndo(pending.entry, true)();
+            return;
+          } catch (error) {
+            toast.error("Couldn't undo this dose. Check the copy on this device and try again.");
+            throw error;
+          }
+        }
+        return apply(keyOf(dose), null, prepareUndo(pending.entry, false));
       }
       return apply(keyOf(dose), null, () => removeDose(store, dose));
     },
-    [store, apply, copies, local, prepareUndo, offline],
+    [store, apply, copies, local, prepareUndo, offline, failures],
   );
-  return { status: state.status, doses, review, log, undo, local };
+  return { status: state.status, doses, review, log, undo, local, stale };
 }

@@ -14,7 +14,7 @@ import { useDoses } from "../state/doses";
 import { useHealth, useRecords } from "../state/health-context";
 import { AllergyNotice, useAllergies } from "./allergy-check";
 import { AsNeededRow, active, asNeeded } from "./as-needed";
-import { DoseReview, DoseRow } from "./dose-row";
+import { DoseReview, DoseRow, LastLoadedMedicines } from "./dose-row";
 import { scheduleText, UNKNOWN_TIME } from "./medication-detail";
 
 function summary(states: readonly string[], incomplete: boolean) {
@@ -38,7 +38,7 @@ function summary(states: readonly string[], incomplete: boolean) {
 }
 export function MedicationToday() {
   const { clock, invalidate } = useHealth();
-  const records = useRecords("medications");
+  const records = useRecords("medications", true);
   const doses = useDoses(records);
   const allergies = useAllergies();
   const [receipt, setReceipt] = useState<{ statement: string; time: number }>();
@@ -88,6 +88,7 @@ export function MedicationToday() {
           {records.status === "empty" ? "Add a medicine" : "All medicines"}
         </Link>
       </div>
+      {doses.stale && <LastLoadedMedicines />}
       {records.status === "ready" && (
         <AllergyNotice
           {...allergies}

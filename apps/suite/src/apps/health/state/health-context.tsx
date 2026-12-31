@@ -51,7 +51,7 @@ import { useStoredUnits, useUnitRefresh } from "./units";
 export type AsyncState<T> =
   | { status: "loading" }
   | { status: "error"; error: unknown }
-  | { status: "ready" | "empty"; data: T };
+  | { status: "ready" | "empty"; data: T; stale?: boolean };
 interface HealthContextValue extends ReadingActions {
   session: PodSession;
   store: HealthStore;
@@ -408,10 +408,14 @@ export function useHealth() {
 export function useHealthResource<T>(
   loader: () => Promise<T>,
   empty: (data: T) => boolean,
+  // Only callers that show an explicit warning may keep an in-memory snapshot
+  // through a network interruption. Never reuse one across accounts or days.
+  snapshotKey?: object,
 ): AsyncState<T> {
   const { revision, saving } = useHealth();
   const [state, setState] = useState<AsyncState<T>>({ status: "loading" });
   const read = useRef<() => Promise<T>>(undefined);
+  const key = useRef<object | undefined>(undefined);
   // Writes invalidate after settlement. Avoid exposing a half-written shard batch, but don't
   // keep a page empty for it: a write can wait on another tab. It is read again afterwards.
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision is the invalidation event
@@ -422,16 +426,21 @@ export function useHealthResource<T>(
       (data) => {
         if (!live) return;
         read.current = loader;
+        key.current = snapshotKey;
         setState({ status: empty(data) ? "empty" : "ready", data });
       },
       (error: unknown) => {
-        if (live) setState({ status: "error", error });
+        if (!live) return;
+        const keep = snapshotKey && key.current === snapshotKey && unreachable(error);
+        setState((previous) =>
+          keep && "data" in previous ? { ...previous, stale: true } : { status: "error", error },
+        );
       },
     );
     return () => {
       live = false;
     };
-  }, [loader, empty, revision, saving]);
+  }, [loader, empty, revision, saving, snapshotKey]);
   return state;
 }
 const EMPTY_MEASUREMENTS: Measurement[] = [];
@@ -481,7 +490,7 @@ export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y", b
   return { status: data.entries.length ? ("ready" as const) : ("empty" as const), data };
 }
 const noRecords = (data: { records: ClinicalRecord[] }) => data.records.length === 0;
-export function useRecords(kind: ClinicalKind) {
+export function useRecords(kind: ClinicalKind, keepOffline = false) {
   const { store, recordEdits, acknowledgeRecords, recordReadGeneration, opening } = useHealth();
   const loader = useCallback(async () => {
     const generation = recordReadGeneration();
@@ -489,7 +498,7 @@ export function useRecords(kind: ClinicalKind) {
     const records = await (kind === "medications" ? opening.take(kind, read) : read());
     return { records, generation, kind };
   }, [store, kind, recordReadGeneration, opening]);
-  const state = useHealthResource(loader, noRecords);
+  const state = useHealthResource(loader, noRecords, keepOffline ? loader : undefined);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
   useEffect(() => {
     if (loaded) acknowledgeRecords(loaded.kind, loaded.generation);
@@ -503,5 +512,6 @@ export function useRecords(kind: ClinicalKind) {
   return {
     status: records.size ? ("ready" as const) : ("empty" as const),
     data: [...records.values()],
+    stale: state.stale,
   };
 }

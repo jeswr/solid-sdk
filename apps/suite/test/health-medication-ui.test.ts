@@ -1659,3 +1659,86 @@ it.each([
     expect(await loadDoses(store, doseRange(new Date()))).toEqual([]);
   }
 });
+
+it("keeps the current dose visible with a warning when the connection drops before the offline event", async () => {
+  let failed = false;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    if (failed) throw new TypeError("Failed to fetch");
+    return next(input, init);
+  });
+  await add("medications", "pill");
+  const view = await openMedicineSummary(session);
+  try {
+    await eventually(() => button("Taken Example pill", view.host));
+    failed = true;
+    await click(button("Taken Example pill", view.host));
+    await eventually(() => click(button("Keep on this device")));
+    await eventually(() => expect(waiting(session).entries).toHaveLength(1));
+    await eventually(() => expect(view.host.textContent).toContain("Last loaded medicines"));
+    expect(view.host.textContent).toContain("Waiting to send");
+    button("Undo Example pill", view.host);
+    failed = false;
+    await click(button("Refresh medicines", view.host));
+    await eventually(() => expect(view.host.textContent).not.toContain("Last loaded medicines"));
+    await click(button("Undo Example pill", view.host));
+    await eventually(() => expect(waiting(session).entries).toHaveLength(0));
+    expect(await loadDoses(store, doseRange(NOW))).toEqual([]);
+  } finally {
+    failed = false;
+    localStorage.clear();
+  }
+});
+it("rechecks a lost dose receipt without inviting a second tap or asking to store the answer", async () => {
+  let writes = 0;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    const response = await next(input, init);
+    if (init?.method === "PUT" && /doses\/[^/]+\.ttl$/.test(String(input)) && ++writes === 1)
+      throw new TypeError("Failed to fetch");
+    return response;
+  });
+  await add("medications", "pill");
+  const view = await openMedicineSummary(session);
+  await eventually(() => button("Taken Example pill", view.host));
+  await click(button("Taken Example pill", view.host));
+  await eventually(() => expect(writes).toBe(1));
+  await eventually(() => button("Undo Example pill", view.host));
+  await act(async () => {});
+  expect(document.body.textContent).not.toContain("Keep on this device");
+  expect(await loadDoses(store, doseRange(NOW))).toHaveLength(1);
+  await click(button("Undo Example pill", view.host));
+  await eventually(async () => expect(await loadDoses(store, doseRange(NOW))).toEqual([]));
+});
+it("reports a refused local Undo and preserves the entry for another try", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const error = vi.spyOn(toast, "error");
+  const { session, add } = await setup();
+  await add("medications", "pill");
+  const view = await openMedicineSummary(session);
+  const connection = (online: boolean) =>
+    act(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+      window.dispatchEvent(new Event(online ? "online" : "offline"));
+    });
+  try {
+    await eventually(() => button("Taken Example pill", view.host));
+    await connection(false);
+    await click(button("Taken Example pill", view.host));
+    await eventually(() => click(button("Keep on this device")));
+    await eventually(() => button("Undo Example pill", view.host));
+    vi.spyOn(window.Storage.prototype, "removeItem").mockImplementationOnce(() => {
+      throw new Error("Storage unavailable");
+    });
+    await click(button("Undo Example pill", view.host));
+    await eventually(() =>
+      expect(error).toHaveBeenCalledWith(expect.stringMatching(/undo.*dose/i)),
+    );
+    expect(waiting(session).entries).toHaveLength(1);
+    await click(button("Undo Example pill", view.host));
+    await eventually(() => expect(waiting(session).entries).toHaveLength(0));
+  } finally {
+    vi.restoreAllMocks();
+    localStorage.clear();
+    await connection(true);
+    Reflect.deleteProperty(navigator, "onLine");
+  }
+});

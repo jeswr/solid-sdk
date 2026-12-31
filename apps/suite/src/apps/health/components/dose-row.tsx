@@ -8,6 +8,19 @@ import type { DoseRecord, ScheduledDose } from "../lib/data/doses";
 import { shift } from "../lib/diary-time";
 import { momentLabel, timeLabel } from "../lib/format";
 import type { useDoses } from "../state/doses";
+import { useHealth } from "../state/health-context";
+
+export function LastLoadedMedicines() {
+  const { invalidate } = useHealth();
+  return (
+    <div role="status" className="hlt-info-note">
+      Last loaded medicines. Other devices may have newer doses.{" "}
+      <button type="button" className="hlt-text-button" onClick={invalidate}>
+        Refresh medicines
+      </button>
+    </div>
+  );
+}
 
 export function DoseReview({ entries, now }: { entries: DoseRecord[]; now: Date }) {
   if (!entries.length) return null;

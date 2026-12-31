@@ -21,7 +21,7 @@ import { useHealth, useRecords } from "../state/health-context";
 import { Allergies } from "./allergies";
 import { type AllergyState, useAllergies } from "./allergy-check";
 import { asNeeded, lastTaken, takenText } from "./as-needed";
-import { DoseReview } from "./dose-row";
+import { DoseReview, LastLoadedMedicines } from "./dose-row";
 import { HealthSheet } from "./health-sheet";
 import { adherenceText, MedicationDetail, scheduleText, UNKNOWN_TIME } from "./medication-detail";
 import { DOSE_TIMES, RecordSheet, SINGULAR } from "./record-sheet";
@@ -118,7 +118,7 @@ type Open =
   // The version that was opened, so a change made elsewhere meanwhile is refused, not overwritten.
   | { mode: "edit"; record: ClinicalRecord };
 export function RecordsView({ kind }: { kind: ClinicalKind }) {
-  const state = useRecords(kind);
+  const state = useRecords(kind, kind === "medications");
   return kind === "medications" ? (
     <Medications state={state} />
   ) : (
@@ -230,6 +230,7 @@ function Records({
           <span>Add {singular}</span>
         </Button>
       </header>
+      {doses?.stale && <LastLoadedMedicines />}
       {allergies && <Allergies state={allergies} />}
       {doses && state.status !== "loading" && <DoseReview entries={doses.review} now={clock} />}
       {state.status === "loading" ? (

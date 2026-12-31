@@ -67,6 +67,7 @@ const schema = z.discriminatedUnion("type", [
     id: z.string().regex(/^dose-[0-9a-f-]{36}$/),
     name: z.string(),
     statement: z.string(),
+    unconfirmed: z.literal(true).optional(),
     etag: z.string().nullable(),
     at,
     scheduledAt: at.nullable(),
@@ -279,35 +280,56 @@ export async function writeEntry(
     return writeManual(store, owner, manualReadings(store, entry), checks);
   const dose = pendingDose(store, entry);
   const url = dose.iri.split("#")[0] as string;
-  await changeShard(
-    store,
-    url,
-    async (document) => {
-      // Use the address from the pod and read the version, patient and product together.
-      // A retry after a concurrent change to the dose month must recheck the medicine too.
-      const path = (await store.listing("medications/")).find(
-        (item) => item === entry.statement.split("#")[0],
-      );
-      const source = path ? await readShard(store, path) : null;
-      const statement =
-        source &&
-        [...source.document.medicationStatements].find((item) => item.value === entry.statement);
-      if (!statement || statement.patient !== owner || !entry.etag || entry.etag !== source?.etag)
-        throw new LogConflict(
-          "The medicine changed. Check the medicine and its doses before discarding the copy here.",
+  let proposed = false;
+  let accepted = false;
+  try {
+    await changeShard(
+      store,
+      url,
+      async (document) => {
+        // Use the address from the pod and read the version, patient and product together.
+        // A retry after a concurrent change to the dose month must recheck the medicine too.
+        const path = (await store.listing("medications/")).find(
+          (item) => item === entry.statement.split("#")[0],
         );
-      dose.regimen = regimenOf(clinicalRecord(entry.statement, source.document, "medications"));
-      const stored = doses(document);
-      const known = stored.find(({ iri }) => iri === dose.iri);
-      if (known && sameAnswer(known, dose)) {
-        await store.confirm(url, undefined);
-        return false;
-      }
-      if (mentions(document, dose.iri) || stored.some((previous) => sameDose(previous, dose)))
-        throw changed();
-      putDose(document, { ...dose, medication: statement.medication, patient: owner });
-      return true;
-    },
-    { folder: "doses/", ...checks },
-  );
+        const source = path ? await readShard(store, path) : null;
+        const statement =
+          source &&
+          [...source.document.medicationStatements].find((item) => item.value === entry.statement);
+        if (!statement || statement.patient !== owner || !entry.etag || entry.etag !== source?.etag)
+          throw new LogConflict(
+            "The medicine changed. Check the medicine and its doses before discarding the copy here.",
+          );
+        dose.regimen = regimenOf(clinicalRecord(entry.statement, source.document, "medications"));
+        const stored = doses(document);
+        const known = stored.find(({ iri }) => iri === dose.iri);
+        if (known && sameAnswer(known, dose)) {
+          await store.confirm(url, undefined);
+          return false;
+        }
+        if (mentions(document, dose.iri) || stored.some((previous) => sameDose(previous, dose)))
+          throw changed();
+        putDose(document, { ...dose, medication: statement.medication, patient: owner });
+        proposed = true;
+        return true;
+      },
+      {
+        folder: "doses/",
+        ...checks,
+        onAccepted: () => {
+          accepted = true;
+          checks.onAccepted?.();
+        },
+      },
+    );
+  } catch (error) {
+    // Only a lost PUT response can be settled by reading back the exact
+    // operation. Never turn a failed permission or privacy check into success.
+    if (!proposed || accepted || !(error instanceof TypeError)) throw error;
+    const source = await readShard(store, url).catch(() => null);
+    const found = source && doses(source.document).find((answer) => answer.iri === dose.iri);
+    if (!found || !sameAnswer(found, dose)) throw error;
+    checks.onAttempt?.();
+    await store.confirm(url, undefined);
+  }
 }
