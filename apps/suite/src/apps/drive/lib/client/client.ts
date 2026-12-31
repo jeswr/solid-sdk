@@ -82,6 +82,7 @@ import {
   fileDescriptions,
   verifyDescriptionLink,
 } from "./file-description";
+import { prepareDescriptionEdit } from "./overwrite-description";
 import { protectionLedger } from "./protection-ledger";
 import { containerData, containsGraph, isomorphicGraph, relocate, sameGraph } from "./rdf";
 import {
@@ -1312,6 +1313,7 @@ export function createSolidDriveClient(options: {
     // The payload's approved validator is immutable. Parent receipts can advance
     // ancestor guards during a tree operation, never a separate overwrite decision.
     let previous: { body: Blob; type: string } | undefined;
+    let description: Awaited<ReturnType<typeof prepareDescriptionEdit>>;
     if (binding && headers.get("if-none-match") !== "*") {
       const current = await http(url);
       if (current.status === 404) {
@@ -1320,6 +1322,14 @@ export function createSolidDriveClient(options: {
         await ensureOk(current, url);
         const approved = headers.get("if-match");
         if (approved) assertVersion({ url, etag: approved }, current.headers.get("etag"), errorFor);
+        description = await prepareDescriptionEdit(
+          url,
+          current.headers,
+          init.body,
+          init.headers["content-type"],
+          descriptions,
+          binding,
+        );
         previous = {
           body: await current.blob(),
           type: current.headers.get("content-type") ?? "application/octet-stream",
@@ -1448,12 +1458,19 @@ export function createSolidDriveClient(options: {
         }
       });
     });
+    const edit = description?.edit;
+    const interrupted = async (cause: unknown): Promise<never> => {
+      if (!edit?.sent) throw cause;
+      const retained = await quarantine(url, null, edit.binding.destinationPolicy, [edit.backup]);
+      throw new DrivePartialFailureError(url, [], [], retained, cause);
+    };
     const ifMatch = headers.get("if-match");
     if (ifMatch) validator(url, ifMatch);
     // A weak tag may survive another writer filling an empty placeholder.
     // Repeat the comparison if the server refuses the conditional attempt.
     const before = unfilled || effects.emptyFile ? "" : previous?.body;
     const identityChecks = [...(effects.identityChecks ?? [])];
+    if (description) identityChecks.push(description.confirm);
     if (isCheckedTag(ifMatch) && before !== undefined && !url.endsWith("/"))
       identityChecks.push(() => requireBytes(url, before));
     let parents: readonly ResourceAssertion[] = [];
@@ -1461,6 +1478,7 @@ export function createSolidDriveClient(options: {
       binding?.verifyEndpoint(url, headers);
       verifyScopeHeaders(scope, url, headers);
       effects.verifyHeaders?.(headers);
+      description?.verify(headers);
     };
     // Discovery above may reveal a nonstandard ACL endpoint at this URL.
     // This synchronous invariant also guards demo/direct and replay writes.
@@ -1500,7 +1518,7 @@ export function createSolidDriveClient(options: {
             verifyScopeHeaders(scope, identity.url, headers);
           }),
         ),
-        http,
+        http: edit?.observe(http) ?? http,
         url,
         init: { ...init, headers },
         error: (status, url) => errorFor(status === 404 || status === 410 ? 412 : status, url),
@@ -1522,7 +1540,7 @@ export function createSolidDriveClient(options: {
       });
     } catch (error) {
       await discardUnfilled(url, unfilled, error);
-      throw error;
+      return interrupted(error);
     }
     try {
       versions.committed(parents, response);
@@ -1549,8 +1567,27 @@ export function createSolidDriveClient(options: {
       if (effects.retainOnFailure && !(error instanceof DriveAccessChangedError)) {
         compensation.disarm();
       }
-      await compensation.rollback();
-      throw error;
+      try {
+        await compensation.rollback();
+      } catch (failure) {
+        return interrupted(failure);
+      }
+      return interrupted(error);
+    }
+    if (edit) {
+      try {
+        const etag = validator(url, strongEtag(response.headers.get("etag")) ?? readBack);
+        const saved = await edit.restore(
+          { url, etag, verifyHeaders },
+          versions,
+          scopePolicyGuards(scope),
+          verifyProtection,
+          guardedWrite,
+        );
+        readBackValidators.set(response, saved);
+      } catch (cause) {
+        return interrupted(cause);
+      }
     }
     return response;
   };
@@ -1926,7 +1963,7 @@ export function createSolidDriveClient(options: {
     return {
       etag: validator(
         url,
-        strongEtag(response.headers.get("etag")) ?? readBackValidators.get(response),
+        readBackValidators.get(response) ?? strongEtag(response.headers.get("etag")),
       ),
     };
   };

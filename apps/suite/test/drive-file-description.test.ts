@@ -1274,3 +1274,172 @@ it.each([
   expect(await (await f.pod.fetch(to)).text()).toBe(edited ? "secret contents" : "");
   if (edited) expect(isomorphicGraph(f.data.get(to) as Store, extras(to, "Not ours"))).toBe(true);
 });
+
+it("keeps a text file's description when CSS replaces it on PUT", async () => {
+  const f = await fixture();
+  const { etag, verifyHeaders } = await f.client.stat(original);
+  f.before(async (url, method) => {
+    if (url === original && method === "PUT") f.data.delete(original);
+    return undefined;
+  });
+  const result = await f.client.write(
+    original,
+    "New notes",
+    {
+      contentType: "text/plain",
+      ifMatch: etag as string,
+      verifyHeaders: verifyHeaders as NonNullable<typeof verifyHeaders>,
+    },
+    { kind: "protect-ancestors" },
+  );
+  expect(f.patches).toEqual([original]);
+  expect(isomorphicGraph(f.data.get(original) as Store, extras(original))).toBe(true);
+  expect(await (await f.pod.fetch(original)).text()).toBe("New notes");
+  expect((await f.client.stat(original)).etag).toBe(result.etag);
+  expect(f.calls.filter(({ method }) => method === "DELETE")).toEqual([]);
+});
+
+it("leaves a preserved description alone", async () => {
+  const f = await fixture();
+  const { etag } = await f.client.stat(original);
+  await f.client.write(
+    original,
+    "New notes",
+    { contentType: "text/plain", ifMatch: etag as string },
+    { kind: "protect-ancestors" },
+  );
+  expect(f.patches).toEqual([]);
+  expect(isomorphicGraph(f.data.get(original) as Store, extras(original))).toBe(true);
+});
+
+it("does not replace a file whose description cannot be kept", async () => {
+  const f = await fixture();
+  f.metaLink.set(original, '<https://other.example/acl>; rel="acl"');
+  const { etag } = await f.client.stat(original);
+  await expect(
+    f.client.write(
+      original,
+      "New notes",
+      { contentType: "text/plain", ifMatch: etag as string },
+      { kind: "protect-ancestors" },
+    ),
+  ).rejects.toBeInstanceOf(DriveDescriptionError);
+  await f.assertOriginal();
+  expect(f.calls).not.toContainEqual({ url: original, method: "PUT" });
+});
+
+it.each([
+  "PUT reply lost",
+  "PATCH refused",
+  "changed description",
+])("keeps a private recovery copy of the description on an interrupted edit (%s)", async (failure) => {
+  const f = await fixture();
+  const { etag } = await f.client.stat(original);
+  const later = extras(original, "A second writer");
+  f.before(async (url, method, init) => {
+    if (url === original && method === "PUT") {
+      f.data.delete(original);
+      if (failure === "PUT reply lost") {
+        const written = await f.pod.fetch(url, init);
+        expect(written.ok).toBe(true);
+        throw new TypeError("Connection lost after PUT");
+      }
+      if (failure === "changed description") f.data.set(original, later);
+    }
+    if (method === "PATCH" && failure === "PATCH refused")
+      return new Response(null, { status: 403 });
+    return undefined;
+  });
+  const reason = (await f.client
+    .write(
+      original,
+      "New notes",
+      { contentType: "text/plain", ifMatch: etag as string },
+      { kind: "protect-ancestors" },
+    )
+    .catch((error: unknown) => error)) as DrivePartialFailureError;
+  expect(reason).toBeInstanceOf(DrivePartialFailureError);
+  expect(await (await f.pod.fetch(original)).text()).toBe("New notes");
+  if (failure === "changed description") expect(f.data.get(original)).toBe(later);
+  const [backup] = reason.retainedDestinations;
+  if (!backup) throw new Error("Missing the original description");
+  expect((await f.anonymous(backup)).status).toBe(403);
+  const recovered = await parseRdf(await (await f.pod.fetch(backup)).text(), "text/turtle");
+  expect(isomorphicGraph(recovered, extras(original))).toBe(true);
+});
+
+it.each([
+  "weak",
+  "too large",
+])("refuses an unverifiable edit before changing the file (%s)", async (reason) => {
+  const f = await fixture();
+  if (reason === "weak") f.weak.add(original);
+  const { etag } = await f.client.stat(original);
+  await expect(
+    f.client.write(
+      original,
+      reason === "weak" ? "New notes" : " ".repeat(RDF_READ_BACK_LIMIT + 1),
+      { contentType: "text/turtle", ifMatch: etag as string },
+      { kind: "protect-ancestors" },
+    ),
+  ).rejects.toBeInstanceOf(DriveDescriptionError);
+  await f.assertOriginal();
+});
+
+it("leaves no recovery file for a refused conditional overwrite", async () => {
+  const f = await fixture();
+  const { etag } = await f.client.stat(original);
+  f.before(async (url, method) =>
+    url === original && method === "PUT" ? new Response(null, { status: 412 }) : undefined,
+  );
+  await expect(
+    f.client.write(
+      original,
+      "New notes",
+      { contentType: "text/plain", ifMatch: etag as string },
+      { kind: "protect-ancestors" },
+    ),
+  ).rejects.toMatchObject({ status: 412 });
+  await f.assertOriginal();
+  expect(f.calls.filter(({ method }) => method === "PUT")).toEqual([
+    { url: original, method: "PUT" },
+  ]);
+});
+
+it("checks an initially empty description again before overwriting the file", async () => {
+  const f = await fixture();
+  f.data.clear();
+  const { etag } = await f.client.stat(original);
+  let reads = 0;
+  f.before(async (url, method) => {
+    if (url === `${original}.meta` && method === "GET" && ++reads === 2)
+      f.data.set(original, extras(original));
+    return undefined;
+  });
+  await expect(
+    f.client.write(
+      original,
+      "New notes",
+      { contentType: "text/plain", ifMatch: etag as string },
+      { kind: "protect-ancestors" },
+    ),
+  ).rejects.toBeInstanceOf(DriveDescriptionError);
+  expect(f.calls).not.toContainEqual({ url: original, method: "PUT" });
+  await f.assertOriginal();
+});
+
+it("writes folder metadata on the container itself, without looking for a file description", async () => {
+  const f = await fixture();
+  const { etag } = await f.client.stat(PRIVATE);
+  const fields = new Store();
+  new Fields(PRIVATE, fields, DataFactory).text(`${DCTERMS.ns}title`, "Sea birds");
+  const saved = await f.client.write(
+    PRIVATE,
+    await turtle(fields),
+    { contentType: "text/turtle", ifMatch: etag as string },
+    { kind: "protect-ancestors" },
+  );
+  expect((await f.client.stat(PRIVATE)).etag).toBe(saved.etag);
+  expect(f.calls.some(({ url }) => url.endsWith(".meta"))).toBe(false);
+  await f.assertOriginal();
+});

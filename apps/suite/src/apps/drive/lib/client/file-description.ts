@@ -270,7 +270,11 @@ export function fileDescriptions(
       body,
       checks: {
         rechecks: [recheck],
-        identityChecks: [() => confirm(source), () => confirm(destination)],
+        // For an edit in place the original description was checked before PUT.
+        identityChecks:
+          source.file === to.url
+            ? [() => confirm(destination)]
+            : [() => confirm(source), () => confirm(destination)],
         policies,
         from,
         to: { ...to, verifyHeaders },
@@ -296,5 +300,5 @@ export function fileDescriptions(
     return { etag, description: saved, response };
   }
 
-  return { capture, confirm, compare, copy, verifyRollback };
+  return { capture, confirm, compare, copy, verifyRollback, target };
 }
