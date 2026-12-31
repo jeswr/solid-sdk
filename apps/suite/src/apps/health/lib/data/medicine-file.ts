@@ -3,10 +3,10 @@ import { fingerprint } from "../browser/chunks";
 import type { MedicationInput, MedicationStatementResource } from "../fhir";
 import { FHIR_DAYS, type Timing } from "../fhir/timing";
 import { validateSchedule } from "../medication";
-import { type CalendarRule, DAYS, ruleText } from "../medication/calendar-rule";
-import { effectiveStart } from "../medication/schedule";
+import { type CalendarRule, DAYS } from "../medication/calendar-rule";
 import {
   type ClinicalRecord,
+  currentScheduleStart,
   followsSchedule,
   isRecordDate,
   type RecordDraft,
@@ -47,31 +47,8 @@ function timingFor(record: ClinicalRecord, start: string, end?: string): Timing 
   };
 }
 
-/** The treatment may predate its current directions. Only an unchanged
- * rule with a corrected end may extend back across a version boundary. */
-function currentStart(record: ClinicalRecord) {
-  const from = record.past?.findLast(
-    (version) =>
-      version.date !== record.date ||
-      version.frequency !== record.frequency ||
-      version.timeZone !== record.timeZone ||
-      ruleText(version) !== ruleText(record) ||
-      version.times.join() !== record.times.join() ||
-      (version.endDate && version.endDate !== record.endDate),
-  )?.until;
-  if (!from && !record.scheduleChanged) return record.date;
-  try {
-    return effectiveStart(
-      scheduleFor(record.iri, record),
-      record.timeZone,
-      Math.max(from?.getTime() ?? -Infinity, record.scheduleChanged?.getTime() ?? -Infinity),
-    );
-  } catch {
-    return undefined;
-  }
-}
 export function medicationFile(record: ClinicalRecord, id: string): MedicationInput {
-  const first = currentStart(record);
+  const first = currentScheduleStart(record);
   const applicable =
     first && (!record.endDate || first.slice(0, 10) <= record.endDate) ? first : undefined;
   const start = applicable ?? record.date;

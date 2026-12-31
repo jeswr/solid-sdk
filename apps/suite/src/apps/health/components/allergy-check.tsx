@@ -86,7 +86,7 @@ async function recheck(store: HealthStore) {
 type Review = { key: string; warnings: string[]; incomplete: boolean };
 export function useMedicineCheck(names: readonly string[], fromFile: readonly AllergyDraft[] = []) {
   const { store, invalidate } = useHealth();
-  const state = useAllergies(names.length > 0);
+  const state = useAllergies(names.length > 0 || fromFile.some((item) => item.kind === "none"));
   const [last, update] = useState<Review>();
   const key = JSON.stringify(names);
   const review = last?.key === key ? last : null;
@@ -94,6 +94,7 @@ export function useMedicineCheck(names: readonly string[], fromFile: readonly Al
   const visible = review ? [...new Set([...review.warnings, ...warnings])] : warnings;
   const reset = () => update(undefined);
   return {
+    allergies: state,
     reset,
     notice: (
       <AllergyNotice

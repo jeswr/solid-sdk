@@ -1811,3 +1811,19 @@ it.each([
     held.resolve();
   }
 });
+
+it("keeps long multiline directions intact when correcting the name on a restored medicine", async () => {
+  const { store, session, add } = await setup();
+  const long = `These are the directions supplied in the file.
+${"Written directions. ".repeat(15)}End.`;
+  await add("medications", "pill", { frequency: "other", dose: long });
+  await editingPill(session);
+  expect.soft(currentSheet().textContent).toContain("No dose times are set");
+  expect.soft(document.querySelector<HTMLTextAreaElement>("#hlt-dose")?.value).toBe(long);
+  await fill("#hlt-record-name", "Corrected tablet");
+  await submit();
+  expect.soft(document.querySelector("#hlt-dose-error")?.textContent).toBeFalsy();
+  expect(await loadRecords(store, "medications")).toMatchObject([
+    { name: "Corrected tablet", dose: long, frequency: "other" },
+  ]);
+});

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
@@ -38,9 +39,30 @@ function RecordList({ records }: { records: HealthFile["records"] }) {
           <li key={`${kind}-${id}`}>
             <strong>{draft.name}</strong> · {dateText(draft.date)}
             {draft.endDate && ` to ${dateText(draft.endDate)}`}
-            {kind === "medications" && (
-              <div>{[draft.dose, schedule(draft)].filter(Boolean).join(", ")}</div>
-            )}
+            {kind === "medications" &&
+              (draft.frequency === "other" ? (
+                <div>
+                  {draft.dose}
+                  <p className="hlt-warning">
+                    No dose times will be set. Check the directions in Medicines.
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  {[draft.dose, schedule(draft)].filter(Boolean).join(", ")}
+                  {draft.firstDoseAt && (
+                    <p>
+                      First dose at{" "}
+                      {draft.firstDoseAt.toLocaleTimeString("en-GB", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        timeZone: draft.timeZone,
+                      })}{" "}
+                      ({draft.timeZone})
+                    </p>
+                  )}
+                </div>
+              ))}
           </li>
         ))}
       </ul>
@@ -119,7 +141,8 @@ const Preview = memo(function Preview({ file }: { file: HealthFile }) {
 
 export function FhirImport() {
   const { store, session, mutate } = useHealth();
-  const [file, setFile] = useState<HealthFile | null>(null);
+  const [chosen, setFile] = useState<HealthFile | null>(null);
+  const reading = useRef(0);
   const [includeMedicines, setIncludeMedicines] = useState(false);
   const [phase, setPhase] = useState<
     "idle" | "reading" | "preview" | "saving" | "stopping" | "stopped" | "error" | "done"
@@ -129,12 +152,20 @@ export function FhirImport() {
   const active = useRef<AbortController>(null);
   useEffect(() => () => active.current?.abort(), []);
   const busy = phase === "saving" || phase === "stopping";
-  const hasMedicines = file?.records.some((item) => item.kind === "medications");
+  const hasMedicines = chosen?.records.some((item) => item.kind === "medications");
   const check = useMedicineCheck(
-    file?.records.filter((item) => item.kind === "medications").map((item) => item.draft.name) ??
+    chosen?.records.filter((item) => item.kind === "medications").map((item) => item.draft.name) ??
       [],
-    file?.allergies,
+    chosen?.allergies,
   );
+  const absence = chosen?.allergies?.find((item) => item.kind === "none");
+  const reactions = check.allergies.items.some((item) => item.kind !== "none");
+  const withheld = absence && (reactions || check.allergies.loading || check.allergies.incomplete);
+  const file = useMemo(() => {
+    if (!withheld || !chosen) return chosen;
+    const { allergies: _, ...rest } = chosen;
+    return rest;
+  }, [chosen, withheld]);
   const selected = useMemo(
     () => file?.records.filter((item) => item.kind !== "medications" || includeMedicines) ?? [],
     [file, includeMedicines],
@@ -145,6 +176,7 @@ export function FhirImport() {
     : "";
   const choose = async (next?: File) => {
     if (!next || busy) return;
+    const attempt = ++reading.current;
     check.reset();
     setProgress(initial);
     setIncludeMedicines(false);
@@ -157,9 +189,12 @@ export function FhirImport() {
       return;
     }
     try {
-      setFile(previewHealthFile(await next.text()));
+      const json = await next.text();
+      if (attempt !== reading.current) return;
+      setFile(previewHealthFile(json));
       setPhase("preview");
     } catch {
+      if (attempt !== reading.current) return;
       setError(
         "Choose a JSON file exported by Health. Other FHIR files aren’t supported. Nothing was saved.",
       );
@@ -220,7 +255,7 @@ export function FhirImport() {
         type="file"
         id="hlt-fhir-file"
         accept=".json,application/json,application/fhir+json"
-        disabled={busy || phase === "reading"}
+        disabled={busy}
         onClick={(event) => {
           event.currentTarget.value = "";
         }}
@@ -238,9 +273,15 @@ export function FhirImport() {
       {file && phase !== "done" && (
         <>
           <Preview file={file} />
+          {(hasMedicines || absence) && check.notice}
+          {absence && reactions && (
+            <p role="status">
+              You have recorded reactions. The file’s statement from {dateText(absence.date)} will
+              be left out.
+            </p>
+          )}
           {hasMedicines && (
             <>
-              {check.notice}
               <p>
                 Logged doses aren’t restored. Check the medicines, times and doses before adding
                 them to your summary.

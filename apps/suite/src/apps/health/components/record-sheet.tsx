@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -41,12 +42,18 @@ export const DOSE_TIMES =
   "Dose times appear on your summary when Health is open. Health doesn't send notifications.";
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 /** `kept` is the date a record already has, which may stay as another app wrote it. */
-export const recordSchema = (kind: ClinicalKind, kept?: string) =>
+export const recordSchema = (kind: ClinicalKind, kept?: string, existing?: RecordDraft) =>
   z
     .object({
-      name: z.string().trim().min(1, "Enter a name").max(200),
-      note: z.string().max(2000),
-      dose: z.string().max(200),
+      // A restored record can contain longer directions. Correcting a
+      // different field must not require deleting part of the original.
+      name: z
+        .string()
+        .trim()
+        .min(1, "Enter a name")
+        .max(Math.max(200, existing?.name.length ?? 0)),
+      note: z.string().max(Math.max(2000, existing?.note.length ?? 0)),
+      dose: z.string().max(Math.max(200, existing?.dose.length ?? 0)),
       date: z
         .string()
         .refine(isRecordDate, "Choose a valid date")
@@ -107,8 +114,8 @@ export const recordSchema = (kind: ClinicalKind, kept?: string) =>
       message: "Choose an end date on or after the start date",
     });
 /** A time only matters, and is only shown, on a schedule that has one. */
-const resolverFor = (kind: ClinicalKind, kept?: string): Resolver<RecordDraft> => {
-  const resolve = zodResolver(recordSchema(kind, kept));
+const resolverFor = (kind: ClinicalKind, existing?: RecordDraft): Resolver<RecordDraft> => {
+  const resolve = zodResolver(recordSchema(kind, existing?.date, existing));
   return (values, context, options) =>
     resolve(
       values.frequency !== "other" && values.frequency !== "none"
@@ -166,7 +173,7 @@ export function RecordSheet({
   const [deleting, setDeleting] = useState(false);
   const [writing, setWriting] = useState(false);
   const form = useForm<RecordDraft>({
-    resolver: resolverFor(kind, record?.date),
+    resolver: resolverFor(kind, record),
     defaultValues: record ?? {
       name,
       dose: "",
@@ -351,7 +358,11 @@ export function RecordSheet({
                 </p>
               </div>
               <label htmlFor="hlt-dose">Dose</label>
-              <Input id="hlt-dose" placeholder="1 tablet" {...described("dose", "hlt-dose")} />
+              {record && (record.dose.length > 80 || record.dose.includes("\n")) ? (
+                <Textarea id="hlt-dose" rows={4} {...described("dose", "hlt-dose")} />
+              ) : (
+                <Input id="hlt-dose" placeholder="1 tablet" {...described("dose", "hlt-dose")} />
+              )}
               <p id="hlt-dose-error" role="alert">
                 {fieldError("dose")}
               </p>
@@ -370,8 +381,9 @@ export function RecordSheet({
               </select>
               {frequency === "other" && (
                 <p className="hlt-muted hlt-small">
-                  Another app set a schedule Health can't show. It stays as it is unless you choose
-                  another.
+                  {record?.repeat === "Text only"
+                    ? "No dose times are set. Check the directions before choosing a schedule."
+                    : "Health can’t read these dose times. Choose another schedule to replace them."}
                 </p>
               )}
               {frequency === "weekdays" && (

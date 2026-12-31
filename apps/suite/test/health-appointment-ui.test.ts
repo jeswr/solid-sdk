@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -470,4 +471,56 @@ it("withdraws a printable negative statement until the current revision has load
   }
   await eventually(() => expect(text()).toContain("Hives"));
   expect(text()).not.toContain("No known allergies");
+});
+
+it("distinguishes the dates of the medicine and its current directions on the appointment page", async () => {
+  setDateLocale("en-GB");
+  const record = {
+    iri: "x",
+    name: "Tablet",
+    dose: "One",
+    date: "2026-01-01",
+    timeZone: "UTC",
+    frequency: "daily",
+    times: ["08:00", "18:00"],
+    scheduleChanged: new Date("2026-10-05T12:00Z"),
+  };
+  const doses = { taken: 0, skipped: 0, expected: null };
+  await mount(
+    h(AppointmentSheet, {
+      data: {
+        medicines: [
+          { record, doses },
+          {
+            record: {
+              ...record,
+              iri: "y",
+              name: "Check tablet",
+              frequency: "other",
+              repeat: "Text only",
+              scheduleChanged: undefined,
+            },
+            doses,
+          },
+        ],
+        stopped: [],
+        conditions: [],
+        immunisations: [],
+        pressure: null,
+        weight: null,
+        daily: [],
+        foreign: 0,
+      },
+      symptoms: [],
+      unreadDiary: 0,
+      include: new Set(["medicines"]),
+      name: undefined,
+      dates: { from: "2026-10-01", to: "2026-10-31" },
+      questions: "",
+      now: new Date("2026-10-31T12:00Z"),
+    } as never),
+  );
+  expect.soft(text()).toMatch(/Current schedule from 5 Oct.*18:00/);
+  expect.soft(text()).not.toContain("times kept in another app");
+  expect(text()).toContain("Check directions");
 });

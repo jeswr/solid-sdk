@@ -1,8 +1,9 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, it, vi } from "vitest";
 import { loadRecords } from "../src/apps/health/lib/data/records";
 import { serialiseFhirBundle } from "../src/apps/health/lib/fhir";
-import { act, click, h } from "./drive-ui-dom";
+import { act, click, deferred, h } from "./drive-ui-dom";
 import { control, eventually, field, healthUi, says } from "./health-ui-harness";
 
 vi.mock("next/navigation", async (original) => ({
@@ -175,4 +176,96 @@ it("checks medicine names against the file and the pod before importing", async 
   await says(host, "matches your active allergy");
   await says(host, "matches your active intolerance");
   expect(host.textContent).not.toContain("Private");
+});
+
+it.each([
+  true,
+  false,
+])("only offers the last file selected if the earlier read settles late (success %s)", async (success) => {
+  const { show } = await healthUi("https://fhir-last.test/");
+  const { host } = await show(h(ImportView));
+  await says(host, "Apple Health");
+  const first = exported();
+  const hold = deferred<string>();
+  vi.spyOn(first, "text").mockReturnValueOnce(hold.promise);
+  await choose(first);
+  await choose(exported());
+  await says(host, "Example vaccine");
+  await act(async () => {
+    if (success)
+      hold.resolve((await exported().text()).replace("Example vaccine", "Earlier vaccine"));
+    else hold.reject(new Error("First file unavailable"));
+  });
+  expect(host.textContent).toContain("Example vaccine");
+  expect(host.textContent).not.toContain("Earlier vaccine");
+  expect(host.textContent).not.toContain("Choose a JSON file exported");
+});
+it.each([
+  false,
+  true,
+])("leaves a file's absence statement out while there are reactions or a read failure (failure %s)", async (fail) => {
+  const { show, store } = await healthUi(
+    "https://fhir-absence.test/",
+    (pod) => async (input, init) =>
+      fail && String(input).includes("allergy-existing.ttl")
+        ? new Response(null, { status: 403 })
+        : pod(input, init),
+  );
+  const { saveAllergy, blankAllergy, noneName } = await import(
+    "../src/apps/health/lib/data/allergies"
+  );
+  const { allergyFile } = await import("../src/apps/health/lib/data/allergy-file");
+  await saveAllergy(store, "existing", {
+    ...blankAllergy,
+    name: "Milk",
+    kind: "allergy",
+    reaction: "Rash",
+  });
+  const { host } = await show(h(ImportView));
+  await says(host, "Apple Health");
+  const json = serialiseFhirBundle(
+    {
+      allergies: [
+        allergyFile({ ...blankAllergy, kind: "none", name: noneName, date: "2026-04-14" }, 0),
+      ],
+      medications: [],
+      conditions: [],
+      observations: [],
+    },
+    { clock: () => new Date(), uuid: () => crypto.randomUUID() },
+  );
+  await choose(new File([json], "older.json"));
+  await says(host, "In this file");
+  expect.soft(host.textContent).not.toContain("No known allergies");
+  await eventually(() =>
+    expect(host.textContent).toContain(
+      fail ? "Couldn't check every allergy" : "You have recorded reactions",
+    ),
+  );
+  expect(host.textContent).not.toContain("No known allergies");
+  expect(host.textContent).not.toContain("Import 1 item");
+});
+it("explains which medicine needs review instead of promising dose times", async () => {
+  const { show } = await healthUi("https://fhir-words.test/");
+  const { host } = await show(h(ImportView));
+  await says(host, "Apple Health");
+  const json = serialiseFhirBundle(
+    {
+      medications: [
+        {
+          id: "m",
+          name: "One",
+          start: "2026-11-09",
+          dosageText: "Weekly at 09:00 (UTC)",
+          timing: { repeat: { dayOfWeek: ["tue"], timeOfDay: ["09:00:00"] } },
+        },
+      ],
+      conditions: [],
+      observations: [],
+    },
+    { clock: () => new Date(), uuid: () => crypto.randomUUID() },
+  );
+  await choose(new File([json], "uncertain.json"));
+  await says(host, "Weekly at 09:00 (UTC)");
+  expect(host.textContent).toContain("No dose times will be set");
 });

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
@@ -19,10 +20,19 @@ import {
   type WeightSummary,
 } from "../lib/data/appointment";
 import { CATALOGUE } from "../lib/data/metrics";
-import type { ClinicalRecord } from "../lib/data/records";
+import { type ClinicalRecord, currentScheduleStart } from "../lib/data/records";
 import { diaryDay } from "../lib/diary-time";
 import { capital, chartValueText, gapText, readingText } from "../lib/format";
 import { scheduleText } from "./medication-detail";
+
+function directions(record: ClinicalRecord) {
+  if (record.frequency === "other") return scheduleText(record);
+  const first = currentScheduleStart(record);
+  if (!first) return `Last recorded directions (${scheduleText(record)})`;
+  if (first === record.date) return scheduleText(record);
+  const time = first.length > 10 ? ` at ${first.slice(11, 16)} (${record.timeZone})` : "";
+  return `${scheduleText(record)}. Current schedule from ${formatDay(first.slice(0, 10))}${time}`;
+}
 
 export const PARTS = [
   ["allergies", "Allergies and intolerances"],
@@ -319,9 +329,9 @@ export function AppointmentSheet({
             <Named key="name" record={record} notes={notes} />,
             [
               record.dose,
-              record.frequency === "other" ? "times kept in another app" : scheduleText(record),
+              directions(record),
               record.date &&
-                `${record.date > diaryDay(now) ? "starts" : "since"} ${formatDay(record.date)}`,
+                `${record.date > diaryDay(now) ? "medicine starts" : "medicine since"} ${formatDay(record.date)}`,
               record.endDate && `until ${formatDay(record.endDate)}`,
             ]
               .filter(Boolean)

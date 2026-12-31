@@ -91,3 +91,61 @@ test("restore weekdays and an intolerance, find the reaction and download both",
   await expect(slots.first()).toContainText("10:00 · Sample tablet");
   await accessible(page);
 });
+
+test("conflicting directions stay readable without starting reminders and can be corrected", async ({
+  page,
+}) => {
+  await resetHealthDemo(page);
+  await seedDemoSession(page);
+  await emptyHealth(page);
+  await ready(page, "/health/import", "Import");
+  const directions = "One, Mon at 18:00 (Asia/Tokyo)";
+  const json = serialiseFhirBundle(
+    {
+      observations: [],
+      conditions: [],
+      medications: [
+        {
+          id: "review",
+          name: "Review tablet",
+          start: "2026-10-01",
+          dosageText: directions,
+          timing: { repeat: { dayOfWeek: ["tue"], timeOfDay: ["08:00:00"] } },
+        },
+      ],
+    },
+    { clock: () => new Date(), uuid: () => crypto.randomUUID() },
+  );
+  const card = page.getByRole("region", { name: "Health FHIR file" });
+  await card.getByLabel("Choose a Health FHIR file").setInputFiles({
+    name: "health.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(json),
+  });
+  await expect(card).toContainText(directions);
+  await expect(card).toContainText("No dose times will be set");
+  await card
+    .getByRole("checkbox", { name: "Include these medicines and dose times" })
+    .press("Space");
+  await card.getByRole("button", { name: "Import 1 item" }).press("Enter");
+  await expect(card).toContainText("Added 1 item");
+  await ready(page, "/health", "Summary");
+  const panel = page.getByRole("region", { name: "Medicines", exact: true });
+  await expect(panel).toContainText("Check directions");
+  await expect(panel.getByRole("button", { name: /Taken Review tablet/ })).toHaveCount(0);
+  await ready(page, "/health/medications", "Medicines");
+  await page.getByRole("button", { name: "Review tablet", exact: true }).press("Enter");
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toContainText(directions);
+  await sheet.getByRole("button", { name: "Edit medicine" }).press("Enter");
+  await expect(sheet.getByLabel("Dose", { exact: true })).toHaveValue(directions);
+  await expect(sheet).toContainText("No dose times are set");
+  await sheet.getByLabel("Dose", { exact: true }).fill("One");
+  await sheet.getByLabel("Schedule", { exact: true }).selectOption("weekdays");
+  await sheet.getByRole("checkbox", { name: "Mon", exact: true }).press("Space");
+  await sheet.getByLabel("Dose time", { exact: true }).fill("18:00");
+  await sheet.getByRole("button", { name: "Save record" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText(/Mon at 18:00/).first()).toBeVisible();
+  await accessible(page);
+});

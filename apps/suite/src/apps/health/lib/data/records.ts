@@ -20,7 +20,7 @@ import {
 import { DataFactory } from "n3";
 import { generateDueDoses, MAX_DOSES } from "../medication";
 import { type CalendarRule, readRule, ruleLabel, ruleText } from "../medication/calendar-rule";
-import { DoseConversions, wallAt } from "../medication/schedule";
+import { DoseConversions, effectiveStart, wallAt } from "../medication/schedule";
 import {
   addRecord,
   Condition,
@@ -134,6 +134,30 @@ export interface ClinicalRecord extends CalendarRule {
   scheduleChanged?: Date | undefined;
   reminders: Date[];
 }
+/** The treatment may predate its current directions. Only an unchanged
+ * rule with a corrected end may extend back across a version boundary. */
+export function currentScheduleStart(record: ClinicalRecord) {
+  const from = record.past?.findLast(
+    (version) =>
+      version.date !== record.date ||
+      version.frequency !== record.frequency ||
+      version.timeZone !== record.timeZone ||
+      ruleText(version) !== ruleText(record) ||
+      version.times.join() !== record.times.join() ||
+      (version.endDate && version.endDate !== record.endDate),
+  )?.until;
+  if (!from && !record.scheduleChanged) return record.date;
+  try {
+    return effectiveStart(
+      scheduleFor(record.iri, record),
+      record.timeZone,
+      Math.max(from?.getTime() ?? -Infinity, record.scheduleChanged?.getTime() ?? -Infinity),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
 export function schedule(
   record: CalendarRule & Pick<ClinicalRecord, "times" | "timeZone" | "repeat">,
   weekday?: string,

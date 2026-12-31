@@ -39,7 +39,10 @@ const STATE_TEXT = {
 export const UNKNOWN_TIME =
   "Couldn't work out today's time. Edit it to check the start date and dose time.";
 export function scheduleText(record: ClinicalRecord): string {
-  if (record.frequency === "other") return "Schedule not supported here";
+  if (record.frequency === "other")
+    return record.repeat === "Text only"
+      ? "Schedule not supported here. Check directions."
+      : "Schedule not supported here";
   if (record.frequency === "none") return "As needed";
   const start = new Date(`${record.date}T12:00:00`);
   const days = ruleText(record)
