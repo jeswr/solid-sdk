@@ -112,6 +112,7 @@ they are what the explorer site replays.
 | [21 Trust roots (draft)](21-trust-roots.md) | The proposed trust anchor store: roots only, keys resolved at check time. Draft. | C. Mechanism profiles |
 | [22 Threat model of the baseline](22-baseline-threat-model.md) | One answer, under the recommended configuration, for each threat that varies with a layer, and where the baseline is weakest. Not normative. | A (informative) |
 | [30 Mortgage domain profile](30-profile-mortgage.md) | The worked example: claims, accepted sources, assurance levels | F. Domain profiles |
+| [31 Threat model of the mortgage configurations](31-mortgage-threat-model.md) | What changes from the baseline's threat model when the mortgage domain profile and the newer profile versions are used. Not normative. | A (informative) |
 | [35 Use cases](35-use-cases.md) | Seventy-one situations in fifteen sectors: what makes each hard, what goes wrong, and where messages in agreed terms stop working. Informative. | A. Use cases |
 | [40 Conformance](40-conformance.md) | The trace format, expected outlines, and what a claim of conformance means. Normative. | G. Conformance |
 | [50 Requirements and alignment](50-requirements.md) | How the design answers known risks and lines up with existing standards. Not normative. | G. Governance |
@@ -121,7 +122,7 @@ they are what the explorer site replays.
 Answerable Core, the documents that are part of it (03, 04 and 05), the layer documents (10
 to 19), the baseline, the domain profile and conformance are normative. Answerable Decision
 Semantics is normative only for an implementation that claims it. An agent can conform to
-Answerable Core without it. The reference architecture, the two threat models, the use
+Answerable Core without it. The reference architecture, the three threat models, the use
 cases, requirements and alignment, and evaluation are not normative.
 
 The property documents follow the paper’s order for identifiers, semantic interoperability,

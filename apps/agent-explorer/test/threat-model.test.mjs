@@ -9,6 +9,7 @@ const specs = new URL("../../../docs/specs/agent/", import.meta.url);
 const read = (file) => readFileSync(new URL(file, specs), "utf8");
 const text = read("07-threat-model.md");
 const baseline = read("22-baseline-threat-model.md");
+const mortgage = read("31-mortgage-threat-model.md");
 
 const rows = (prefix) =>
   text
@@ -40,7 +41,7 @@ test("every clause the threat models cite is defined in the family", () => {
       defined.add(id);
   const local = new Set([adversaries, assumptions, guarantees, threats].flatMap(idsOf));
   local.add("SHA-256"); // the digest algorithm, not a clause
-  const body = text.slice(0, text.indexOf("\n## References")) + baseline;
+  const body = text.slice(0, text.indexOf("\n## References")) + baseline + mortgage;
   const missing = [...body.matchAll(/\b(?:CORE-[A-Z]+|[A-Z]{1,3})-\d+[a-z]?\b/g)]
     .map(([id]) => id)
     .filter((id) => !defined.has(id) && !local.has(id));
@@ -213,4 +214,39 @@ test("the baseline threat model covers the profiles that the baseline selects", 
   };
   assert.equal(selected(baseline).length, 11);
   assert.deepEqual(selected(baseline), selected(read("20-baseline.md")));
+});
+
+test("the mortgage threat model accounts for every threat that varies with a layer once", () => {
+  const flat = mortgage.replace(/\s+/g, " ");
+  const changed = mortgage
+    .split("\n")
+    .filter((line) => /^\| TH-\d+ /.test(line))
+    .map((line) => line.slice(2, -2).split(" | "));
+  for (const [threat, answer, changes, remains] of changed) {
+    assert.ok(
+      answers.some((known) => answer.startsWith(known)),
+      `${threat}: ${answer}`,
+    );
+    assert.ok(changes && remains, threat);
+  }
+  const ids = changed.map(([threat]) => threat.split(" ")[0]);
+  const same = cited(flat.match(/the baseline's answer holds as written: ([^.]+)\./)[1], "TH");
+  assert.deepEqual([...ids, ...same].sort(byNumber), byLayer);
+  assert.equal(new Set([...ids, ...same]).size, byLayer.length);
+  assert.ok(flat.includes(`has ${byLayer.length} threats that vary with a layer`));
+  assert.equal(ids.length, 16); // "For these 16"
+  assert.equal(same.length, 10); // "For the other ten"
+});
+
+test("the mortgage threat model covers the profiles that MG-4 moves to version 0.2", () => {
+  const rule = read("30-profile-mortgage.md").replace(/\s+/g, " ");
+  const moved = rule.match(/selects version 0\.1 of them: ([^.]+)\./)[1].match(/`[^`]+`/g);
+  const start = mortgage.indexOf("| Layer | Profile |");
+  const listed = [
+    ...mortgage
+      .slice(start, mortgage.indexOf("\n\n", start))
+      .matchAll(/^\| [^|]+ \| (`[^`]+`) \|/gm),
+  ].map(([, profile]) => profile);
+  assert.equal(listed.length, 6);
+  assert.deepEqual(listed.sort(), moved.sort());
 });
