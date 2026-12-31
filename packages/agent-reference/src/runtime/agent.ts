@@ -457,7 +457,7 @@ import {
 } from "../wire/approval-release.js";
 import { readAttachmentDocument, writeAttachmentDocument } from "../wire/attachments.js";
 import { digest as documentDigest, sign as signDocument } from "../wire/authenticity.js";
-import { readJson } from "../wire/document.js";
+import { refusal as documentRefusal, readJson } from "../wire/document.js";
 import { inspectEvidenceJws } from "../wire/evidence-jws.js";
 import { decodeAdapterJson, decodeCompactPayload, decodeJws } from "../wire/inspect.js";
 import {
@@ -471,6 +471,7 @@ import {
   packetDocumentDigest,
   readHeldMessagePacket,
   rememberMessagePacket,
+  sealsAsCompactJws,
   verifyMessagePacket,
   writeMessagePacket,
 } from "../wire/message-packet.js";
@@ -1182,6 +1183,11 @@ function acceptancePrescribesEffect(
     (key === operationKey(SCHEDULE_OP) && (pays || (action === "use" && target === SCHEDULE_OP.id)))
   );
 }
+/** Why a compact JWS doesn't go out under a configuration that signs the document itself. */
+const DOCUMENT_REQUIRED = [
+  "configuration-mismatch",
+  "The configuration requires a signed JSON-LD document.",
+] as const satisfies readonly [TransmissionRefusal, string];
 
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
@@ -4774,8 +4780,41 @@ export class AgentRuntime {
   pendingIncomingNamedApprovals(): readonly PendingNamedApproval[] {
     const at = this.now();
     return Object.values(this.state.namedApprovalInbox ?? {})
-      .filter((request) => !request.answer && instantBefore(at, request.expiresAt))
+      .filter(
+        (request) =>
+          !request.answer &&
+          instantBefore(at, request.expiresAt) &&
+          this.requestHasRequiredForm(request),
+      )
       .map(({ configuration: _configuration, answer: _answer, ...request }) => request);
+  }
+
+  /**
+   * A saved question counts only when its request came in the form that its configuration requires.
+   * The replay entry keeps the digest of each document that was admitted. Without one, the request
+   * itself has to be there, as verified at the start.
+   */
+  private requestHasRequiredForm(
+    request: PendingNamedApproval & { readonly configuration: string },
+  ): boolean {
+    if (sealsAsCompactJws(request.configuration, this.options.gates)) return true;
+    const seen = this.state.seen[request.requestId];
+    if (seen?.documentDigest && seen.conversation === request.conversation) return true;
+    const message = this.retainedMessageViews.get(request.requestId);
+    if (message?.kind !== "invoke" || message.body.operation.id !== NAMED_APPROVAL_OPERATION.id)
+      return false;
+    const input = namedApprovalInputSchema.safeParse(message.body.input);
+    return (
+      input.success &&
+      message.id === request.requestId &&
+      message.configuration === request.configuration &&
+      message.conversation === request.conversation &&
+      message.expiresAt === request.expiresAt &&
+      message.from.actor === request.requester &&
+      input.data.action === request.action &&
+      input.data.actionDigest === request.actionDigest &&
+      input.data.count === request.count
+    );
   }
 
   /** Sign a pending request after the local principal approves it. Return the same proof on retry. */
@@ -4788,7 +4827,13 @@ export class AgentRuntime {
       const at = this.now();
       const inbox = this.state.namedApprovalInbox;
       const request = inbox && Object.hasOwn(inbox, requestId) ? inbox[requestId] : undefined;
-      if (!request || this.stopped || !instantBefore(at, request.expiresAt)) return;
+      if (
+        !request ||
+        this.stopped ||
+        !instantBefore(at, request.expiresAt) ||
+        !this.requestHasRequiredForm(request)
+      )
+        return;
       // An approval lets another agent act, so it needs this agent's mandate to be in force.
       await this.statusAnswers?.readOwn(requestId);
       if (this.stopped || this.statusAnswers?.refusal(requestId)) {
@@ -4869,7 +4914,12 @@ export class AgentRuntime {
                 message.to.party === party &&
                 message.configuration === configuration &&
                 digestOf(message.body.input) === digestOf(input.data) &&
-                instantBefore(at, message.expiresAt)
+                instantBefore(at, message.expiresAt) &&
+                // A request that surely never left is made again in the form that is required.
+                !(
+                  this.needsDocumentProof(entry, message) &&
+                  (this.state.transmissions[entry.id]?.status ?? "not-sent") === "not-sent"
+                )
               );
             });
             if (existing && this.state.transmissions[existing.id]?.status === "sent") continue;
@@ -4901,6 +4951,11 @@ export class AgentRuntime {
       this.persist();
       return this.stopped ? [] : requests;
     });
+  }
+
+  /** A saved compact JWS under a configuration that requires a signed document. */
+  private needsDocumentProof({ wire }: OutboxEntry, { configuration }: AnyMessage): boolean {
+    return !isMessagePacket(wire) && !sealsAsCompactJws(configuration, this.options.gates);
   }
 
   private lastNamedApprovalAnswer(digest: string, party: Iri): string | undefined {
@@ -4965,19 +5020,22 @@ export class AgentRuntime {
       if (checked.outcome !== "go") return refuse(checked.reason);
       const unknown = await this.outbound.webIdRecipient(to.actor, configuration, id);
       if (unknown) return refuse(unknown);
-      const jwsVersion = messageJwsVersion(configuration, this.options.gates);
-      const wire: WireMessage =
-        jwsVersion === "0.1"
-          ? { format: "awp-jws-compact/0.1", jws: await signCompact(key, TYP.message, message) }
-          : await writeMessagePacket(MessageNode.toNode(message), {
-              suite: "jws",
-              jwsVersion,
-              key,
-              created: at,
-              verificationMethod: `urn:awp:key:${key.kid}`,
-              limits: nativeDocumentLimits(this.limits),
-              omitJwsPayload: this.options.omitJwsPayload,
-            });
+      const { suite, jwsVersion } = messageProofOptions(configuration, this.options.gates);
+      const wire: WireMessage = sealsAsCompactJws(configuration, this.options.gates)
+        ? { format: "awp-jws-compact/0.1", jws: await signCompact(key, TYP.message, message) }
+        : await writeMessagePacket(MessageNode.toNode(message), {
+            suite,
+            jwsVersion,
+            key,
+            created: at,
+            verificationMethod: `urn:awp:key:${key.kid}`,
+            limits: nativeDocumentLimits(this.limits),
+            omitJwsPayload: this.options.omitJwsPayload,
+          }).catch((error: unknown) => {
+            const { reason } = documentRefusal(error);
+            if (reason === "bounds-exceeded") return refuse(reason);
+            throw error;
+          });
       if (!isMessagePacket(wire) && Buffer.byteLength(wire.jws) > this.limits.maxEnvelopeBytes)
         return refuse("bounds-exceeded");
       const entry: OutboxEntry = {
@@ -5203,7 +5261,7 @@ export class AgentRuntime {
       const configuration = (v.payload as { configuration?: unknown } | null)?.configuration;
       if (
         typeof configuration === "string" &&
-        messageJwsVersion(configuration, this.options.gates) !== "0.1"
+        !sealsAsCompactJws(configuration, this.options.gates)
       )
         return { ok: false, detail: "configuration requires a signed JSON-LD document" };
     }
@@ -5261,7 +5319,7 @@ export class AgentRuntime {
           return { ok: false, detail: `not signed by this agent: ${v.detail}` };
         const checked = validateMessage(v.payload);
         if (!checked.ok) return { ok: false, detail: "payload is not a valid message" };
-        if (messageJwsVersion(checked.message.configuration, this.options.gates) !== "0.1")
+        if (!sealsAsCompactJws(checked.message.configuration, this.options.gates))
           return { ok: false, detail: "configuration requires a signed JSON-LD document" };
         const audience = checked.message.to?.actor;
         return audience
@@ -19705,7 +19763,9 @@ export class AgentRuntime {
         !held ||
         (!this.inFlight.has(req.messageId) &&
           (repeats || this.interruptedSends.has(req.messageId)));
-      if (io.idempotentResend && resend) return this.transmitAttempt(req, io, true);
+      // What can't go out again in this form can still be looked up.
+      const wrongForm = !!queued && !!message && this.needsDocumentProof(queued, message);
+      if (io.idempotentResend && resend && !wrongForm) return this.transmitAttempt(req, io, true);
       if (!io.lookup) {
         const detail = "no provider lookup available";
         this.noteTransmission(req, "uncertain", { detail: `unresolved: ${detail}` });
@@ -19907,6 +19967,7 @@ export class AgentRuntime {
         sendRefusal = ["unknown-message", "The provisional transmission is no longer available."];
       else if (!entry || (!provisional && this.state.outbox[req.messageId] !== entry) || !message)
         sendRefusal = ["unknown-message", "The outbox entry is no longer available."];
+      else if (this.needsDocumentProof(entry, message)) sendRefusal = [...DOCUMENT_REQUIRED];
       const answered =
         !sendRefusal &&
         !!message &&
@@ -20228,6 +20289,7 @@ export class AgentRuntime {
     if (wireDigest(entry.wire) !== req.wireDigest)
       return ["wire-mismatch", "payload differs from the outbox entry"];
     const message = this.outboundFromEntry(entry).message;
+    if (this.needsDocumentProof(entry, message)) return [...DOCUMENT_REQUIRED];
     const unlisted = this.unlistedTransmission(message);
     if (unlisted) return unlisted;
     if (this.outboundRoots) {

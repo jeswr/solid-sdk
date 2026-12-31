@@ -52,7 +52,11 @@ import { TrustStore } from "../src/mechanisms/trust.js";
 import { ActionIntentNode, MessageNode } from "../src/model/message-nodes.js";
 import { policyDataset, policyFromStore } from "../src/model/store/policy.js";
 import { recordEntryDataset } from "../src/model/store/record.js";
-import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
+import {
+  CONFIG_AUTHENTICITY_DI,
+  CONFIG_ED25519,
+  CONFIG_WEBID,
+} from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import {
@@ -65,7 +69,7 @@ import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { FictionalWebIdDirectory } from "../src/standins/webid.js";
 import { MemoryLedger } from "../src/store/ledger.js";
-import { MemoryStateStore } from "../src/store/state.js";
+import { MemoryStateStore, type WireMessage } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { recordWait, type TraceEvent } from "../src/trace/types.js";
@@ -73,6 +77,7 @@ import { TrustResolver } from "../src/trust/resolver.js";
 import { carriageBytes } from "../src/wire/carriage.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
+import { isMessagePacket } from "../src/wire/message-packet.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 import { meetingQuestion } from "./helpers/meeting.js";
 import { required } from "./helpers/runtime-controls.js";
@@ -126,6 +131,7 @@ async function fixture({
   organization = false,
   task = conversation,
   segmentMaxEntries,
+  configuration = webId ? CONFIG_WEBID : CONFIG_ED25519,
 }: {
   peopleRule?: MandateRule["approvals"];
   actorOnly?: boolean;
@@ -156,6 +162,7 @@ async function fixture({
   organization?: boolean;
   task?: string;
   segmentMaxEntries?: number;
+  configuration?: string;
 } = {}) {
   const selected = {
     ...BASELINE,
@@ -365,7 +372,7 @@ async function fixture({
   const store = new MemoryStateStore();
   const open = async (
     state = store,
-    extra: Pick<AgentRuntimeOptions, "recordPolicy" | "earlierClaims"> = {},
+    extra: Pick<AgentRuntimeOptions, "recordPolicy" | "earlierClaims" | "limits"> = {},
   ) =>
     AgentRuntime.create({
       identity: publisher.identity,
@@ -373,7 +380,7 @@ async function fixture({
       trust: await TrustStore.load(cast.trust.get("publisher")),
       mandateJws: publisher.mandateJws,
       representationJws: publisher.representationJws,
-      accepted: [webId ? CONFIG_WEBID : CONFIG_ED25519],
+      accepted: [configuration],
       handlers,
       effects,
       ledger,
@@ -517,7 +524,7 @@ async function fixture({
         id: "urn:msg:note-request",
         conversation,
         profile: PILOT_PROFILE,
-        configuration: webId ? CONFIG_WEBID : CONFIG_ED25519,
+        configuration,
         kind: "invoke",
         from: { actor: other.identity.actor, onBehalfOf: other.identity.party },
         to: { actor: publisher.identity.actor, party: publisher.identity.party },
@@ -535,7 +542,7 @@ async function fixture({
       peer: other.identity,
       operation: { id: operation, version: "0.1" },
       conversation,
-      configuration: webId ? CONFIG_WEBID : CONFIG_ED25519,
+      configuration,
       ...(usage && {
         purpose,
         evidence: [
@@ -597,7 +604,13 @@ async function fixture({
     ledger,
     pending,
     reviewer,
-    openReviewer: async () => (await cast.runtime("reviewer", [])).runtime,
+    openReviewer: async (
+      saved = { store: new MemoryStateStore(), ledger: new MemoryLedger() },
+      keys = cast.trust.get("reviewer")?.keys ?? [],
+    ) => {
+      cast.trust.set("reviewer", { ...required(cast.trust.get("reviewer")), keys });
+      return (await cast.runtime("reviewer", [], [], [configuration], saved)).runtime;
+    },
     other,
     roleKey,
     profiles,
@@ -825,6 +838,185 @@ async function sendRequest(runtime: AgentRuntime, request: NamedApprovalRequest)
   const result = await runtime.transmit(request, { send });
   return { result, send };
 }
+
+it("signs an approval request with the proof form of its configuration", async () => {
+  const f = await fixture({ configuration: CONFIG_AUTHENTICITY_DI });
+  const reviewer = await f.openReviewer();
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  const { wire } = required(f.store.load().outbox[required(request).messageId]);
+  if (!isMessagePacket(wire)) throw new Error("the request is no signed document");
+  expect(JSON.parse(wire.jsonld).proof).toMatchObject({ cryptosuite: "eddsa-rdfc-2022" });
+  const send = async (sent: { wire: WireMessage }) => {
+    expect(await reviewer.receive(sent.wire)).toMatchObject({
+      disposition: "accepted",
+      admitted: true,
+    });
+    return { outcome: "accepted" as const, providerRef: "named-approval-test" };
+  };
+  expect((await f.runtime.transmit(required(request), { send })).status).toBe("sent");
+  expect(reviewer.pendingIncomingNamedApprovals()).toHaveLength(1);
+});
+
+/** The saved request as a compact JWS, whatever its configuration requires. */
+const compactForm = async (f: Awaited<ReturnType<typeof fixture>>, messageId: string) => {
+  const message = required(required(f.store.load().outbox[messageId]).message);
+  return craftSigned(f.publisher, message);
+};
+
+it.each([
+  ["never sent", undefined, "replaced"],
+  ["surely not sent", "not-sent", "replaced"],
+  ["perhaps sent", "uncertain", "kept"],
+  ["sent", "sent", "waits"],
+] as const)("makes a saved compact request again only when it was not sent (%s)", async (_, status, result) => {
+  const f = await fixture({ configuration: CONFIG_AUTHENTICITY_DI });
+  const [first] = await f.runtime.pendingNamedApprovalRequests();
+  const { messageId } = required(first);
+  const wire = await compactForm(f, messageId);
+  const state = f.store.load();
+  state.outbox[messageId] = { ...required(state.outbox[messageId]), wire };
+  if (status)
+    state.transmissions[messageId] = {
+      messageId,
+      binding: "named-approval",
+      externalId: messageId,
+      wireDigest: wireDigest(wire),
+      status,
+      attempts: 1,
+      createdAt: at,
+      updatedAt: at,
+    };
+  f.store.save(state);
+  const runtime = await f.open();
+  const saved = { ...required(first), wireDigest: wireDigest(wire) };
+  if (!status) {
+    const { result: refused, send } = await sendRequest(runtime, saved);
+    expect(refused).toMatchObject({ status: "refused", reason: "configuration-mismatch" });
+    expect(send).not.toHaveBeenCalled();
+  }
+  const requests = await runtime.pendingNamedApprovalRequests();
+  if (result === "waits") return expect(requests).toEqual([]);
+  expect(requests).toHaveLength(1);
+  if (result === "kept") return expect(requests).toMatchObject([{ messageId }]);
+  const [next] = requests;
+  expect(required(next).messageId).not.toBe(messageId);
+  expect(isMessagePacket(required(f.store.load().outbox[required(next).messageId]).wire)).toBe(
+    true,
+  );
+  expect((await sendRequest(runtime, required(next))).result.status).toBe("sent");
+});
+
+it("keeps a saved compact request where the configuration allows it", async () => {
+  const f = await fixture();
+  const requests = await f.runtime.pendingNamedApprovalRequests();
+  expect(await (await f.open()).pendingNamedApprovalRequests()).toEqual(requests);
+});
+
+it.each([
+  ["its signed document", false, false],
+  ["a compact JWS", true, false],
+  ["a compact JWS and an answer", true, true],
+])("asks a saved question only with a request in the form it requires: %s", async (_, compact, answered) => {
+  const f = await fixture({ configuration: CONFIG_AUTHENTICITY_DI });
+  const saved = { store: new MemoryStateStore(), ledger: new MemoryLedger() };
+  const { store } = saved;
+  const reviewer = await f.openReviewer(saved);
+  const { messageId } = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+  await reviewer.receive(required(f.store.load().outbox[messageId]).wire);
+  if (answered) expect(await reviewer.approveNamedApproval(messageId)).toBeDefined();
+  if (compact) {
+    const state = store.load();
+    const { jws } = await compactForm(f, messageId);
+    state.recordMessages[messageId] = { ...required(state.recordMessages[messageId]), jws };
+    const { documentDigest: _document, ...seen } = required(state.seen[messageId]);
+    state.seen[messageId] = seen;
+    store.save(state);
+  }
+  const later = await f.openReviewer(saved);
+  expect(later.pendingIncomingNamedApprovals()).toHaveLength(compact ? 0 : 1);
+  const answer = await later.approveNamedApproval(messageId);
+  if (compact) expect(answer).toBeUndefined();
+  else expect(answer).toBeDefined();
+});
+
+it.each([
+  ["before the answer", CONFIG_AUTHENTICITY_DI, false],
+  ["after the answer", CONFIG_AUTHENTICITY_DI, true],
+  ["before the answer", CONFIG_ED25519, false],
+  ["after the answer", CONFIG_ED25519, true],
+])("keeps a question whose sender has no local key after a restart %s (%s)", async (_, configuration, answered) => {
+  const f = await fixture({ configuration });
+  const saved = { store: new MemoryStateStore(), ledger: new MemoryLedger() };
+  const reviewer = await f.openReviewer(saved);
+  const { messageId } = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+  const { wire } = required(f.store.load().outbox[messageId]);
+  await reviewer.receive(wire);
+  const first = answered ? await reviewer.approveNamedApproval(messageId) : undefined;
+  const later = await f.openReviewer(saved, []);
+  expect(later.pendingIncomingNamedApprovals()).toHaveLength(answered ? 0 : 1);
+  const answer = required(await later.approveNamedApproval(messageId));
+  if (answered) expect(answer).toBe(first);
+  expect(await later.approveNamedApproval(messageId)).toBe(answer);
+});
+
+it("looks up an interrupted compact request and then sends it in the required form", async () => {
+  const f = await fixture({ configuration: CONFIG_AUTHENTICITY_DI });
+  const [first] = await f.runtime.pendingNamedApprovalRequests();
+  const { messageId } = required(first);
+  const wire = await compactForm(f, messageId);
+  const state = f.store.load();
+  state.outbox[messageId] = { ...required(state.outbox[messageId]), wire };
+  f.store.save(state);
+  const request = { ...required(first), wireDigest: wireDigest(wire) };
+  expect(await (await f.open()).checkTransmission(request)).toMatchObject({
+    status: "refused",
+    reason: "configuration-mismatch",
+  });
+  state.transmissions[messageId] = {
+    messageId,
+    binding: "named-approval",
+    externalId: messageId,
+    wireDigest: request.wireDigest,
+    status: "attempting",
+    attempts: 1,
+    createdAt: at,
+    updatedAt: at,
+  };
+  f.store.save(state);
+  const runtime = await f.open();
+  const io = {
+    send: vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "unused" })),
+    lookup: vi.fn(async () => ({ outcome: "absent" as const })),
+    finalAbsence: true as const,
+    idempotentResend: true as const,
+  };
+  expect(await runtime.transmit(request, io)).toMatchObject({ status: "refused" });
+  expect(io.lookup).toHaveBeenCalledOnce();
+  expect(io.send).not.toHaveBeenCalled();
+  const next = required((await runtime.pendingNamedApprovalRequests())[0]);
+  expect(next.messageId).not.toBe(messageId);
+  expect((await sendRequest(runtime, next)).result.status).toBe("sent");
+});
+
+it("refuses only the request that is larger than the document limit", async () => {
+  const f = await fixture({ configuration: CONFIG_AUTHENTICITY_DI });
+  const { messageId } = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+  const state = f.store.load();
+  const { wire } = required(state.outbox[messageId]);
+  if (!isMessagePacket(wire)) throw new Error("the request is no signed document");
+  delete state.outbox[messageId];
+  f.store.save(state);
+  const { proof: _proof, ...document } = JSON.parse(wire.jsonld);
+  const maxEnvelopeBytes = Buffer.byteLength(JSON.stringify(document)) - 1;
+  const runtime = await f.open(f.store, { limits: { maxEnvelopeBytes } });
+  expect(await runtime.pendingNamedApprovalRequests()).toEqual([]);
+  expect(
+    f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter(({ type }) => type === "approval-handoff-held"),
+  ).toMatchObject([{ detail: "The approval request was not released: bounds-exceeded." }]);
+});
 
 it("delivers a typed approval request to the named person's runtime and releases once", async () => {
   const f = await fixture();
