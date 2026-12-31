@@ -30,7 +30,11 @@ import {
   type WorkbookCollaboration,
   workbookMirrorName,
 } from "../src/apps/sheets/lib/collaboration/persistence";
-import { deviceRows, recoverySheet } from "../src/apps/sheets/lib/collaboration/recovery";
+import {
+  deviceRows,
+  type RefusedCells,
+  recoverySheet,
+} from "../src/apps/sheets/lib/collaboration/recovery";
 import type {
   MountEngine,
   SheetEngine,
@@ -1516,6 +1520,31 @@ it("leaves space for the recovered words beside their address on a phone", () =>
   };
   // Keep at least 150 px for the text after the row numbers and scrollbar.
   expect(375 - 56 - local.columnData[0].w - local.columnData[1].w).toBeGreaterThanOrEqual(150);
+});
+
+it("keeps a removed sheet's private rows only until their own acknowledgement arrives", () => {
+  const local = new Doc();
+  const current = new Doc();
+  try {
+    const entry = { client: 14, sheet: "previous", key: "r|c" };
+    const records: RefusedCells = [
+      { ...entry, clock: 7, row: ["Stock", "A1", "Earlier"] },
+      { ...entry, clock: 8, row: ["Stock", "A1", "Later"] },
+    ];
+    const received = new Map([[14, 8]]);
+    expect(deviceRows(local, undefined, undefined, received, records)).toEqual([
+      ["Stock", "A1", "Later"],
+    ]);
+    seedSheets(current, snapshot());
+    expect(deviceRows(local, current, snapshot(), received, records)).toEqual([
+      ["Stock", "A1", "Later"],
+    ]);
+    received.set(14, 9);
+    expect(deviceRows(local, current, snapshot(), received, records)).toEqual([]);
+  } finally {
+    local.destroy();
+    current.destroy();
+  }
 });
 
 it("keeps the original references and literal words when a row or column is removed", () => {
