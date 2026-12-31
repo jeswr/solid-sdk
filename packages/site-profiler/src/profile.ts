@@ -649,7 +649,11 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
 
     // 8b. Login routes.
     const loginRoutes: LoginRoute[] = [];
-    for (const { op, candidate } of loginOps) {
+    // The sign-in that was watched comes before one that is only read from a script.
+    for (const { op, candidate } of [
+      ...loginOps.filter((l) => l.candidate.form),
+      ...loginOps.filter((l) => !l.candidate.form),
+    ]) {
       if (!byId.has(op.id)) continue;
       if (candidate.form && login?.success) {
         const route: LoginRoute = { method: "password", operation: op.id };

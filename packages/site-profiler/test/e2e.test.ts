@@ -237,6 +237,11 @@ describe("profiling the test shop", () => {
     expect(flow.provenance.method).toBe("demonstration");
   });
 
+  it("puts the sign-in it watched before the ones it only read about", () => {
+    expect(model.login?.length).toBeGreaterThan(1);
+    expect(model.login?.[0]?.operation).toMatch(/#sign-in$/);
+  });
+
   it("learns the password login route with a session cookie and a probe URL", () => {
     const route = model.login?.find((r) => r.operation?.endsWith("#sign-in"));
     expect(route).toMatchObject({
