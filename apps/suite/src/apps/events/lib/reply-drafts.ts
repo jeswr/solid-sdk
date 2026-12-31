@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { RSVP_RESPONSE, type RsvpData } from "@jeswr/solid-events";
 
@@ -8,6 +9,8 @@ export interface ReplyDraft {
   name: string;
   extra: string;
   comment: string;
+  /** Remember the typed name. Permission to share it is never persisted. */
+  sharedName?: string;
 }
 export type ReplyDrafts = Map<string | undefined, ReplyDraft>;
 
@@ -26,6 +29,7 @@ export function readReplyDrafts(key: string) {
         (day !== null && (typeof day !== "string" || !/^\d{4}-\d\d-\d\d$/.test(day))) ||
         !Object.values(RSVP_RESPONSE).includes(draft.response) ||
         !["every", "one"].includes(draft.scope) ||
+        (draft.sharedName !== undefined && typeof draft.sharedName !== "string") ||
         ![draft.name, draft.extra, draft.comment].every((field) => typeof field === "string")
       )
         return undefined;

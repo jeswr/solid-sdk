@@ -969,3 +969,21 @@
     align-items: center;
   }
 }
+
+.ev-team-consent {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: var(--space-4);
+}
+.ev-team-consent label.ev-host-check {
+  align-items: start;
+}
+.ev-team-consent .ev-notice {
+  margin-bottom: 0;
+}
+.ev-team-details summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
+.ev-team-details[open] p {
+  margin-block-start: var(--space-2);
+}

@@ -12,11 +12,13 @@ import {
   guestListAvailable,
   type Invitation,
   onDate,
+  publicName,
   type Reply,
   RSVP_RESPONSE,
   type RsvpData,
   repeatOf,
   showsGuestList,
+  validateHostedEvent,
 } from "@jeswr/solid-events";
 import { withJournalLock } from "@jeswr/solid-offline/journal";
 import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
@@ -24,6 +26,7 @@ import { Check, CircleHelp, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { moment } from "../lib/format";
 import {
   type Answers,
@@ -46,6 +49,7 @@ import {
   replyDraftKey,
 } from "../lib/reply-drafts";
 import { replySession, sessionGuard } from "../lib/reply-session";
+import { TeamConsent } from "./team-consent";
 
 const RESPONSES = [
   [RSVP_RESPONSE.yes, Check],
@@ -55,8 +59,27 @@ const RESPONSES = [
 
 /** Whether others can see an answer to this event. */
 const seenByOthers = (event: Invitation) => guestListAvailable(event) || showsGuestList(event);
+// Team consent covers this invitation, its schedule, and these exact accounts.
+// Keep private replies on the same recheck path as shared ones.
+function audience(e: Invitation) {
+  return JSON.stringify([
+    e.url,
+    e.organizer,
+    e.visibility,
+    e.guestListVisible,
+    e.teamVersion,
+    [...(e.coHosts ?? [])].sort(),
+    e.startDate,
+    e.endDate,
+    e.repeats,
+    e.timeZone,
+    e.rsvpDeadline,
+    (e.skippedDates ?? []).map((d) => +d).sort(),
+  ]);
+}
 /** Whether the event changed so much while it was open that an answer to it may not be meant. */
 const needsAnotherLook = (shown: Invitation, now: Invitation, day?: string) =>
+  (shown.url.includes("/hosted/events/") && audience(shown) !== audience(now)) ||
   (seenByOthers(now) && !seenByOthers(shown)) ||
   now.eventStatus !== shown.eventStatus ||
   now.publication !== shown.publication ||
@@ -94,6 +117,10 @@ function ReplyForm({ event, day: picked, fetch, session, again, onReply, own = f
   const id = useId();
   const note = useRef<HTMLTextAreaElement>(null);
   const [sending, setSending] = useState(false);
+  const hosted = event.url.includes("/hosted/events/");
+  const { disabled: disconnected } = useNeedsConnection();
+  const offline = hosted && disconnected && session?.mode !== "demo";
+  const [consent, agree] = useState<string>();
   const date = useMemo(() => {
     const first = firstDate(event);
     return first && picked ? (dateOn(event, picked) ?? first) : first;
@@ -160,8 +187,15 @@ function ReplyForm({ event, day: picked, fetch, session, again, onReply, own = f
       "",
     extra: String(receipt?.additionalGuests ?? 0),
     comment: receipt?.comment ?? "",
+    ...(hosted && { sharedName: "" }),
   };
-  const { response, scope, name, extra, comment } = draft ?? initial;
+  const { response, scope, name, extra, comment, sharedName = "" } = draft ?? initial;
+  const question = JSON.stringify([audience(event), day, scope, response]);
+  const team = hosted && !!session && !!again && !!event.teamVersion && !!event.coHosts?.length;
+  const sharing = team && !offline && consent === question;
+  useEffect(() => {
+    if (offline || consent !== question) agree(undefined);
+  }, [consent, question, offline]);
   const remember = (next: ReplyDrafts) => {
     latest.current = next;
     setDrafts(next);
@@ -237,7 +271,7 @@ function ReplyForm({ event, day: picked, fetch, session, again, onReply, own = f
         <form
           onSubmit={(formEvent) => {
             formEvent.preventDefault();
-            if (sending || !active()) return;
+            if (sending || !active() || offline) return;
             const about = day && scope === "one" ? day : undefined;
             const reply: RsvpData = {
               event: entities.Event.subject(event.url),
@@ -249,6 +283,11 @@ function ReplyForm({ event, day: picked, fetch, session, again, onReply, own = f
               comment: comment.trim(),
               repliedAt: new Date(),
               ...(about && { onDate: dayDate(about) }),
+              ...(sharing &&
+                event.teamVersion && {
+                  sharedWithTeam: event.teamVersion,
+                  ...(publicName(sharedName) && { sharedName: publicName(sharedName) as string }),
+                }),
             };
             // Keep the raw fields through navigation or an account switch. Only a confirmed
             // send of this exact draft can clear it. Later edits belong to the next reply.
@@ -258,11 +297,12 @@ function ReplyForm({ event, day: picked, fetch, session, again, onReply, own = f
             // message when the retry succeeds, even if the guest has changed dates.
             const notice = { id: `${id}-reply`, position: "top-center" } as const;
             setSending(true);
+            agree(undefined);
             const canFinish = () =>
               active() || (!device.ended && !live.current && session?.resume?.() === true);
             const send = async () => {
               if (!canFinish()) return;
-              const now = (await again?.()) ?? event;
+              const now = hosted ? event : ((await again?.()) ?? event);
               if (needsAnotherLook(event, now, about) || !canFinish()) return;
               // Only the first reply has to wait for another tab: from then on both know the
               // key, and the times on the replies say which one is the last.
@@ -273,12 +313,31 @@ function ReplyForm({ event, day: picked, fetch, session, again, onReply, own = f
             };
             const post = async (now: Invitation) => {
               if (!canFinish()) return;
+              if (hosted) {
+                if (
+                  !session ||
+                  !again ||
+                  (session.mode !== "demo" && !navigator.onLine) ||
+                  !active()
+                )
+                  return;
+                now = await again();
+                if (!active() || needsAnotherLook(event, now, about)) return;
+                validateHostedEvent(now, event.organizer);
+              }
               // Tabs that opened the same invitation before either sent a reply now share a key.
               const shared =
                 (live.current && syncAnswers()) || keyIn(readAnswers(session?.webId, event.url));
               if (shared) reply.guestKey = shared;
               const result = await appendRsvp(
                 async (input, init) => {
+                  if (
+                    hosted &&
+                    (!active() ||
+                      String(input) !== new URL("rsvps/", event.url).href ||
+                      init?.method !== "POST")
+                  )
+                    throw new Error("Couldn’t confirm the reply address.");
                   const response = await fetch(input, init);
                   if (response.status === 403) throw Object.assign(new Error(), { status: 403 });
                   return response;
@@ -434,21 +493,51 @@ function ReplyForm({ event, day: picked, fetch, session, again, onReply, own = f
             !sent && <p className="ev-muted">Please reply by {moment(rsvpDeadline)}.</p>
           )}
           {/* Said before the button, so that it is read before answering. */}
-          {(!own || showsGuestList(event)) && (
-            <p className={seenByOthers(event) ? "ev-seen" : "ev-muted ev-small"}>
-              {guestListAvailable(event) ? (
-                "The host and the other guests can see your name, answer and note."
-              ) : showsGuestList(event) ? (
-                <>
-                  <strong>Anyone with the link can see your name and answer</strong> in the guest
-                  list. Only the host sees the rest.
-                </>
-              ) : (
-                "Only the host can see your reply."
-              )}
+          {team && session ? (
+            <TeamConsent
+              event={event}
+              session={session}
+              checked={sharing}
+              disabled={sending || offline}
+              change={(v) => agree(v ? question : undefined)}
+              name={sharedName}
+              edit={(sharedName) => edit({ sharedName })}
+              response={response}
+              when={
+                day && scope === "one"
+                  ? dayName
+                  : event.repeats
+                    ? "Every date"
+                    : dayText(event.startDate)
+              }
+            />
+          ) : (
+            (!own || showsGuestList(event)) && (
+              <p className={seenByOthers(event) ? "ev-seen" : "ev-muted ev-small"}>
+                {guestListAvailable(event) ? (
+                  "The host and the other guests can see your name, answer and note."
+                ) : showsGuestList(event) ? (
+                  <>
+                    <strong>Anyone with the link can see your name and answer</strong> in the guest
+                    list. Only the host sees the rest.
+                  </>
+                ) : (
+                  "Only the host can see your reply."
+                )}
+              </p>
+            )
+          )}
+          {offline && (
+            <p role="status" className="ev-muted">
+              You’re offline. Reconnect to check the hosts and send your reply.
             </p>
           )}
-          <Button type="submit" className="ev-full" aria-disabled={sending}>
+          <Button
+            type="submit"
+            className="ev-full"
+            disabled={offline}
+            aria-disabled={sending || offline}
+          >
             {sending ? "Sending…" : sent ? "Update reply" : own ? "Add me" : "Send reply"}
           </Button>
           {draft && !sending && (
@@ -463,6 +552,7 @@ function ReplyForm({ event, day: picked, fetch, session, again, onReply, own = f
                 size="sm"
                 variant="ghost"
                 onClick={() => {
+                  agree(undefined);
                   if (draft) discard(draft);
                   note.current?.focus();
                 }}
