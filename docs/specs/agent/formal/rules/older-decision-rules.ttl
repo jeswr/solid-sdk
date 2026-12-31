@@ -1,0 +1,65 @@
+# AUTHORED-BY Claude Opus 5.6
+# Where the rules of answerable-decision-semantics.ttl hold, and which rules they give way to.
+# DRAFT, NOT PUBLISHED. The rules themselves stay in that file, because the reference package
+# reads it on its own. The terms used here are declared in terms.ttl, which the package does not
+# read, so these statements stand beside the rules of the documents.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
+
+rule:admit ans:appliesUnder under:decisions.
+rule:integrity ans:appliesUnder under:decisions.
+rule:conversation ans:appliesUnder under:conversation-check.
+rule:refuse ans:appliesUnder under:decisions.
+rule:unresolved ans:appliesUnder under:decisions.
+rule:challenge ans:appliesUnder under:decisions.
+rule:replace ans:appliesUnder under:decisions.
+rule:resolve ans:appliesUnder under:decisions.
+rule:hold-sender ans:appliesUnder under:decisions-14-december.
+rule:hold-objection ans:appliesUnder under:decisions-14-december.
+rule:go ans:appliesUnder under:decisions.
+rule:stop ans:appliesUnder under:decisions.
+rule:step-up ans:appliesUnder under:decisions.
+rule:refer ans:appliesUnder under:decisions.
+rule:blocked ans:appliesUnder under:decisions.
+rule:record-unavailable ans:appliesUnder under:decisions-14-december.
+rule:ask-other-party ans:appliesUnder under:decisions-14-december.
+rule:items ans:appliesUnder under:decisions.
+rule:not-curable ans:appliesUnder under:decisions-14-december.
+rule:configured ans:appliesUnder under:decisions.
+rule:confidence ans:appliesUnder under:decisions.
+rule:corroboration ans:appliesUnder under:decisions.
+rule:meaning ans:appliesUnder under:decisions.
+rule:needed-replaceable ans:appliesUnder under:decisions.
+rule:uncovered ans:appliesUnder under:decisions.
+rule:source-blocked ans:appliesUnder under:decisions.
+rule:unstructured ans:appliesUnder under:decisions.
+rule:absent ans:appliesUnder under:decisions.
+rule:precondition ans:appliesUnder under:decisions.
+rule:other-item ans:appliesUnder under:decisions.
+rule:dependent-action ans:appliesUnder under:decisions.
+rule:weak-approval ans:appliesUnder under:decisions.
+rule:no-principal ans:appliesUnder under:decisions.
+rule:public-request ans:appliesUnder under:unsigned-kinds.
+rule:public-request-integrity ans:appliesUnder under:unsigned-kinds.
+rule:delivery-order ans:appliesUnder under:decisions-17-december.
+rule:unknown-term ans:appliesUnder under:decisions;
+    ans:givesWayTo rule:terms-prohibited, rule:terms-not-decided.
+rule:default-terms ans:appliesUnder under:decisions.
+rule:domain-default ans:appliesUnder under:decisions.
+rule:restricted ans:appliesUnder under:decisions.
+rule:mandate ans:appliesUnder under:decisions.
+rule:scope ans:appliesUnder under:decisions.
+rule:least ans:appliesUnder under:decisions.
+rule:limits ans:appliesUnder under:decisions.
+rule:approval ans:appliesUnder under:decisions.
+rule:support ans:appliesUnder under:decisions-14-december.
+rule:record ans:appliesUnder under:decisions.
+rule:stopped ans:appliesUnder under:decisions-before-28-december.
+rule:outgoing ans:appliesUnder under:decisions.
+rule:contact ans:appliesUnder under:decisions.
+rule:gate-run ans:appliesUnder under:decisions-14-december.
+rule:comparison ans:appliesUnder under:outline-17-december.
+rule:reasons ans:appliesUnder under:core.
+rule:context-v1 ans:appliesUnder under:core.
+rule:unknown-code ans:appliesUnder under:core.
