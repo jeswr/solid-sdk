@@ -100,6 +100,39 @@ test.describe("on a phone or tablet", () => {
     await seePicture("At the harbour");
   });
 
+  test("Keep full title stays above the phone keyboard", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/notes");
+    await capture(page, "Spring", "Order bulbs");
+    const dialog = await openNote(page, "Spring");
+    const title = "🌼".repeat(240);
+    const field = dialog.getByRole("textbox", { name: "Note title", exact: true });
+    await field.fill(title);
+    await keyboardOverlay(page, 370);
+    const keep = dialog.getByRole("button", { name: "Keep full title in note" });
+    await expect(field).toBeFocused();
+    await expect
+      .poll(() =>
+        keep.evaluate((button) => {
+          const { left, top, bottom, width, height } = button.getBoundingClientRect();
+          return (
+            top >= 0 &&
+            bottom <= 370 &&
+            button.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+          );
+        }),
+      )
+      .toBe(true);
+    await keep.tap();
+    await expect(field).toHaveValue(`${"🌼".repeat(99)}…`);
+    await expect(dialog.getByRole("status").first()).toHaveText("Saved");
+    await historySettled(page);
+    await page.reload();
+    const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
+    await expect(body.locator("p")).toHaveText([title, "Order bulbs"]);
+    await noSidewaysScroll(page, "long title kept in the note");
+  });
+
   test("Close saves a long draft above the phone keyboard", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/notes");

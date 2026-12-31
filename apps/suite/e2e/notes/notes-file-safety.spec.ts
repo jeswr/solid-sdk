@@ -1,8 +1,18 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { fileURLToPath } from "node:url";
 import { serializeTurtle } from "@jeswr/solid-docs";
 import { buildNote } from "../../src/apps/notes/lib/model/note";
 import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
-import { audit, capture, card, expect, folders, openNote, test } from "../fixtures/notes";
+import {
+  audit,
+  capture,
+  card,
+  expect,
+  folders,
+  openNote,
+  searchBox,
+  test,
+} from "../fixtures/notes";
 import { historySettled } from "../history";
 
 const notes = `${DEMO_ROOT}notes/`;
@@ -13,6 +23,272 @@ const savedNote = async (name: string, title: string, body: string) => {
     text: await serializeTurtle(buildNote(url, { title, body, creator: DEMO_WEBID })),
   };
 };
+
+test("a paste in the closed box keeps instructions between the lists", async ({ page }) => {
+  await page.goto("/notes");
+  const box = page.getByRole("textbox", { name: "Take a note", exact: true });
+  await box.focus();
+  const text = "Errands\n[ ] Bread\nBefore the school run\n[ ] Uniform\nAfter lunch";
+  await box.evaluate((input, text) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, text);
+  const field = page.getByRole("textbox", { name: "Note text", exact: true });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(text);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(card(page, "Errands")).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
+  await page.reload();
+  const dialog = await openNote(page, "Errands");
+  const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
+  await expect(body.getByRole("checkbox")).toHaveCount(2);
+  await expect(body).toHaveText(
+    /Bread[\s\S]*Before the school run[\s\S]*Uniform[\s\S]*After lunch/,
+  );
+});
+
+test("a full device and a refused save leave the latest words in the box", async ({ page }) => {
+  await page.goto("/notes");
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+  const field = page.getByRole("textbox", { name: "Note text", exact: true });
+  await field.fill("Travelling");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(localStorage).some(
+          (key) =>
+            key.startsWith("notes-capture-draft:") &&
+            localStorage.getItem(key)?.includes("Travelling"),
+        ),
+      ),
+    )
+    .toBe(true);
+  await page.evaluate((folder) => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Demo pod unavailable");
+    const send = pod.fetch;
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("notes-capture-draft:"))
+        throw new DOMException("Full", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+    const refuseOnce: typeof fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith(`${folder}travelling-`) && init?.method === "PUT") {
+        Object.assign(pod, { fetch: send });
+        return Promise.resolve(new Response(null, { status: 403 }));
+      }
+      return send(input, init);
+    };
+    Object.assign(pod, { fetch: refuseOnce });
+  }, notes);
+  await field.fill("Travelling\nPlatform seven");
+  await expect(page.getByText(/Keep this tab open/).first()).toBeVisible();
+  const close = page.getByRole("button", { name: "Close", exact: true });
+  await close.click();
+  await expect(page.locator(".notes-capture")).toContainText("You don't have access");
+  await expect(field).toHaveValue("Travelling\nPlatform seven");
+  await close.click();
+  await expect(card(page, "Travelling")).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
+  await page.reload();
+  await expect(card(page, "Travelling")).toContainText("Platform seven");
+  await expect(field).toHaveCount(0);
+});
+
+test("a long title can be kept in full above the original note", async ({ page }) => {
+  await page.goto("/notes");
+  await capture(page, "Flowers", "Water every evening");
+  const dialog = await openNote(page, "Flowers");
+  const title = `${"🌷".repeat(100)} <red and white>`;
+  const input = dialog.getByRole("textbox", { name: "Note title", exact: true });
+  await input.fill(title);
+  const keep = dialog.getByRole("button", { name: "Keep full title in note" });
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(keep).toBeFocused();
+  await keep.click();
+  await expect(input).toHaveValue(`${"🌷".repeat(99)}…`);
+  await expect(dialog.getByRole("status").first()).toHaveText("Saved");
+  await historySettled(page);
+  await page.reload();
+  await expect(
+    dialog.getByRole("textbox", { name: "Note body", exact: true }).locator("p"),
+  ).toHaveText([title, "Water every evening"]);
+});
+
+test("Retry finishes restoring the reminder after Undo", async ({ page }) => {
+  const title = "Water the plants";
+  await page.goto("/notes");
+  await capture(page, title, "Check the pots");
+  const plants = card(page, title);
+  const dialog = await openNote(page, title);
+  await dialog.getByRole("button", { name: "Remind me", exact: true }).click();
+  await page.getByRole("button", { name: /^Tomorrow morning/ }).click();
+  await expect(dialog.locator("time")).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(plants).toHaveCount(0);
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeVisible();
+  await page.evaluate((notes) => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Demo pod unavailable");
+    const send = pod.fetch;
+    const once: typeof fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (
+        url.startsWith(`${notes}water-the-plants-`) &&
+        init?.method === "PUT" &&
+        new Headers(init.headers).has("if-match")
+      ) {
+        Object.assign(pod, { fetch: send });
+        return Promise.resolve(new Response(null, { status: 403 }));
+      }
+      return send(input, init);
+    };
+    Object.assign(pod, { fetch: once });
+  }, notes);
+  await undo.click();
+  await expect(page.getByText("You don't have access.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(plants.locator("time")).toBeVisible();
+  await expect(plants).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
+  await page.reload();
+  await expect(plants.locator("time")).toBeVisible();
+});
+
+test("a new capture goes straight to a create-only write", async ({ page }) => {
+  await page.goto("/notes");
+  // Let the one-time creation of the folders and its change notifications finish first.
+  await capture(page, "Travel", "Thursday");
+  await historySettled(page);
+  await page.reload();
+  await expect(card(page, "Travel")).toBeVisible();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Ferry ticket");
+  await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Sail at five");
+  await page.evaluate((notes) => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Demo pod unavailable");
+    const send = pod.fetch;
+    const folders = [notes, `${notes}archive/`, `${notes}.trash/`];
+    let reads = 0;
+    const intercept: typeof fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && folders.includes(url)) reads++;
+      if (method === "PUT" && url.startsWith(`${notes}ferry-ticket-`)) {
+        sessionStorage.setItem("capture-reads", String(reads));
+        sessionStorage.setItem(
+          "capture-condition",
+          new Headers(init?.headers).get("if-none-match") ?? "",
+        );
+        Object.assign(pod, { fetch: send });
+      }
+      return send(input, init);
+    };
+    Object.assign(pod, { fetch: intercept });
+  }, notes);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(card(page, "Ferry ticket")).toHaveAttribute("aria-busy", "false");
+  expect(await page.evaluate(() => sessionStorage.getItem("capture-reads"))).toBe("0");
+  expect(await page.evaluate(() => sessionStorage.getItem("capture-condition"))).toBe("*");
+  await historySettled(page);
+  await page.reload();
+  await expect(card(page, "Ferry ticket")).toContainText("Sail at five");
+});
+
+test("a replay keeps the edited note moved during its write", async ({ page }) => {
+  const id = "3f2a9c1e-7b4d-4e2a-9f00-1234567890ab";
+  const active = `${notes}crossing-3f2a9c1e7b4d.ttl`;
+  const archived = `${notes}archive/crossing-3f2a9c1e7b4d-2.ttl`;
+  await page.goto("/notes");
+  await expect(page.getByRole("textbox", { name: "Take a note", exact: true })).toBeVisible();
+  await page.evaluate(
+    ({ id, webId, podRoot }) => {
+      localStorage.setItem(
+        "notes-capture-draft:closed",
+        JSON.stringify({
+          webId,
+          podRoot,
+          tabId: "closed",
+          updatedAt: Date.now() - 60_000,
+          title: "Crossing",
+          body: "At eleven",
+          labels: [],
+          pinned: false,
+          colour: "default",
+          noteId: id,
+          maybeSaved: true,
+        }),
+      );
+    },
+    { id, webId: DEMO_WEBID, podRoot: DEMO_ROOT },
+  );
+  await page.reload();
+  const retry = page.getByRole("button", { name: "Save anyway", exact: true });
+  await expect(retry).toBeEnabled();
+  const moved = await serializeTurtle(
+    buildNote(archived, {
+      title: "New crossing",
+      body: "<p>At midday</p>",
+      instanceId: id,
+      creator: DEMO_WEBID,
+      now: new Date(Date.now() - 60_000),
+    }),
+  );
+  await page.evaluate(
+    ({ active, destination, moved }) => {
+      const pod = window.__suiteDemoPod;
+      if (!pod) throw new Error("Demo pod unavailable");
+      const send = pod.fetch;
+      let version: string | null = null;
+      const intercept: typeof fetch = async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url === active && init?.method === "PUT") {
+          const stored = await send(destination, {
+            method: "PUT",
+            headers: { "content-type": "text/turtle", "if-none-match": "*" },
+            body: moved,
+          });
+          if (!stored.ok) throw new Error("Could not move note");
+          const result = await send(input, init);
+          version = result.headers.get("etag");
+          return result;
+        }
+        if (url === active && init?.method === "DELETE") {
+          if (!version || version !== new Headers(init.headers).get("if-match"))
+            throw new Error("Missing the exact version of the replay");
+          const result = await send(input, init);
+          if (result.ok) sessionStorage.setItem("replay-retracted", "yes");
+          return result;
+        }
+        return send(input, init);
+      };
+      Object.assign(pod, { fetch: intercept });
+    },
+    { active, destination: archived, moved },
+  );
+  await retry.click();
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("replay-retracted")))
+    .toBe("yes");
+  await expect(retry).toHaveCount(0);
+  await expect(card(page, "Crossing")).toHaveCount(0);
+  await page.goto("/notes/archive");
+  await expect(card(page, "New crossing")).toContainText("At midday");
+  expect(await page.evaluate((url) => window.__suiteDemoPod?.has(url), active)).toBe(false);
+});
 
 test("a late delete after a failed archive cannot erase the note", async ({ page }) => {
   await page.goto("/notes");
@@ -49,6 +325,69 @@ test("a late delete after a failed archive cannot erase the note", async ({ page
   await expect(dialog.getByRole("textbox", { name: "Note body", exact: true })).toContainText(
     "Train at ten",
   );
+});
+
+test("search shows and opens the picture described in the note", async ({ page }) => {
+  await page.goto("/notes");
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Seaside");
+  await page
+    .getByRole("textbox", { name: "Note text", exact: true })
+    .fill("A long walk\n".repeat(65));
+  const chooser = page.getByLabel("Choose images", { exact: true });
+  const file = fileURLToPath(new URL("../fixtures/notes-image.svg", import.meta.url));
+  await chooser.setInputFiles(file);
+  await page.getByRole("textbox", { name: "Description of image 1" }).fill("Puffins");
+  await chooser.setInputFiles(file);
+  await page.getByRole("textbox", { name: "Description of image 2" }).fill("The lighthouse");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  const walk = card(page, "Seaside");
+  await expect(walk).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
+  await page.reload();
+  await expect(walk.getByRole("img", { name: "Puffins" })).toBeVisible();
+  const search = await searchBox(page);
+  await search.fill("lighthouse");
+  await search.press("Enter");
+  await expect(walk.locator("mark")).toHaveText("lighthouse");
+  await expect(walk.getByRole("img", { name: "The lighthouse" })).toBeVisible();
+  const dialog = await openNote(page, "Seaside");
+  await expect(dialog.getByRole("img", { name: "The lighthouse" })).toBeInViewport();
+});
+
+test("a discarded upload expires after 30 days and the saved picture stays", async ({ page }) => {
+  await page.goto("/notes");
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Kent garden");
+  const images = () =>
+    page.evaluate(
+      () =>
+        window.__suiteDemoPod
+          ?.snapshot()
+          .resources.map(([url]) => url)
+          .filter((url) => url.includes("/notes/media/")) ?? [],
+    );
+  const before = await images();
+  const chooser = page.getByLabel("Choose images", { exact: true });
+  const file = fileURLToPath(new URL("../fixtures/notes-image.svg", import.meta.url));
+  await chooser.setInputFiles(file);
+  await page.getByRole("button", { name: "Remove image 1", exact: true }).click();
+  const removed = (await images()).filter((url) => !before.includes(url));
+  expect(removed).toHaveLength(1);
+  await chooser.setInputFiles(file);
+  await page.getByRole("textbox", { name: "Description of image 1" }).fill("Fruit trees");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(card(page, "Kent garden")).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
+  await page.reload();
+  await expect(card(page, "Kent garden").getByRole("img", { name: "Fruit trees" })).toBeVisible();
+  const all = await images();
+  expect(all).toHaveLength(before.length + 2);
+  expect(all).toContain(removed[0]);
+  await page.clock.setFixedTime(new Date(Date.now() + 31 * 86_400_000));
+  await page.reload();
+  await expect(card(page, "Kent garden").getByRole("img", { name: "Fruit trees" })).toBeVisible();
+  await expect.poll(images).toEqual(all.filter((url) => !removed.includes(url)));
 });
 
 test("clean-up keeps a recording linked while an image is being deleted", async ({ page }) => {

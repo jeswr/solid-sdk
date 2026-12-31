@@ -113,13 +113,15 @@ const CardText = memo(
     useEffect(() => {
       setFiles(noteImages(body, podRoot));
     }, [body, podRoot]);
-    const cover = files.find(({ src }) => !isRecording(src));
+    const { sought } = props;
+    const picture =
+      sought && files.find(({ src, alt }) => !isRecording(src) && matchSpans(alt, sought).length);
+    const cover = picture ?? files.find(({ src }) => !isRecording(src));
     const recordings = files.filter(({ src }) => isRecording(src)).map(({ alt }) => readLabel(alt));
     // An item ticked here stays where it is until the card is drawn afresh, so that a slip of
     // the finger can be put right.
     const [recent, setRecent] = useState<ReadonlySet<number>>(new Set());
     const items = checklistItems(body);
-    const { sought } = props;
     const found = new Set(
       sought
         ? items.flatMap((item, index) => (matchSpans(item.text, sought).length ? [index] : []))
@@ -136,6 +138,8 @@ const CardText = memo(
     const matchingName =
       sought &&
       recordings.find(({ name }) => name !== heading && matchSpans(name, sought).length)?.name;
+    const description =
+      picture && cardExcerpt(heading || "", picture.alt, EXCERPT_LINES_WITH_ITEMS, sought);
     return (
       <>
         <button
@@ -152,6 +156,11 @@ const CardText = memo(
           >
             {heading ? <Marked text={heading} sought={sought} /> : "Untitled note"}
           </h3>
+          {description && (
+            <p dir="auto" className="notes-excerpt">
+              <Marked text={description} sought={sought} />
+            </p>
+          )}
           {matchingName && (
             <p className="notes-excerpt">
               <Mic size={14} aria-hidden="true" /> <Marked text={matchingName} sought={sought} />

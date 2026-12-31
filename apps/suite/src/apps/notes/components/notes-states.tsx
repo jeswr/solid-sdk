@@ -8,7 +8,7 @@ import { StickyNote } from "lucide-react";
 import Link from "next/link";
 import { dateLocale } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { NO_ACCESS } from "../lib/model/errors";
+import { isCopyReview, NO_ACCESS } from "../lib/model/errors";
 
 export type NotesView = "active" | "archived" | "trashed" | "label" | "search" | "reminders";
 
@@ -226,6 +226,7 @@ export function NotesDeviceStatus({
               <li key={capture.id}>
                 <span dir="auto">{capture.input.title || "Untitled note"}</span>{" "}
                 {capture.error === NO_ACCESS && <span>{NO_ACCESS}</span>}
+                {isCopyReview(capture.error) && <span>{capture.error}</span>}
                 <Button
                   size="sm"
                   variant="ghost"

@@ -7,7 +7,13 @@ import { Parser, Store } from "n3";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { buildDocument, parseDocument } from "../src/apps/docs/lib/model/document";
 import type { StoredDocument } from "../src/apps/docs/lib/model/store";
-import { NoteConflictError, NoteMoveBlockedError } from "../src/apps/notes/lib/model/errors";
+import {
+  CHECK_COPIES,
+  NoteConflictError,
+  NoteMoveBlockedError,
+  NoteMoveCleanupError,
+  NoteMoveUncertainError,
+} from "../src/apps/notes/lib/model/errors";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { formatDay } from "../src/lib/dates";
 import { encodeRef } from "../src/lib/refs";
@@ -204,6 +210,7 @@ it("opens the capture bar from the first-run primary action", async () => {
     "default",
     [],
     expect.any(String),
+    "first",
   );
 });
 
@@ -242,6 +249,7 @@ it("submits a nonempty capture on keyboard navigation unmount, once", async () =
     "default",
     [],
     expect.any(String),
+    "first",
   );
 });
 
@@ -260,6 +268,7 @@ it("captures unsupported checklist markers literally when keyboard navigation re
     "default",
     [],
     expect.any(String),
+    "first",
   );
 });
 
@@ -336,6 +345,7 @@ it("keeps a failed capture editable, and does not resubmit an unfinished Close o
     "default",
     [],
     expect.any(String),
+    "first",
   );
   await act(() => first.reject(new Error("Offline")));
   expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Note text"]')?.value).toBe(line);
@@ -350,6 +360,7 @@ it("keeps a failed capture editable, and does not resubmit an unfinished Close o
     "default",
     [],
     expect.any(String),
+    "first",
   );
   await ui.unmount();
   expect(create).toHaveBeenCalledTimes(2);
@@ -969,6 +980,53 @@ it("opens pictures directly at phone widths and keeps the open note when the pic
     release();
     vi.stubGlobal("matchMedia", before);
   }
+});
+
+it("offers to put an overlong title in the note without cutting off words or changing the original body", async () => {
+  const target = note();
+  target.body = "<p><strong>Keep this</strong></p>";
+  const { save } = mocks.context.store as { save: ReturnType<typeof vi.fn> };
+  await mount(h(NoteDialog, { note: target }));
+  const long = `${"🍓".repeat(100)} <ripe>`;
+  await fill("Note title", long);
+  expect(document.body.textContent).toContain("This title is too long");
+  await click(button("Close"));
+  expect(mocks.context.closeNote).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+  const keep = button("Keep full title in note");
+  expect(document.activeElement).toBe(keep);
+  await click(keep);
+  expect(document.body.textContent).not.toContain("This title is too long");
+  expect(mocks.editor?.getText()).toBe(`${long}\n\nKeep this`);
+  await click(button("Close"));
+  expect(save).toHaveBeenCalledExactlyOnceWith(
+    target,
+    expect.objectContaining({
+      title: `${"🍓".repeat(99)}…`,
+      body: `<p>${"🍓".repeat(100)} &lt;ripe&gt;</p>${target.body}`,
+    }),
+    target.etag,
+  );
+  expect(mocks.context.closeNote).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [new NoteMoveUncertainError("from", "to", { cause: new Error() }), CHECK_COPIES],
+  [
+    new NoteMoveCleanupError("to", [new Error(), { status: 403 }], { cause: new Error() }),
+    `You don't have access. ${CHECK_COPIES}`,
+  ],
+])("keeps the editor open and explains an unconfirmed move (%s)", async (error, message) => {
+  const original = note();
+  mocks.context.move = vi.fn().mockRejectedValue(error);
+  await mount(h(NoteDialog, { note: original }));
+  await click(button("Delete"));
+  expect(mocks.toast.error).toHaveBeenCalledWith(message);
+  expect(mocks.context.closeNote).not.toHaveBeenCalled();
+  expect(mocks.context.refresh).toHaveBeenCalledOnce();
+  expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Note title"]')?.readOnly).toBe(
+    false,
+  );
 });
 
 it("locks the mounted editor on a 403 save and keeps the local text available", async () => {

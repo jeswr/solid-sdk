@@ -488,6 +488,22 @@ it("pastes and drops images through the same accessible upload dialog", async ()
   expect(mocks.editor?.getJSON().content?.filter((node) => node.type === "image")).toHaveLength(2);
 });
 
+it("uses the picture found as the cover and shows the matching words in a long description", async () => {
+  const caption = `${"Marshes ".repeat(60)}near the reedbed`;
+  const second = `${POD}notes/media/drawing.png`;
+  const { note, fetchImpl } = await fixture(
+    body() + body("https://other.example/notes/media/bird.png", "Reedbed") + body(second, caption),
+  );
+  fetchImpl.mockClear();
+  const ui = await mount(h(NoteCard, { note, sought: { query: "reedbed" } }));
+  expect(ui.host.querySelector("mark")?.textContent).toBe("reedbed");
+  expect(ui.host.querySelector("img")?.alt).toBe(caption);
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([second]);
+  await ui.render(h(NoteCard, { note }));
+  expect(ui.host.querySelector("img")?.alt).toBe("A bird");
+  expect(ui.host.querySelector("mark")).toBeNull();
+});
+
 it("highlights a matching recording name on a result without fetching audio", async () => {
   const { note, fetchImpl } = await fixture(
     body(`${POD}notes/media/song.webm`, "Blackbird (0:14)"),

@@ -5,8 +5,10 @@
 import { z } from "zod";
 import { onDiscardUnsaved } from "@/lib/session/device-storage";
 import type { NotesStore, StoredNote } from "../lib/model/store";
+import type { CaptureDraft } from "../lib/offline/capture-drafts";
 import { CAPTURE_DRAFT_PREFIX } from "../lib/offline/keys";
 import { noteDraftSchema, storedNoteSchema } from "../lib/offline/stored-note";
+import { fitNoteTitle } from "../lib/ui/capture";
 import { createPendingDrafts, type PendingDraft } from "./pending-drafts";
 
 const draft = noteDraftSchema;
@@ -68,6 +70,12 @@ function getTabId(webId: string): string {
 /** Independent tabs own independent durable snapshots, including for the same note. */
 export function createDraftRegistry(webId: string, seams: RegistrySeams) {
   const { storage, now, tabId = getTabId(webId) } = seams;
+  // One per storage in this tab. When browser storage refuses a draft this is its
+  // only copy after a route change. Never offer it to a different account or pod.
+  const unsavedCaptures = new Map<
+    string,
+    { saved: CaptureDraft; version: { current: string | null } }
+  >();
   const key = `suite.notes.pending-drafts.${webId}`;
   const prefix = `${key}:`;
   const heartbeat = () => {
@@ -326,7 +334,7 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
       for (const orphan of independent) {
         try {
           const { draft } = orphan.record.snapshot;
-          await create({ ...draft, title: `${draft.title} (recovered)` });
+          await create({ ...draft, ...fitNoteTitle(`${draft.title} (recovered)`, draft.body) });
           for (const claim of orphan.record.claims ?? []) {
             if (!claim.key.startsWith(`${prefix}${note.url}:`)) continue;
             try {
@@ -399,6 +407,7 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
   const keptAt = (url: string) => persisted.get(url)?.updatedAt;
   return {
     ...pending,
+    unsavedCaptures,
     tabId,
     heartbeat,
     release,
@@ -412,7 +421,27 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
 }
 export type DraftRegistry = ReturnType<typeof createDraftRegistry>;
 const registries = new Map<string, DraftRegistry>();
-onDiscardUnsaved((webId) => registries.get(webId)?.forget());
+onDiscardUnsaved((webId) => {
+  const drafts = registries.get(webId);
+  drafts?.unsavedCaptures.clear();
+  drafts?.forget();
+});
+
+/** Open capture boxes can be ahead of device storage, or storage may be full. */
+export const openCaptures = new Set<() => string>();
+
+export function unsavedPictureTexts(webId: string) {
+  const pending = getPendingDrafts(webId);
+  return [
+    ...Array.from(openCaptures, (read) => read()),
+    ...Array.from(pending.unsavedCaptures.values(), ({ saved }) => JSON.stringify(saved)),
+    ...pending
+      .all()
+      .flatMap(({ note, draft }) =>
+        [draft, note, ...note.revisions].flatMap(({ title, body }) => [title ?? "", body]),
+      ),
+  ];
+}
 
 /** One registry per browser document; storage survives reload even if its PUT is cancelled. */
 export function getPendingDrafts(webId: string): DraftRegistry {
@@ -451,6 +480,10 @@ export function getPendingDrafts(webId: string): DraftRegistry {
     });
     window.addEventListener("beforeunload", (event) => {
       pending.beforeUnload(event);
+      if (pending.unsavedCaptures.size) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
       leaving();
     });
     document.addEventListener("visibilitychange", () => {

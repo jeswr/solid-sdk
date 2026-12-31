@@ -4,6 +4,7 @@ import { encodeRef } from "@/lib/refs";
 
 /** What a move puts after a name that is taken in the other folder (`MAX_CAPTURE_NAMES`). */
 const TAKEN = /^(?:-(?:[2-9]|[1-9]\d+|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}))+\.ttl$/;
+export const movedSuffix = (suffix: string) => TAKEN.test(suffix);
 const PLACE = /\/notes\/(?:archive\/|\.trash\/)?([^/]+)$/;
 
 /**
@@ -55,7 +56,7 @@ export function noteChoices<T extends { url: string }>(notes: readonly T[], url:
   const stems = addresses.map((address) => address.slice(0, -4));
   return same.concat(
     notes.filter((note) =>
-      stems.some((stem) => note.url.startsWith(stem) && TAKEN.test(note.url.slice(stem.length))),
+      stems.some((stem) => note.url.startsWith(stem) && movedSuffix(note.url.slice(stem.length))),
     ),
   );
 }

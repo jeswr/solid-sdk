@@ -817,7 +817,7 @@ it("follows a private note with the account, up to becoming its editor and losin
 });
 
 /** Words this person typed in somebody else's note, kept by a tab that was closed since. */
-function keptWords(url: string, status: string) {
+function keptWords(url: string, status: string, title = "Trip") {
   localStorage.setItem(
     `suite.notes.pending-drafts.${session.webId}:${url}:closed-tab`,
     JSON.stringify({
@@ -828,7 +828,7 @@ function keptWords(url: string, status: string) {
       revision: "one",
       snapshot: {
         note: { ...note, url, title: "Trip", body: "<p>Tent</p>" },
-        draft: { title: "Trip", body: "<p>Tent and rope</p>", labels: [] },
+        draft: { title, body: "<p>Tent and rope</p>", labels: [] },
         status,
       },
     }),
@@ -883,6 +883,25 @@ it.each([
   );
   await vi.waitFor(() => expect(document.body.textContent).not.toContain(keptText));
   expect(keptKeys()).toEqual([]);
+});
+
+it("rescues a long title when the original note can no longer be opened", async () => {
+  const at = await followed();
+  const title = "🎒".repeat(105);
+  keptWords(at.url, "read-only", `${title} <packing>`);
+  const { own, unmount } = await reopened(at);
+  await vi.waitFor(() => expect(document.body.textContent).toContain(keptText));
+  await click(button("Save as my own note"));
+  await vi.waitFor(async () =>
+    expect(await own()).toMatchObject([
+      {
+        title: `${"🎒".repeat(99)}…`,
+        body: `<p>${title} &lt;packing&gt;</p><p>Tent and rope</p>`,
+      },
+    ]),
+  );
+  expect(keptKeys()).toEqual([]);
+  await unmount();
 });
 
 it("offers refused words before the account is asked, and discards them when told to", async () => {

@@ -41,18 +41,22 @@ export function useFoundWord(
     if (!query) return;
     const word = foundWord(editor.state.doc, query);
     if (!word) {
-      // A recording's name belongs to the player, outside the editor's text.
+      // Recording names and picture descriptions sit outside the editor's text.
       const timer = setTimeout(() => {
         if (editor.isDestroyed) return;
         const names = [
-          ...editor.view.dom.querySelectorAll<HTMLElement>(".notes-recording .notes-voice-title"),
+          ...editor.view.dom.querySelectorAll<HTMLElement>(
+            ".notes-recording .notes-voice-title, img.docs-private-image[alt]",
+          ),
         ];
+        const label = (name: HTMLElement) => name.getAttribute("alt") ?? name.textContent;
         const matching = (close: boolean) =>
-          names.find((name) => matchSpans(name.textContent, { query, close }).length);
-        const player = matching(false) ?? matching(true);
-        if (!player) return;
-        player.scrollIntoView({ block: "center" });
-        latest.current.announce(`Showing the recording "${player.textContent}"`);
+          names.find((name) => matchSpans(label(name), { query, close }).length);
+        const file = matching(false) ?? matching(true);
+        if (!file) return;
+        file.scrollIntoView({ block: "center" });
+        const kind = file.tagName === "IMG" ? "picture" : "recording";
+        latest.current.announce(`Showing the ${kind} "${label(file)}"`);
       }, 50);
       return () => clearTimeout(timer);
     }

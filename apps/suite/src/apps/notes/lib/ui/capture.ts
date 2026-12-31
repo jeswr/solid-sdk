@@ -1,11 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { type ChecklistItem, parseQuickCapture } from "../capture";
+// AUTHORED-BY GPT-6.3 Astra
+import { type ChecklistItem, captureLines } from "../capture";
 import { countsUp } from "./capture-text";
 import { levelRows } from "./task-tree";
 
+export const NOTE_TITLE_LIMIT = 200;
+
 /** Fit the document's UTF-16 title limit without splitting a visible character. */
-export function captureTitle(line: string, limit = 200): string {
+export function captureTitle(line: string, limit = NOTE_TITLE_LIMIT): string {
   if (line.length <= limit) return line;
   let prefix = "";
   for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
@@ -86,21 +89,41 @@ function linesHtml(lines: readonly string[]): string {
 export const imagesHtml = (images: readonly CaptureImage[]) =>
   images.map(({ src, alt }) => `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`).join("");
 
+/** A title that needs shortening stays in full in its own paragraph, including list markers. */
+export function fitNoteTitle(title: string, body: string) {
+  const short = captureTitle(title);
+  return { title: short, body: short === title ? body : `<p>${escapeHtml(title)}</p>${body}` };
+}
+
 /**
  * What was typed as a title and lines of text. Without a title, a first line that can be one
  * becomes the title and leaves the text, so nothing is said twice. A line that is too long, or
  * that starts a list, stays in the text.
  */
-function titleAndLines(title: string, lines: string[]): { title: string; lines: string[] } {
+function titleAndLines<T extends string | ChecklistItem>(title: string, lines: T[]) {
   const given = title.trim();
-  if (given) {
-    const short = captureTitle(given);
-    return { title: short, lines: short === given ? lines : [given, ...lines] };
-  }
-  const first = lines[0]?.trim();
+  if (given) return { title: given, lines };
+  const first = typeof lines[0] === "string" && lines[0].trim();
   if (!first || captureTitle(first) !== first || !linesHtml([first]).startsWith("<p>"))
     return { title: "", lines };
   return { title: first, lines: lines.slice(1) };
+}
+
+/** Instructions between checklist sections must still be between them when reopened. */
+function orderedHtml(lines: readonly (string | ChecklistItem)[]) {
+  const prose: string[] = [];
+  const tasks: ChecklistItem[] = [];
+  let html = "";
+  for (const line of lines) {
+    if (typeof line === "string") {
+      if (tasks.length) html += taskListHtml(tasks.splice(0));
+      prose.push(line);
+    } else {
+      if (prose.length) html += linesHtml(prose.splice(0));
+      tasks.push(line);
+    }
+  }
+  return html + linesHtml(prose) + taskListHtml(tasks);
 }
 
 /** Undefined when there is nothing to keep. Throws on checkbox markers it can't read. */
@@ -114,20 +137,14 @@ export function captureToNote(
   const listed = items?.some((item) => item.text.trim());
   if (!title.trim() && !(items ? listed : text.trim()))
     return pictures ? { title: "", body: pictures } : undefined;
-  if (items)
-    return {
-      title: title.trim(),
-      body: taskListHtml(items.filter((item) => item.text.trim())) + pictures,
-    };
   // Ticked items of a list that became text can still be set in under others.
-  const flat = text.replace(/^[ \t]+(?=(?:- )?\[[ x]\] )/gm, "");
-  // Under a title of its own the first line is text like any other.
-  const parsed = flat.trim()
-    ? parseQuickCapture(title.trim() ? `\n${flat}` : flat)
-    : { title: "", body: "", items: [] };
-  const typed = `${parsed.title}\n${parsed.body}`.split("\n").filter((line) => line.trim());
-  const note = titleAndLines(title, typed);
-  return { title: note.title, body: linesHtml(note.lines) + taskListHtml(parsed.items) + pictures };
+  const lines =
+    items ?? (text.trim() ? captureLines(text.replace(/^[ \t]+(?=(?:- )?\[[ x]\] )/gm, "")) : []);
+  const note = titleAndLines(
+    title,
+    lines.filter((line) => (typeof line === "string" ? line : line.text).trim()),
+  );
+  return fitNoteTitle(note.title, orderedHtml(note.lines) + pictures);
 }
 
 /** The same, for text that can no longer be corrected: what can't be read stays as typed. */
@@ -144,9 +161,9 @@ export function recoveredNote(
       title,
       text.split(/\r?\n|\r/).filter((line) => line.trim()),
     );
-    return {
-      title: note.title,
-      body: note.lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") + imagesHtml(images),
-    };
+    return fitNoteTitle(
+      note.title,
+      note.lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") + imagesHtml(images),
+    );
   }
 }

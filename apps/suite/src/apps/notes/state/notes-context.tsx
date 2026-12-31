@@ -26,11 +26,15 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { reportAppQueue } from "@/shell/lib/app-queues";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { useOutboxSession } from "@/shell/sync/outbox-session";
 import { NoteFailures } from "../components/note-failures";
 import { ShareNote } from "../components/share-note";
+import { ImageCleanupBlockedError, outboxWaiting } from "../lib/image-cleanup";
 import {
   accessDenied,
+  moveReview,
   NO_ACCESS,
+  NoteConflictError,
   NoteMoveBlockedError,
   NoteMoveCleanupError,
   NoteMoveUncertainError,
@@ -43,6 +47,7 @@ import {
   togglePinned,
 } from "../lib/model/prefs";
 import {
+  type CaptureKey,
   createNotesStore,
   type NoteChanges,
   type NoteFailure,
@@ -57,7 +62,7 @@ import {
 import { createNoteCopies } from "../lib/offline/copies";
 import { notesSnapshotKey } from "../lib/offline/snapshot";
 import { toggleChecklistItem } from "../lib/ui/checklist";
-import { getPendingDrafts, HEARTBEAT_TTL } from "./draft-registry";
+import { getPendingDrafts, HEARTBEAT_TTL, unsavedPictureTexts } from "./draft-registry";
 import { useNotesMutations } from "./mutations";
 import { useNotesOffline } from "./offline";
 import { useNotesOfflineChanges } from "./offline-changes";
@@ -111,6 +116,7 @@ function useNotesValue(session: PodSession) {
         }),
         podRoot: session.storageUrl,
         webId: session.webId,
+        active: session.active,
         ...(copies ? { copies } : {}),
         saved: (url, from, to) => rebaseRef.current(url, from, to),
         changed: (before, after, sent) => notePicturesChanged(pictures, before, after, sent),
@@ -133,31 +139,40 @@ function useNotesValue(session: PodSession) {
   });
   patches.current = { active: loadedActive, archived: loadedArchived, trashed: loadedTrashed };
   /** This device's own acknowledged write goes into the lists without reading them all again. */
-  const commit = useCallback((previous: StoredNote | undefined, saved: StoredNote | undefined) => {
-    for (const location of ["active", "archived", "trashed"] as const)
-      patches.current[location].patch((notes) => {
-        const place = saved?.location === location ? saved : undefined;
-        const index = place ? notes.findIndex((note) => note.url === place.url) : -1;
-        // An answer that arrives late never replaces a newer version of the note.
-        if (
-          place &&
-          index >= 0 &&
-          (notes[index]?.localGeneration ?? 0) > (place.localGeneration ?? 0)
-        )
-          return notes;
-        const rest = notes.filter((note) => note.url !== previous?.url || note.url === place?.url);
-        if (!place) return rest.length === notes.length ? notes : rest;
-        return index >= 0
-          ? rest.map((note) => (note.url === place.url ? place : note))
-          : [...rest, place];
-      });
-  }, []);
+  const commit = useCallback(
+    (previous: StoredNote | undefined, saved: StoredNote | undefined, capture?: string) => {
+      for (const location of ["active", "archived", "trashed"] as const)
+        patches.current[location].patch((notes) => {
+          const place = saved?.location === location ? saved : undefined;
+          const index = place ? notes.findIndex((note) => note.url === place.url) : -1;
+          // An answer that arrives late never replaces a newer version of the note.
+          if (
+            place &&
+            index >= 0 &&
+            (notes[index]?.localGeneration ?? 0) > (place.localGeneration ?? 0)
+          )
+            return notes;
+          // A list started during a replay may contain the short-lived copy
+          // that the replay has since withdrawn in favour of a moved note.
+          const rest = notes.filter(
+            (note) =>
+              note.url === place?.url ||
+              (note.url !== previous?.url && (!capture || note.instanceId !== capture)),
+          );
+          if (!place) return rest.length === notes.length ? notes : rest;
+          return index >= 0
+            ? rest.map((note) => (note.url === place.url ? place : note))
+            : [...rest, place];
+        });
+    },
+    [],
+  );
   const mutations = useNotesMutations(store, refresh, commit);
   const createNow = async (
     input: NoteChanges,
     pinned: boolean,
     value: NoteColour,
-    key?: string,
+    key?: CaptureKey,
     saved?: StoredNote,
   ): Promise<StoredNote> => {
     const note = saved ?? (await mutations.create(input, key));
@@ -586,6 +601,16 @@ function useNotesValue(session: PodSession) {
     void work().catch((error) => {
       if (session.active?.() === false) return;
       if (error instanceof NoteMoveBlockedError) reportError(error);
+      else if (error instanceof NoteMoveUncertainError || error instanceof NoteMoveCleanupError) {
+        toast.error(moveReview(error));
+        void refresh();
+      }
+      // A conflict while saving the draft stops a move before its mutation
+      // can explain it. A stale move itself has already refreshed the list.
+      else if (error instanceof NoteConflictError) {
+        if (pending.get(error.url)?.status === "conflict")
+          toast.error("This note changed somewhere else. Open it to review your changes.");
+      }
       // Trying again can't help until the waiting changes are saved.
       else if (error instanceof TooManyQueuedChangesError) toast.error(error.message);
       else
@@ -682,6 +707,39 @@ export function NotesWriter({ session, done }: { session: PodSession; done(): vo
 }
 export function NotesProvider({ session, children }: { session: PodSession; children: ReactNode }) {
   const value = useNotesValue(session);
+  const { allRead, store } = value;
+  const outbox = useOutboxSession();
+  useEffect(() => {
+    if (!allRead || (session.mode !== "demo" && !outbox)) return;
+    let open = true;
+    const live = () =>
+      open && store.incomplete === 0 && session.active?.() !== false && navigator.onLine;
+    const denied = () => {
+      if (live()) toast.error("You don't have access. Couldn't clear discarded files.");
+    };
+    void store
+      .tidyUploads(
+        live,
+        () => unsavedPictureTexts(session.webId),
+        outboxWaiting(() => outbox, session.mode === "demo"),
+      )
+      .then(
+        (result) => {
+          if (result?.denied) denied();
+        },
+        (error) => {
+          // Interrupted checks leave the files and their receipts for a later visit.
+          if (
+            accessDenied(error) ||
+            (error instanceof ImageCleanupBlockedError && error.message.startsWith(NO_ACCESS))
+          )
+            denied();
+        },
+      );
+    return () => {
+      open = false;
+    };
+  }, [allRead, outbox, session, store]);
   return (
     <Context value={value}>
       {children}

@@ -235,6 +235,7 @@ it("records only on request, pauses out of sight, previews privately and keeps a
     "default",
     [],
     expect.any(String),
+    "first",
   );
   await ui.unmount();
 });
@@ -742,7 +743,7 @@ it("disables Discard once Close starts saving the recording", async () => {
   });
 });
 
-async function reopenDuringUpload() {
+async function reopenDuringUpload(full?: "leaving" | "returning") {
   recoveredCapture();
   const upload = deferred<string>();
   store.uploadImage.mockReturnValueOnce(upload.promise);
@@ -751,7 +752,18 @@ async function reopenDuringUpload() {
   await click(button("Stop"));
   await click(button("Add to note"));
   expect(store.uploadImage).toHaveBeenCalledOnce();
+  const block = () => {
+    const proto = Object.getPrototypeOf(localStorage) as Storage;
+    const original = proto.setItem;
+    vi.spyOn(proto, "setItem").mockImplementation(function (this: Storage, key, text) {
+      if (key.startsWith("notes-capture-draft:"))
+        throw new DOMException("Full", "QuotaExceededError");
+      original.call(this, key, text);
+    });
+  };
+  if (full === "leaving") block();
   await first.unmount();
+  if (full === "returning") block();
   const next = await mount(<CaptureBar />);
   expect(next.host.querySelector("textarea")?.value).toBe("Confidential");
   return { next, upload };
@@ -784,6 +796,24 @@ it.each([
     `<p>Keep the new words</p><img src="${src}" alt="Voice note (0:01)">`,
   );
   expect(localCaptures()).toEqual([]);
+});
+
+it.each([
+  "leaving",
+  "returning",
+] as const)("keeps the pending recording with its words when device storage fills up while %s", async (when) => {
+  const { upload, next } = await reopenDuringUpload(when);
+  await fill("Note text", "Our meeting moved to Friday");
+  await click(button("Save anyway"));
+  expect(create).not.toHaveBeenCalled();
+  await act(() => upload.resolve(src));
+  expect(create).toHaveBeenCalledOnce();
+  expect(create.mock.calls[0]?.[0]).toMatchObject({
+    title: "Private meeting",
+    body: `<p>Our meeting moved to Friday</p><img src="${src}" alt="Voice note (0:01)">`,
+  });
+  expect(localCaptures()).toEqual([]);
+  await next.unmount();
 });
 
 it("waits for a reopened draft's pending recording before saving the new words", async () => {
@@ -865,6 +895,7 @@ it("closes once after the last voice bytes arrive, keeping both the words and th
     "default",
     [{ id: expect.any(String), voice: true, alt: "Voice note (0:01)" }],
     expect.any(String),
+    "first",
   );
   const kept = await createPictureStore(webId).read(create.mock.calls[0]?.[3][0].id);
   expect(await kept?.text()).toBe("words");
@@ -896,6 +927,7 @@ it("keeps the words and final voice bytes once when a different list replaces th
     "default",
     [],
     expect.any(String),
+    "first",
   );
   expect(leavingNeedsWarning()).toBe(false);
 });

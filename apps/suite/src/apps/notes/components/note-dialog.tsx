@@ -49,14 +49,21 @@ import { syncBody } from "../editor/sync-body";
 import { noteRecordings, notesMediaContainer, withoutRecordings } from "../lib/images";
 import { movedNote, notesLinkingTo } from "../lib/links";
 import { noteVersion, noticesFetch } from "../lib/live-note";
-import { accessDenied, NO_ACCESS, NoteMoveBlockedError } from "../lib/model/errors";
+import {
+  accessDenied,
+  moveReview,
+  NO_ACCESS,
+  NoteMoveBlockedError,
+  NoteMoveCleanupError,
+  NoteMoveUncertainError,
+} from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
 import { queueErrorMessage } from "../lib/offline/change-queue";
 import { reminderInput } from "../lib/reminders/dates";
 import { noteHref } from "../lib/shared-note";
-import { captureTitle } from "../lib/ui/capture";
+import { captureTitle, fitNoteTitle, NOTE_TITLE_LIMIT } from "../lib/ui/capture";
 import { checklistItems } from "../lib/ui/checklist";
 import { downloadFile } from "../lib/ui/download";
 import { getPendingDrafts } from "../state/draft-registry";
@@ -68,7 +75,7 @@ import { type NoteMove, useMoveWithUndo } from "../state/undo-move";
 import { goneFrom, lookAtNote, useLiveNote } from "../state/use-live-note";
 import { useNoteDraft } from "../state/use-note-draft";
 import { ChecklistActions } from "./checklist-actions";
-import { ColourPicker, ConfirmDialog, LabelChips, LabelPicker } from "./controls";
+import { ColourPicker, ConfirmDialog, LabelChips, LabelPicker, LongTitleChoice } from "./controls";
 import { useNoteDrawing } from "./drawing";
 import { LinkPopover } from "./link-popover";
 import { NoteDocsActions } from "./note-docs-actions";
@@ -92,6 +99,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     store,
     notes = [],
     commit,
+    refresh,
     create,
     session,
     prefs,
@@ -184,7 +192,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   };
   const [now, setNow] = useState(() => Date.now());
   const titleInput = useRef<HTMLTextAreaElement>(null);
+  const shorten = useRef<HTMLButtonElement>(null);
   const trashed = note.location === "trashed";
+  const longTitle = !trashed && !viewOnly && draft.title.length > NOTE_TITLE_LIMIT;
   const readOnly = trashed || busy || !!viewOnly || historyOpen;
   const canRestore = useRef(false);
   canRestore.current = !trashed && !viewOnly;
@@ -334,6 +344,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
    * says when a change is still not saved. Changes that need a review keep the note open.
    */
   const close = () => {
+    if (longTitle) {
+      shorten.current?.focus();
+      return;
+    }
     if (status === "conflict" && !viewOnly) {
       reviewChoice.current?.focus();
       return;
@@ -349,7 +363,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
       .catch((error) => {
         if (session.active?.() === false) return;
         if (error instanceof NoteMoveBlockedError) reportError(error);
-        else if (accessDenied(error)) toast.error(NO_ACCESS);
+        else if (error instanceof NoteMoveUncertainError || error instanceof NoteMoveCleanupError) {
+          toast.error(moveReview(error));
+          void refresh();
+        } else if (accessDenied(error)) toast.error(NO_ACCESS);
         else toast.error("Couldn't complete that action. Your note is still here.");
         unlock();
       });
@@ -424,10 +441,12 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         setChangedAgain(true);
         return false;
       });
-    } catch {
+    } catch (error) {
       if (session.active?.() === false) return;
       setCheck((value) => value + 1);
-      toast.error("Couldn't save your choice. Your words are still here.");
+      toast.error(
+        accessDenied(error) ? NO_ACCESS : "Couldn't save your choice. Your words are still here.",
+      );
     } finally {
       unlock();
     }
@@ -437,7 +456,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     if (keep) {
       try {
         await create(
-          { title: draft.title, body: draft.body, labels: draft.labels },
+          { ...fitNoteTitle(draft.title, draft.body), labels: draft.labels },
           prefs.pinned.includes(note.url),
           prefs.colours[note.url] ?? "default",
         );
@@ -445,9 +464,11 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           getPendingDrafts(session.webId).discard(note.url, draft);
           return;
         }
-      } catch {
+      } catch (error) {
         if (session.active?.() === false) return;
-        toast.error("Couldn't save a new note. Your words are still here.");
+        toast.error(
+          accessDenied(error) ? NO_ACCESS : "Couldn't save a new note. Your words are still here.",
+        );
         unlock();
         return;
       }
@@ -622,8 +643,8 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         <div className="notes-dialog-bar">
           <p className="notes-dialog-status">
             <span role="status" aria-live="polite">
-              {statusText}
-              {status === "failed" && !viewOnly && !waiting && (
+              {longTitle ? "Shorten the title to save" : statusText}
+              {!longTitle && status === "failed" && !viewOnly && !waiting && (
                 <Button variant="link" disabled={busy} onClick={() => void retry()}>
                   Retry
                 </Button>
@@ -659,6 +680,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           rows={1}
           className="notes-title-input"
           aria-label="Note title"
+          aria-invalid={longTitle || undefined}
           placeholder="Title"
           value={draft.title}
           readOnly={readOnly}
@@ -674,6 +696,17 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             if (editor) showCaret(editor.view);
           }}
         />
+        {longTitle && (
+          <LongTitleChoice
+            button={shorten}
+            draft={draft}
+            disabled={readOnly}
+            onKeep={(words) => {
+              change(words);
+              titleInput.current?.focus();
+            }}
+          />
+        )}
         {[
           { ref: picker.input, "aria-label": "Choose note image", accept: picker.accept },
           // Opens the phone's own camera, which asks for no permission.

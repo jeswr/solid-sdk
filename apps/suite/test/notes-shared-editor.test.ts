@@ -263,6 +263,29 @@ async function together(body = "<p>One</p><p>Two</p>") {
   return { bob, note, session, ui, refuse, onGone, mine, type };
 }
 
+it("keeps an overlong title in full in the shared note without changing its other words", async () => {
+  const { note, bob, ui } = await together();
+  const title = `1. ${"🍐".repeat(105)} <large>`;
+  const input = document.querySelector("textarea") as HTMLTextAreaElement;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+      input,
+      title,
+    );
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(alertText()).toContain("This title is too long");
+  await click(buttonNamed("Keep full title in note"));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Saved for everyone"), 4000);
+  expect(input.value.length).toBeLessThanOrEqual(200);
+  expect(await bob.read(note.url)).toMatchObject({
+    title: input.value,
+    body: `<p>1. ${"🍐".repeat(105)} &lt;large&gt;</p>${note.body}`,
+  });
+  await ui.unmount();
+});
+
 it("offers to keep unsent words as a note of one's own when the owner takes writing away", async () => {
   // The draft used to stay in this browser for good, with no way to save or clear it.
   const { note, refuse, mine, type, bob } = await together(

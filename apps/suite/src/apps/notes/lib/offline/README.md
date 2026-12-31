@@ -57,8 +57,18 @@ after it, holds the note with this identity (an earlier attempt whose answer was
 or another tab), that note is adopted even if it was edited since; any other resource
 moves on to the next suffix. After 20 names (`MAX_CAPTURE_NAMES`) it gives up with an
 error that is not a network failure, so the note is marked failed instead of retried for ever. A note already in the pod is shown once, even before its
-queue entry is removed. Notes checks active notes, Archive and Trash for the same capture
-ID before replaying a save. This keeps a lost reply from bringing back a moved note.
+queue entry is removed. A newly generated ID needs no folder reads before this conditional
+write. A known name, a refused create because the name is taken, or a replay goes through
+the identity check in active notes, Archive and Trash. The first-attempt flag is never kept
+in a draft or queued note. After writing a replay Notes searches once more, including
+names with repeated number or UUID suffixes. A new link at an old name cannot be
+overwritten. A duplicate made by that replay can be removed only after the other note
+is confirmed and with `If-Match` on the replay's exact version. A move of the replay
+itself can have the same creation time, so when both addresses still exist the two
+copies are left for review. If storage accepted the write but the check or rollback
+failed, the draft waits for review too. A partial list cannot clear it and leaving the
+page does not send it again. An older draft that has no room to record its identity
+stays on this device until the capture box can offer it.
 
 An unreachable pod (only fetch's own rejection counts) stops the drain and leaves every
 note waiting, however long the outage lasts; the drain is tried again with a backoff, on
@@ -90,9 +100,12 @@ its address recorded before the next one, so a send that stops half-way uploads 
 twice. A picture that can no longer be read from the device is left out and the person is told.
 Adding a picture to an open note still needs a connection.
 
-A recording keeps its file ID through retries, including retries from the device queue.
-If a previous attempt left a file there, Notes checks its format and bytes before using it.
-Discarding a draft removes its local recordings unless another draft or queued note needs them.
+Pictures and recordings keep their file IDs through retries, including from the device queue.
+If a previous attempt left a file there, Notes checks its bytes before using it. Discarding a
+draft removes its local files unless another draft or queued note needs them. For uploads
+that storage accepted before or after Discard, `suite.notes.uploads.v1:` holds the account,
+storage, file name, version (or a checksum), size and time. It holds no content. See the 30-day checks in
+the Notes README. Even a local id without an address protects its file during clean-up.
 
 A server that cuts off a picture it finds too large looks like one that can't be reached. When a
 note's picture gets no answer, a small request says which it is: if the pod answers that, the

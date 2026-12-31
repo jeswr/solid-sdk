@@ -219,6 +219,24 @@ it("does not rewrite an unchanged draft when persisting changes to another note"
   expect(localStorage.getItem(`${key}:${note.url}:tab-b`)).toBe(newer);
 });
 
+it("keeps the whole title when a recovery suffix would take it over the note limit", async () => {
+  let clock = 1_000;
+  const left = await independent("tab-a", () => clock);
+  const title = "X".repeat(200);
+  left.change(note, { ...draft, title }, vi.fn());
+  clock = 32_000;
+  const receiver = await independent("receiver", () => clock);
+  receiver.change(note, draft, vi.fn());
+  const create = vi.fn().mockResolvedValue(note);
+  await receiver.recover(note, create);
+  expect(create).toHaveBeenCalledExactlyOnceWith({
+    ...draft,
+    title: `${title.slice(0, 199)}…`,
+    body: `<p>${title} (recovered)</p>${draft.body}`,
+  });
+  expect(localStorage.getItem(noteKey)).toBeNull();
+});
+
 it("loads the newest orphan into the editor and saves every other orphan separately before clearing keys", async () => {
   let clock = 1_000;
   const now = () => clock;

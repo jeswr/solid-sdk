@@ -8,9 +8,10 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { NoteCaptureUncertainError } from "../lib/model/errors";
 import type { NoteLocation } from "../lib/model/note";
 import type { NoteColour } from "../lib/model/prefs";
-import type { NoteChanges, NotesStore, StoredNote } from "../lib/model/store";
+import type { CaptureKey, NoteChanges, NotesStore, StoredNote } from "../lib/model/store";
 import { listCaptureDrafts } from "../lib/offline/capture-drafts";
 import {
   drainCaptureQueue,
@@ -41,7 +42,7 @@ type Create = (
   input: NoteChanges,
   pinned: boolean,
   colour: NoteColour,
-  key?: string,
+  key: CaptureKey,
   saved?: StoredNote,
 ) => Promise<StoredNote>;
 
@@ -242,21 +243,23 @@ export function useNotesOffline(options: {
     kept: readonly QueuedPicture[],
     pinned: boolean,
     colour: NoteColour,
-    id: string,
+    key: CaptureKey,
     progress?: (pictures: QueuedPicture[]) => void,
   ) => {
     // An earlier save can have succeeded before its reply was lost. Check the
     // pod lists before sending any files, including after a move to Trash.
-    for (const list of [active, archived, trashed]) {
-      const saved = list.data?.find((note) => note.instanceId === id);
-      if (saved) {
-        // The first write may have landed before its pin and colour were saved.
-        await createRef.current(input, pinned, colour, id, saved);
-        tidyPictures(kept.map((picture) => picture.id));
-        return saved;
-      }
+    const matches = [active, archived, trashed].flatMap(
+      (list) => list.data?.filter((note) => note.instanceId === key.id) ?? [],
+    );
+    if (matches.length > 1) throw new NoteCaptureUncertainError();
+    const [saved] = matches;
+    if (saved) {
+      // The first write may have landed before its pin and colour were saved.
+      await createRef.current(input, pinned, colour, key, saved);
+      tidyPictures(kept.map((picture) => picture.id));
+      return saved;
     }
-    if (!kept.length) return createRef.current(input, pinned, colour, id);
+    if (!kept.length) return createRef.current(input, pinned, colour, key);
     const { html, missing } = await sendPictures(kept, {
       read: pictures.read,
       upload: (picture, id) => store.uploadImage(picture, id),
@@ -266,7 +269,7 @@ export function useNotesOffline(options: {
       { ...input, body: (input.body ?? "") + html },
       pinned,
       colour,
-      id,
+      key,
     );
     const noun = kept.some(({ voice }) => voice) ? "file" : "picture";
     if (missing && session.active?.() !== false)
@@ -333,7 +336,7 @@ export function useNotesOffline(options: {
                 entry.pictures ?? [],
                 entry.pinned,
                 entry.colour,
-                entry.id,
+                { id: entry.id, first: false },
                 (sent) => {
                   // Whatever the drain writes about this entry next keeps the addresses too.
                   const changes = { pictures: sent, tries: undefined };
@@ -391,12 +394,16 @@ export function useNotesOffline(options: {
     colour: NoteColour,
     kept: readonly QueuedPicture[] = [],
     /** The note's identity: asked again with the same one, the pod gets no second note. */
-    id: string = crypto.randomUUID(),
+    suppliedId?: string,
+    /** Only when the caller minted the id synchronously for this first attempt. */
+    attempt?: "first",
   ) => {
+    const id = suppliedId ?? crypto.randomUUID();
+    const key = { id, first: suppliedId === undefined || attempt === "first" };
     let waitingPictures = kept;
     if (latestOnline.current) {
       try {
-        return await createWith(input, kept, pinned, colour, id, (sent) => {
+        return await createWith(input, kept, pinned, colour, key, (sent) => {
           waitingPictures = sent;
         });
       } catch (error) {

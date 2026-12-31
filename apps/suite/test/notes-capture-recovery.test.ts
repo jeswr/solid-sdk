@@ -176,6 +176,7 @@ it.each([
       "default",
       [],
       expect.any(String),
+      "first",
     );
     expect(localStorage.getItem(key)).toBeNull();
   }
@@ -481,6 +482,7 @@ it("offers Save anyway and Discard for a capture that may already have been save
     "default",
     [],
     expect.any(String),
+    "first",
   );
   expect(localStorage.getItem(key)).toBeNull();
   expect(second.host.querySelector("textarea")).toBeNull();
@@ -566,6 +568,226 @@ it("does not re-create from an old toast after a later bar saved the draft", asy
   // The first failure's toast must not create the note a second time.
   await act(() => retry());
   expect(create).toHaveBeenCalledTimes(2);
+});
+
+function refuseDraftWrites() {
+  const storage = Object.getPrototypeOf(localStorage) as Storage;
+  const original = storage.setItem;
+  return vi.spyOn(storage, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key.startsWith("notes-capture-draft:"))
+      throw new DOMException("Full", "QuotaExceededError");
+    original.call(this, key, value);
+  });
+}
+
+function promptOnLeaving() {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+it("keeps newer words over a stale device copy when both storage and the save fail", async () => {
+  const create = vi.fn().mockRejectedValueOnce({ status: 403 }).mockResolvedValue({});
+  mocks.context.create = create;
+  const { CaptureBar, key } = await page();
+  const ui = await mount(h(CaptureBar));
+  await enter(ui.host, "Older words");
+  await act(() => vi.advanceTimersByTime(210));
+  expect(JSON.parse(localStorage.getItem(key) as string).body).toBe("Older words");
+  const full = refuseDraftWrites();
+  await enter(ui.host, "Older words and today's changes");
+  await act(() => vi.advanceTimersByTime(210));
+  expect(ui.host.textContent).toContain("Keep this tab open");
+  expect(promptOnLeaving()).toBe(true);
+  await close(ui.host);
+  expect(ui.host.querySelector("textarea")?.value).toBe("Older words and today's changes");
+  expect(ui.host.textContent).toContain("You don't have access");
+  expect(JSON.parse(localStorage.getItem(key) as string).body).toBe("Older words");
+  full.mockRestore();
+  await close(ui.host);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(create.mock.calls[1]?.[0].title).toBe("Older words and today's changes");
+  expect(create.mock.calls[1]?.[4]).toBe(create.mock.calls[0]?.[4]);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(promptOnLeaving()).toBe(false);
+  await ui.unmount();
+});
+
+it("brings the only copy back after navigation when the device refuses the draft", async () => {
+  const writing = deferred<StoredNote>();
+  const create = vi.fn().mockReturnValueOnce(writing.promise).mockResolvedValue({});
+  mocks.context.create = create;
+  const { CaptureBar, key } = await page();
+  const full = refuseDraftWrites();
+  const first = await mount(h(CaptureBar));
+  await enter(first.host, "First line\nThese are the only words");
+  // No time for the delayed draft write before leaving.
+  expect(promptOnLeaving()).toBe(true);
+  await first.unmount();
+  await act(() => writing.reject(new Error("Offline")));
+  expect(promptOnLeaving()).toBe(true);
+  expect(localStorage.getItem(key)).toBeNull();
+  const second = await mount(h(CaptureBar, { label: "Shopping" }));
+  expect(second.host.querySelector("textarea")?.value).toBe("First line\nThese are the only words");
+  expect(second.host.textContent).toContain("Keep this tab open");
+  full.mockRestore();
+  await act(() => vi.advanceTimersByTime(210));
+  expect(second.host.textContent).not.toContain("Keep this tab open");
+  expect(JSON.parse(localStorage.getItem(key) as string).body).toBe(
+    "First line\nThese are the only words",
+  );
+  expect(promptOnLeaving()).toBe(false);
+  await close(second.host);
+  expect(create.mock.calls[1]?.[4]).toBe(create.mock.calls[0]?.[4]);
+  expect(localStorage.getItem(key)).toBeNull();
+  await second.unmount();
+});
+
+it.each([
+  "full",
+  "available",
+])("never replaces a different storage's draft when space to move it aside is %s on Close", async (space) => {
+  const firstPod = "https://first.example/";
+  mocks.context.session = { webId, storageUrl: "https://second.example/" };
+  const { CaptureBar, key, id } = await page();
+  const other = JSON.stringify({
+    webId,
+    podRoot: firstPod,
+    tabId: id,
+    title: "",
+    body: "That other private note",
+    pinned: false,
+    labels: [],
+    colour: "default",
+    updatedAt: 1,
+  });
+  localStorage.setItem(key, other);
+  const full = refuseDraftWrites();
+  const second = await mount(h(CaptureBar));
+  expect(second.host.querySelector("textarea")).toBeNull();
+  full.mockRestore();
+  await enter(second.host, "My new note");
+  await act(() => vi.advanceTimersByTime(210));
+  expect(second.host.textContent).toContain("Keep this tab open");
+  expect(localStorage.getItem(key)).toBe(other);
+  const blocked = space === "full" ? refuseDraftWrites() : undefined;
+  await close(second.host);
+  if (space === "full") expect(localStorage.getItem(key)).toBe(other);
+  else {
+    // Close makes the slot available. The other draft can now move aside,
+    // under a new tab ID, before the next capture takes this tab's slot.
+    expect(localStorage.getItem(key)).toBeNull();
+    const keys = Object.keys(localStorage).filter((key) => key.startsWith("notes-capture-draft:"));
+    expect(keys).toHaveLength(1);
+    const moved = keys[0] as string;
+    expect(JSON.parse(localStorage.getItem(moved) as string)).toEqual({
+      ...JSON.parse(other),
+      tabId: moved.slice("notes-capture-draft:".length),
+    });
+  }
+  blocked?.mockRestore();
+  expect(mocks.context.create).toHaveBeenCalledTimes(1);
+  await second.unmount();
+  mocks.context.session = { webId, storageUrl: firstPod };
+  const first = await mount(h(CaptureBar));
+  expect(first.host.querySelector("textarea")?.value).toBe("That other private note");
+  await close(first.host);
+  expect(mocks.context.create).toHaveBeenLastCalledWith(
+    { title: "That other private note", body: "", labels: [] },
+    false,
+    "default",
+    [],
+    expect.any(String),
+    "first",
+  );
+  expect(localStorage.getItem(key)).toBeNull();
+  await first.unmount();
+});
+
+it("keeps an uncertain capture for review through a partial list refresh and navigation", async () => {
+  const { CaptureBar, key } = await page();
+  const { CHECK_COPIES, NoteCaptureUncertainError } = await import(
+    "../src/apps/notes/lib/model/errors"
+  );
+  const create = vi
+    .fn()
+    .mockRejectedValueOnce(new NoteCaptureUncertainError({ cause: { status: 403 } }))
+    .mockResolvedValue({});
+  mocks.context.create = create;
+  const ui = await mount(h(CaptureBar));
+  await enter(ui.host, "Ferry\nCheck the tide");
+  await close(ui.host);
+  const warning = `You don't have access. ${CHECK_COPIES}`;
+  expect(ui.host.querySelector('[role="alert"]')?.textContent).toBe(warning);
+  expect(mocks.toast.error).toHaveBeenLastCalledWith(warning);
+  await ui.unmount();
+  expect(create).toHaveBeenCalledTimes(1);
+  const id = create.mock.calls[0]?.[4];
+  expect(JSON.parse(localStorage.getItem(key) as string)).toMatchObject({
+    noteId: id,
+    maybeSaved: true,
+    body: "Ferry\nCheck the tide",
+  });
+  mocks.context.active = { data: [{ instanceId: id }] };
+  mocks.context.archived = { loading: true };
+  const next = await mount(h(CaptureBar));
+  expect(next.host.querySelector("textarea")?.value).toBe("Ferry\nCheck the tide");
+  expect(next.host.querySelector('[role="alert"]')?.textContent).toBe(warning);
+  expect(create).toHaveBeenCalledTimes(1);
+  const confirm = [...next.host.querySelectorAll("button")].find(
+    (button) => button.textContent === "Save anyway",
+  );
+  await click(confirm as HTMLButtonElement);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(create.mock.calls[1]).toEqual([
+    { title: "Ferry", body: "<p>Check the tide</p>", labels: [] },
+    false,
+    "default",
+    [],
+    id,
+  ]);
+  expect(localStorage.getItem(key)).toBeNull();
+  await next.unmount();
+});
+
+it("leaves an extra draft waiting when there is no space to save its first identity", async () => {
+  const { CaptureBar, id, key } = await page();
+  const draft = {
+    webId,
+    tabId: "earlier",
+    title: "",
+    labels: [],
+    pinned: false,
+    colour: "default",
+    body: "Only copy",
+    updatedAt: 1,
+  };
+  const earlier = "notes-capture-draft:earlier";
+  localStorage.setItem(earlier, JSON.stringify(draft));
+  localStorage.setItem(key, JSON.stringify({ ...draft, tabId: id, body: "Newer", updatedAt: 2 }));
+  const storage = Object.getPrototypeOf(localStorage) as Storage;
+  const original = storage.setItem;
+  const full = vi.spyOn(storage, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (key === earlier) throw new DOMException("Full", "QuotaExceededError");
+    original.call(this, key, value);
+  });
+  const ui = await mount(h(CaptureBar));
+  expect(ui.host.querySelector("textarea")?.value).toBe("Newer");
+  expect(mocks.context.create).not.toHaveBeenCalled();
+  expect(localStorage.getItem(earlier)).toBe(JSON.stringify(draft));
+  full.mockRestore();
+  await close(ui.host);
+  expect(mocks.context.create).toHaveBeenCalledTimes(1);
+  expect(ui.host.querySelector("textarea")?.value).toBe("Only copy");
+  expect(JSON.parse(localStorage.getItem(key) as string)).toMatchObject({ body: "Only copy" });
+  await close(ui.host);
+  expect(mocks.context.create).toHaveBeenCalledTimes(2);
+  expect(localStorage.getItem(key)).toBeNull();
+  await ui.unmount();
 });
 
 it("still retries from the toast when browser storage cannot be read", async () => {
@@ -661,6 +883,7 @@ it.each([
     "default",
     [],
     expect.any(String),
+    "first",
   );
   mocks.context.session = { webId };
   const back = await mount(h(CaptureBar));

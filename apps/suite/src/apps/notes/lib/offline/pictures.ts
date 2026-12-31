@@ -66,8 +66,15 @@ export function createPictureStore(webId: string, now: () => number = Date.now) 
           return;
         }
         const kept: KeptPicture[] = await settled(store.getAll());
-        for (const { id, added } of kept)
-          if (gone.includes(id) || (!named.has(id) && now() - added > UNUSED_MS)) store.delete(id);
+        for (const { id, added } of kept) {
+          // Another tab may have named this id since the queue was read,
+          // even if one note has finished sending its copy.
+          if (
+            (gone.includes(id) || (!named.has(id) && now() - added > UNUSED_MS)) &&
+            !picturesWait(webId, undefined, id)
+          )
+            store.delete(id);
+        }
       }).catch(() => undefined);
     },
   };

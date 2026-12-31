@@ -380,6 +380,36 @@ describe("undoing moves", () => {
       "unarchive",
     );
   });
+  it("retries a refused reminder on the restored note, then finishes Undo without moving it again", async () => {
+    const reminder = "2030-01-01T08:00:00.000Z";
+    notes = [note("Alpha", { reminder, repeat: "weekly" }), note("Beta")];
+    let retry!: () => Promise<unknown>;
+    mocks.context = {
+      ...mocks.context,
+      notes,
+      attempt: (work: typeof retry) => {
+        retry = work;
+      },
+    };
+    ui = await mount(tree());
+    for (const title of ["Alpha", "Beta"])
+      await click(card(title).querySelector('input[type="checkbox"]') as Element);
+    await click(button("Delete"));
+    const save = store().mutations.save;
+    save.mockRejectedValueOnce({ status: 403 });
+    await undo();
+    await expect(retry()).rejects.toMatchObject({ status: 403 });
+    const restored = save.mock.calls[0]?.[0];
+    await retry();
+    expect(store().move.mock.calls.map(([item, action]) => `${action} ${item.title}`)).toEqual([
+      "trash Alpha",
+      "trash Beta",
+      "restore Alpha",
+      "restore Beta",
+    ]);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith(restored, { reminder, repeat: "weekly" });
+  });
   it("brings back several notes at once, with the reminder Trash cleared", async () => {
     notes = [note("Alpha", { reminder: "2030-01-01T08:00:00.000Z" }), note("Beta")];
     mocks.context = { ...mocks.context, notes };

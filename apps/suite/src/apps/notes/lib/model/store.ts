@@ -32,11 +32,13 @@ import {
 } from "../../../docs/lib/model/type-index";
 import { verifyPrivateIndexAccess } from "../../../docs/lib/model/type-index-access";
 import { readSharing } from "../../../drive/lib/sharing";
-import { NoteImageCleanup } from "../image-cleanup";
+import { NoteImageCleanup, type WaitingWrites } from "../image-cleanup";
 import { notesMediaContainer } from "../images";
+import { movedSuffix } from "../links";
 import { mergeNotes } from "../merge";
 import type { NoteCopies, NoteCopy } from "../offline/copies";
 import { isNetworkFailure, markUnreachable } from "../offline/snapshot";
+import { unfinishedUploads } from "../offline/uploads";
 import { deleteLabel, mergeLabels } from "../organise/labels";
 import { uploadRecording } from "../recordings";
 import { createBrowserFiredStore, type FiredReminderStore } from "../reminders/fired-store";
@@ -44,6 +46,7 @@ import type { NoteRepeat } from "../reminders/repeat";
 import { reminderKey } from "../reminders/scheduler";
 import { type NoteAction, reduceNoteState } from "../state";
 import {
+  NoteCaptureUncertainError,
   NoteConflictError,
   NoteMoveBlockedError,
   NoteMoveCleanupError,
@@ -62,6 +65,12 @@ import { digest, noteDigest } from "./note-digest";
 
 /** The most names a create or a move tries before it gives up. */
 export const MAX_CAPTURE_NAMES = 20;
+
+/** Only a key just minted for this submission can take the short path. Never persisted. */
+export type CaptureKey = { id: string; first: boolean };
+
+const noteGone = (error: unknown) =>
+  error instanceof RdfFetchError && (error.status === 404 || error.status === 410);
 
 export interface StoredNote extends Note {
   etag: string | null;
@@ -99,6 +108,8 @@ export interface NotesStoreOptions {
   fetch: typeof fetch;
   podRoot: string;
   webId: string;
+  /** A late upload must not put an account record back after sign-out. */
+  active?: (() => boolean) | undefined;
   now?: () => Date;
   fired?: FiredReminderStore;
   /** Notes read before, kept on this device; without them every note is read on opening. */
@@ -151,6 +162,7 @@ const SECOND_TRY_MS = 500;
 export class NotesStore {
   readonly containers: Readonly<Record<NoteLocation, string>>;
   readonly imageCleanup: NoteImageCleanup;
+  private readonly uploads: ReturnType<typeof unfinishedUploads>;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => Date;
   private readonly podRoot: string;
@@ -198,6 +210,7 @@ export class NotesStore {
       archived: `${active}archive/`,
       trashed: `${active}.trash/`,
     });
+    this.uploads = unfinishedUploads(this.webId, this.podRoot, options.active);
     this.imageCleanup = new NoteImageCleanup({
       podRoot: this.podRoot,
       fetch: this.fetchImpl,
@@ -205,19 +218,29 @@ export class NotesStore {
     });
   }
 
-  async uploadImage(file: Blob, recordingId?: string): Promise<string> {
+  tidyUploads(isOnline: () => boolean, inUse: () => readonly string[], waiting: WaitingWrites) {
+    return this.imageCleanup.tidyUploads(this.uploads, isOnline, inUse, waiting);
+  }
+
+  async uploadImage(file: Blob, id?: string): Promise<string> {
+    if (id !== undefined && !/^[A-Za-z0-9-]{8,64}$/.test(id))
+      throw new RangeError("Invalid upload ID");
     await this.ensureContainers();
-    if (file.type.startsWith("audio/"))
-      return uploadRecording(file, notesMediaContainer(this.podRoot), this.fetchImpl, recordingId);
-    return uploadPodImage(file, notesMediaContainer(this.podRoot), async (input, init) => {
+    const media = notesMediaContainer(this.podRoot);
+    const upload: typeof fetch = async (input, init) => {
       // The shared uploader otherwise turns every status into the same "Upload failed".
       const response = await this.fetchImpl(input, init);
       if (response.status === 403) {
         void response.body?.cancel().catch(() => {});
         throw new ResourceWriteError(String(input), response.status);
       }
+      if (response.ok && init?.method === "PUT")
+        await this.uploads.created(String(input), response.headers.get("etag"), file);
       return response;
-    });
+    };
+    return file.type.startsWith("audio/")
+      ? uploadRecording(file, media, upload, id)
+      : uploadPodImage(file, media, upload, id);
   }
 
   private scope(url: string, location?: NoteLocation): NoteLocation {
@@ -429,6 +452,7 @@ export class NotesStore {
    * only while the pod still has these same words.
    */
   private async stored(note: Note, etag: string | null): Promise<StoredNote> {
+    this.uploads.saved(note.body);
     const localGeneration = ++this.generation;
     if (isStrongEtag(etag)) {
       const saved = { ...note, etag, localGeneration };
@@ -508,61 +532,149 @@ export class NotesStore {
   }
 
   /**
-   * Create a note at a name derived from `key`, so retrying the same capture never makes a
-   * second copy. The note records `key` as its identity (`dct:identifier`, kept across edits and
+   * Create a note at a name derived from `key`, so a retry can find the original.
+   * The note records `key` as its identity (`dct:identifier`, kept across edits and
    * moves). A name already taken by the note with that identity (an earlier attempt whose answer
    * was lost) is adopted, even if it was edited since; any other resource there moves the note
    * on to the next suffixed name, and those names are checked the same way.
    */
-  async createOnce(input: NoteChanges, key: string): Promise<StoredNote> {
+  async createOnce(input: NoteChanges, key: string, first = false): Promise<StoredNote> {
     if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) throw new RangeError("Invalid capture key");
     await this.ensureContainers();
     const stem = `${toSlug(input.title) || "note"}-${key.replaceAll("-", "").slice(0, 12).toLowerCase()}`;
-    // A move keeps the original filename, sometimes with a further suffix.
-    // The original address may be free again even though the note still exists.
-    // Read only possible matches and always check the full identity.
-    const folders = await Promise.all(
-      Object.values(this.containers).map(
-        async (container) =>
-          (await this.filesIn(container))?.filter(
-            ({ id }) =>
-              id.startsWith(container + stem) &&
-              /^(?:-\d+)*\.ttl$/.test(id.slice(container.length + stem.length)),
-          ) ?? [],
-      ),
-    );
-    const taken = new Set<string>();
-    for (const { id } of folders.flat()) {
-      const existing = await this.read(id);
-      if (existing?.instanceId === key) return existing;
-      taken.add(id.slice(id.lastIndexOf("/") + 1));
-    }
+    // For a new UUID there cannot be an earlier attempt. A name already seen in
+    // any folder still belongs to that note. A collision at PUT also goes through
+    // the full identity check, never an overwrite or a blind second create.
+    const base = `${stem}.ttl`;
+    const direct =
+      first &&
+      !Object.values(this.containers).some(
+        (folder) => this.seen.has(folder + base) || this.unread.has(folder + base),
+      );
+    let checked = direct ? undefined : await this.findCapture(stem, key);
+    if (checked?.existing) return checked.existing;
     for (let suffix = 1; suffix <= MAX_CAPTURE_NAMES; suffix++) {
-      const name = `${stem}${suffix === 1 ? "" : `-${suffix}`}.ttl`;
-      if (taken.has(name)) continue;
-      const url = this.containers.active + name;
-      const dataset = buildNote(url, {
-        ...input,
-        title: input.title ?? "",
-        instanceId: key,
-        creator: this.webId,
-        now: this.now(),
-      });
-      try {
-        const { etag } = await writeRdf(url, dataset, {
-          createOnly: true,
-          fetchImpl: this.fetchImpl,
-          prefixes: PREFIXES,
-        });
-        return await this.stored(parseNote(url, dataset, "active") as Note, etag);
-      } catch (error) {
-        if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
+      const name = suffix === 1 ? base : `${stem}-${suffix}.ttl`;
+      if (checked?.taken.has(name)) continue;
+      const saved = await this.tryCapture(input, key, name);
+      if (saved) {
+        if (!checked) return saved;
+        // The create was acknowledged. A failed check or rollback from here
+        // cannot be treated as an unsent capture and retried unattended.
+        try {
+          return await this.checkReplay(stem, key, saved);
+        } catch (cause) {
+          if (cause instanceof NoteCaptureUncertainError) throw cause;
+          throw new NoteCaptureUncertainError({ cause });
+        }
       }
-      const existing = await this.read(url);
-      if (existing?.instanceId === key) return existing;
+      // A 412 can reach us before the folder lists the winner, or just as
+      // the winner moves. Check the address itself before trusting a listing.
+      const winner = await this.read(this.containers.active + name).catch((error) => {
+        if (noteGone(error)) return null;
+        throw error;
+      });
+      if (winner?.instanceId === key) return winner;
+      if (!checked || winner === null) {
+        checked = await this.findCapture(stem, key);
+        if (checked.existing) return checked.existing;
+        if (winner === null) throw new NoteCaptureUncertainError();
+      }
     }
     // Not a network failure: the capture is marked failed instead of retried for ever.
     throw new Error("No free name for this note");
+  }
+
+  /** Moves keep the name or add a number (at the collision limit, a UUID). */
+  private async findCapture(
+    stem: string,
+    key: string,
+    except?: string,
+    retry = true,
+  ): Promise<{ existing: StoredNote | undefined; taken: Set<string> }> {
+    const folders = await Promise.all(
+      Object.values(this.containers).map(
+        async (container) =>
+          (await this.filesIn(container))?.filter(({ id }) => {
+            if (id === except || !id.startsWith(container + stem)) return false;
+            const tail = id.slice(container.length + stem.length);
+            return tail === ".ttl" || movedSuffix(tail);
+          }) ?? [],
+      ),
+    );
+    let existing: StoredNote | undefined;
+    const taken = new Set<string>();
+    for (const { id } of folders.flat()) {
+      taken.add(id.slice(id.lastIndexOf("/") + 1));
+      let note: StoredNote | undefined;
+      try {
+        note = await this.read(id);
+      } catch (error) {
+        // It may have moved between the listing and the GET. Start the search
+        // again once. A second disappearance cannot justify another write.
+        if (retry && noteGone(error)) return this.findCapture(stem, key, except, false);
+        throw error;
+      }
+      if (note?.instanceId !== key) continue;
+      if (existing) throw new NoteCaptureUncertainError();
+      existing = note;
+    }
+    return { existing, taken };
+  }
+
+  /**
+   * If-None-Match guards one URL. A move can free that URL between the search and
+   * the PUT. Only the unchanged write just acknowledged by this retry is ours
+   * to retract. Never fold two pre-existing copies or replace the moved words.
+   */
+  private async checkReplay(stem: string, key: string, saved: StoredNote) {
+    const { existing } = await this.findCapture(stem, key, saved.url);
+    if (!existing) return saved;
+    // Equal creation times can mean a move of this very PUT. Don't race the
+    // mover's rollback by removing its source while both are still present.
+    if (existing.created === saved.created) {
+      const source = await this.fetchImpl(saved.url, { method: "HEAD", cache: "no-store" });
+      if (source.status === 404 || source.status === 410) return existing;
+      if (source.status === 403) throw new ResourceWriteError(saved.url, 403);
+      throw new NoteCaptureUncertainError();
+    }
+    if (
+      !isStrongEtag(existing.etag) ||
+      !isStrongEtag(saved.etag) ||
+      existing.creator !== saved.creator ||
+      // If two replays created different active suffixes, only one can back out.
+      (existing.location === "active" &&
+        existing.created &&
+        saved.created &&
+        existing.created > saved.created)
+    )
+      throw new NoteCaptureUncertainError();
+    await this.confirmVersion(existing);
+    await this.remove(saved.url, saved.etag);
+    this.seen.delete(saved.url);
+    return existing;
+  }
+
+  private async tryCapture(input: NoteChanges, key: string, name: string) {
+    const url = this.containers.active + name;
+    const dataset = buildNote(url, {
+      ...input,
+      title: input.title ?? "",
+      instanceId: key,
+      creator: this.webId,
+      now: this.now(),
+    });
+    try {
+      const { etag } = await writeRdf(url, dataset, {
+        createOnly: true,
+        fetchImpl: this.fetchImpl,
+        prefixes: PREFIXES,
+      });
+      return await this.stored(parseNote(url, dataset, "active") as Note, etag);
+    } catch (error) {
+      if (error instanceof ResourceWriteError && error.status === 412) return undefined;
+      throw error;
+    }
   }
 
   private input(note: Note): BuildNoteInput {
@@ -627,7 +739,7 @@ export class NotesStore {
     for (let attempt = 1; ; attempt++) {
       const latest = await this.read(note.url).catch((error) => {
         // Moved or deleted since: the person decides, as for any other change they can't share.
-        if (error instanceof RdfFetchError && error.status === 404) throw conflict;
+        if (noteGone(error)) throw conflict;
         throw error;
       });
       // A deleted note's address can be reused. A different note there
@@ -714,7 +826,9 @@ export class NotesStore {
       this.unanswered.delete(note.url);
       return await this.stored(parseNote(note.url, dataset, note.location) as Note, written.etag);
     } catch (error) {
-      if (error instanceof ResourceWriteError && error.status === 412)
+      // Some storage answers "gone" rather than 412 when the note moved.
+      // Take the draft through the same conflict recovery, never recreate its URL.
+      if (error instanceof ResourceWriteError && [404, 410, 412].includes(error.status))
         throw new NoteConflictError(note.url, { cause: error });
       if (error instanceof ResourceWriteError && error.status === 403)
         throw new NotePermissionError(note.url, ++this.generation, error);
@@ -731,6 +845,25 @@ export class NotesStore {
   private validator(url: string, etag: string | null): void {
     if (typeof etag !== "string" || !/^"[\x21\x23-\x7e\x80-\xff]*"(?![\s\S])/u.test(etag))
       throw new ConcurrencyValidatorError(url);
+  }
+
+  /** A server may ignore a read precondition. Also compare the version it actually returned. */
+  private async confirmVersion(note: StoredNote, beforeDelete = false) {
+    const head = await this.fetchImpl(note.url, {
+      method: "HEAD",
+      cache: "no-store",
+      headers: { "if-match": note.etag as string },
+    });
+    if ([404, 410, 412].includes(head.status)) throw new NoteConflictError(note.url);
+    if (!head.ok) throw new ResourceWriteError(note.url, head.status);
+    const etag = head.headers.get("etag");
+    if (etag === note.etag) return;
+    // The source gets a second, mandatory If-Match on DELETE. A server
+    // that omits the HEAD validator still has to enforce that condition.
+    if (!etag && beforeDelete) return;
+    // A few servers only identify the version on a full read.
+    if (!etag && (await this.readNote(note.url))?.etag === note.etag) return;
+    throw new NoteConflictError(note.url);
   }
 
   private async remove(url: string, etag: string | null): Promise<void> {
@@ -802,12 +935,28 @@ export class NotesStore {
       throw new NoteMoveUncertainError(note.url, moved.url, {
         cause: new ConcurrencyValidatorError(moved.url),
       });
+    // A second device may have moved or replaced the destination while the
+    // PUT reply was on its way. The offline path already re-read it above.
+    if (!progress) {
+      try {
+        await this.confirmVersion(moved);
+      } catch (cause) {
+        throw new NoteMoveUncertainError(note.url, moved.url, { cause });
+      }
+    }
     this.recordOverdueIdentity(note, moved);
+    let deleting = false;
     try {
+      // If another device moved the source during our copy, retract only
+      // our own fresh, unchanged copy. A resumed move may have sent DELETE
+      // already and follows its recorded recovery path.
+      if (!progress?.copy) await this.confirmVersion(note, true);
+      deleting = true;
       await this.remove(note.url, sourceEtag);
     } catch (error) {
-      // Only explicit precondition/auth refusals establish that DELETE did not commit.
+      // Once sent, only explicit precondition/auth refusals establish that DELETE did not commit.
       const refused =
+        !deleting ||
         error instanceof NoteConflictError ||
         (error instanceof ResourceDeleteError && (error.status === 401 || error.status === 403));
       if (!refused) {
@@ -834,11 +983,7 @@ export class NotesStore {
           this.renewed.set(original, { ...note, etag, modified: movedAt.toISOString() });
           this.onSaved?.(note.url, sourceEtag as string, etag);
         } catch (verification) {
-          if (
-            verification instanceof RdfFetchError &&
-            (verification.status === 404 || verification.status === 410)
-          )
-            return moved;
+          if (noteGone(verification)) return moved;
           throw new NoteMoveUncertainError(note.url, moved.url, {
             cause: new AggregateError([error, verification]),
           });

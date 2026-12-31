@@ -73,6 +73,37 @@ it.each([
   }
 });
 
+it("opens at the picture found by description without moving the caret", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const read = vi.fn<typeof fetch>(() => new Promise(() => {}));
+  const editor = new Editor({
+    extensions: [...noteViewExtensions(read, "https://pod.example/"), FindDecorations],
+    content:
+      '<p>Garden</p><img src="https://pod.example/notes/media/one.png" alt="Tulips"><img src="https://pod.example/notes/media/two.png" alt="Peonies by the fence">',
+  });
+  const caret = editor.state.selection.from;
+  const announce = vi.fn();
+  const Opened = () => {
+    useFoundWord(editor, () => "/notes/search?q=peonies", announce);
+    return h(EditorContent, { editor });
+  };
+  const ui = await mount(h(Opened));
+  try {
+    const images = [...ui.host.querySelectorAll("img")];
+    expect(images).toHaveLength(2);
+    const scroll = vi.fn();
+    for (const image of images) image.scrollIntoView = scroll;
+    await act(() => vi.advanceTimersByTimeAsync(80));
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "center" });
+    expect(scroll.mock.contexts[0]).toBe(images[1]);
+    expect(announce).toHaveBeenCalledWith('Showing the picture "Peonies by the fence"');
+    expect(editor.state.selection.from).toBe(caret);
+  } finally {
+    await ui.unmount();
+    editor.destroy();
+  }
+});
+
 it("marks the place until something is typed, and leaves the caret alone", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const editor = editorOf("<p>Bread</p><p>Grilled seabass tonight</p>");

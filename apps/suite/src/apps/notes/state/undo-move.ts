@@ -43,17 +43,21 @@ export function useMoveWithUndo() {
         onClick: () => {
           // A retry after a failure must not move the notes that already went back.
           const waiting = [...moved];
+          let restored: StoredNote | undefined;
           attempt(async () => {
             while (waiting.length && session.active?.() !== false) {
               const { before, after } = waiting[0] as MovedNote;
-              const back = await move(after, inverse[action]);
-              waiting.shift();
-              // Trash clears a note's reminder, so undoing it sets the reminder again.
-              if (action === "trash" && before.reminder && !back.reminder)
-                await mutations.save(back, {
+              // Restoring the note and its reminder are two separate writes.
+              // If the second fails, Retry still owes it on this exact version.
+              restored ??= await move(after, inverse[action]);
+              if (session.active?.() === false) return;
+              if (action === "trash" && before.reminder && !restored.reminder)
+                await mutations.save(restored, {
                   reminder: before.reminder,
                   repeat: before.repeat ?? null,
                 });
+              restored = undefined;
+              waiting.shift();
             }
           }, "Couldn't undo this");
         },

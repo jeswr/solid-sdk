@@ -1303,6 +1303,101 @@ it("rolls back the stale destination on a concurrent source edit without a verif
   expect(s.pod.has(`${ROOT}archive/concurrent.ttl`)).toBe(false);
 });
 
+it("retracts only its own archive when a second device moved and edited the note during the copy", async () => {
+  const s = await fixture();
+  const other = createNotesStore({ ...s.options, fetch: s.pod.fetch });
+  const source = await s.store.create({ title: "Journey", body: "Old route" });
+  const target = s.store.destinationOf(source, "archive");
+  let version: string | null = null;
+  s.intercept(async (url, init) => {
+    if (url !== target || init?.method !== "PUT") return;
+    const moved = await other.trash(source);
+    await other.save(moved, { body: "New route" }, moved.etag);
+    const answer = await s.pod.fetch(url, init);
+    version = answer.headers.get("etag");
+    return answer;
+  });
+  await expect(s.store.archive(source)).rejects.toBeInstanceOf(NoteConflictError);
+  const deletes = s.calls.filter(({ method }) => method === "DELETE");
+  expect(deletes.map(({ url }) => url)).toEqual([target]);
+  expect(deletes[0]?.headers.get("if-match")).toBe(version);
+  expect(await other.list("active")).toEqual([]);
+  expect(await other.list("archived")).toEqual([]);
+  expect((await other.list("trashed")).map((note) => note.body)).toEqual(["New route"]);
+});
+
+it("retracts the staged copy when another move wins between the source check and DELETE", async () => {
+  const s = await fixture();
+  const other = createNotesStore({ ...s.options, fetch: s.pod.fetch });
+  const source = await s.store.create({ title: "Journey", body: "Old route" });
+  const target = s.store.destinationOf(source, "archive");
+  let status: number | undefined;
+  s.intercept(async (url, init) => {
+    if (url !== source.url || init?.method !== "DELETE") return;
+    const moved = await other.trash(source);
+    await other.save(moved, { body: "New route" }, moved.etag);
+    const answer = await s.pod.fetch(url, init);
+    status = answer.status;
+    return answer;
+  });
+  await expect(s.store.archive(source)).rejects.toBeInstanceOf(NoteConflictError);
+  expect(status).toBe(412);
+  const deletes = s.calls.filter(({ method }) => method === "DELETE");
+  expect(deletes.map(({ url }) => url)).toEqual([source.url, target]);
+  expect(deletes[0]?.headers.get("if-match")).toBe(source.etag);
+  expect(await other.list("active")).toEqual([]);
+  expect(await other.list("archived")).toEqual([]);
+  expect((await other.list("trashed")).map((note) => note.body)).toEqual(["New route"]);
+});
+
+it.each([
+  "removed",
+  "replaced",
+  "denied",
+] as const)("keeps the source when a just-created destination is %s before its reply arrives", async (mode) => {
+  const s = await fixture();
+  const source = await s.store.create({ title: "Tickets", body: "Saturday" });
+  const target = s.store.destinationOf(source, "archive");
+  s.intercept(async (url, init) => {
+    if (url !== target) return;
+    if (init?.method === "HEAD" && mode === "denied") return new Response(null, { status: 403 });
+    if (init?.method !== "PUT") return;
+    const response = await s.pod.fetch(url, init);
+    if (mode === "removed") {
+      await s.pod.fetch(url, {
+        method: "DELETE",
+        headers: { "if-match": response.headers.get("etag") as string },
+      });
+    } else if (mode === "replaced") {
+      await writeRdf(url, buildNote(url, { title: "Plans", body: "Sunday" }), {
+        etag: response.headers.get("etag"),
+        fetchImpl: s.pod.fetch,
+      });
+    }
+    return response;
+  });
+  const action = s.store.archive(source);
+  await expect(action).rejects.toBeInstanceOf(NoteMoveUncertainError);
+  if (mode === "denied") await expect(action).rejects.toMatchObject({ status: 403 });
+  expect(s.calls.some(({ method }) => method === "DELETE")).toBe(false);
+  expect((await s.store.read(source.url))?.body).toBe("Saturday");
+  if (mode === "replaced") expect((await s.store.list("archived"))[0]?.body).toBe("Sunday");
+});
+
+it("confirms the exact copy on a server that gives a version only on GET", async () => {
+  const s = await fixture();
+  const source = await s.store.create({ title: "Appointment", body: "Monday" });
+  s.intercept(async (url, init) => {
+    if (init?.method !== "HEAD") return;
+    const response = await s.pod.fetch(url, init);
+    response.headers.delete("etag");
+    return response;
+  });
+  const moved = await s.store.archive(source);
+  expect((await s.store.read(moved.url))?.body).toBe("Monday");
+  expect(s.pod.has(source.url)).toBe(false);
+});
+
 it.each([
   "transport",
   "http",
@@ -1398,6 +1493,32 @@ it("names where a move puts a note first, and nothing for a move that leaves it 
   expect(s.store.destinationOf(note, "unarchive")).toBeUndefined();
   // A move that no longer fits the note's place (restoring a note not in the trash) is none.
   expect(s.store.destinationOf(note, "restore")).toBeUndefined();
+});
+
+it.each([
+  404, 410, 412,
+])("keeps the edit for conflict recovery when the note moved during save and the pod answers %i", async (status) => {
+  const s = await fixture();
+  const other = createNotesStore({ ...s.options, fetch: s.pod.fetch });
+  const original = await s.store.create({ title: "Letter", body: "Dear" });
+  s.calls.length = 0;
+  s.intercept(async (url, init) => {
+    if (url !== original.url) return;
+    if (init?.method === "PUT") {
+      const moved = await other.archive(original);
+      await other.save(moved, { body: "Dear Jo" }, moved.etag);
+      return new Response(null, { status });
+    }
+    if (status === 410) return new Response(null, { status });
+  });
+  await expect(s.store.save(original, { body: "Dear Sam" }, original.etag)).rejects.toBeInstanceOf(
+    NoteConflictError,
+  );
+  expect((await other.list("archived"))[0]?.body).toBe("Dear Jo");
+  expect(await other.list("active")).toEqual([]);
+  const writes = s.calls.filter(({ method }) => method === "PUT");
+  expect(writes).toHaveLength(1);
+  expect(writes[0]?.headers.get("if-match")).toBe(original.etag);
 });
 
 it("never merges an offline edit into a different note at the same address", async () => {

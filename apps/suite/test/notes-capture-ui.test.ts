@@ -275,6 +275,32 @@ it("takes in what is pasted, dictated or composed, and what AltGr types", async 
   expect(document.activeElement).toBe(text());
 });
 
+it("keeps the line breaks of a paste into the closed box, even when there is also a picture", async () => {
+  await mount(h(CaptureBar));
+  const closed = field<HTMLInputElement>("Take a note");
+  await act(() => closed.focus());
+  const paste = transfer(
+    "paste",
+    [png()],
+    "Bakery\r\nBring a bag\r\n[ ] Bread\r\nAsk for a receipt",
+  );
+  await act(() => closed.dispatchEvent(paste));
+  expect(paste.defaultPrevented).toBe(true);
+  const text = field<HTMLTextAreaElement>("Note text");
+  expect(text.value).toBe("Bakery\nBring a bag\n[ ] Bread\nAsk for a receipt");
+  expect(document.activeElement).toBe(text);
+  expect(text.selectionStart).toBe(text.value.length);
+  await click(button("Close"));
+  expect(create().mock.calls[0]?.[0]).toEqual({
+    title: "Bakery",
+    body:
+      "<p>Bring a bag</p>" +
+      taskListHtml([{ text: "Bread", checked: false }]) +
+      "<p>Ask for a receipt</p>",
+    labels: [],
+  });
+});
+
 it("continues a typed list on Enter and ends it on an empty item", async () => {
   const ui = await mount(h(CaptureBar));
   await act(() => field("Take a note").click());
@@ -294,6 +320,7 @@ it("continues a typed list on Enter and ends it on an empty item", async () => {
     "default",
     [],
     expect.any(String),
+    "first",
   );
   await ui.unmount();
 });
@@ -371,6 +398,7 @@ it("splits, nests, moves and removes items from the keyboard, and saves the nest
     "default",
     [],
     expect.any(String),
+    "first",
   );
 });
 
@@ -457,6 +485,7 @@ it("adds images by paste, drop and button, with a description, and saves them", 
     "default",
     [],
     expect.any(String),
+    "first",
   );
   await ui.unmount();
 });
@@ -519,6 +548,7 @@ it("waits for an image on its way, and keeps the typed text if the page goes fir
     "default",
     [],
     expect.any(String),
+    "first",
   );
 });
 
@@ -606,6 +636,7 @@ it("keeps an image on this device without a connection, and gives it to the note
     "default",
     [{ id: "kept-1", alt: "Receipt" }],
     expect.any(String),
+    "first",
   );
   expect((mocks.context.store as { uploadImage: unknown }).uploadImage).not.toHaveBeenCalled();
   await take(png());
@@ -623,6 +654,9 @@ it("keeps an image on this device without a connection, and gives it to the note
   await act(async () => again.dispatchEvent(new Event("change", { bubbles: true })));
   await frame();
   expect(pictures.keep).toHaveBeenCalledTimes(3);
+  const upload = (mocks.context.store as { uploadImage: ReturnType<typeof vi.fn> }).uploadImage;
+  expect(upload.mock.calls[0]?.[1]).toEqual(expect.any(String));
+  expect(pictures.keep).toHaveBeenLastCalledWith(expect.any(File), upload.mock.calls[0]?.[1]);
   expect(document.querySelectorAll(".notes-capture-images img")).toHaveLength(1);
 });
 

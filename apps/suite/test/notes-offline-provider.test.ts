@@ -119,6 +119,22 @@ const settle = () =>
   act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   });
+
+it("cleans a discarded recording on the next online visit after the grace period", async () => {
+  const pod = createDemoPod({ root: POD });
+  const other = createNotesStore({ fetch: pod.fetch, webId: WEBID, podRoot: POD });
+  const earlier = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 31 * 86_400_000);
+  const src = await other
+    .uploadImage(new Blob(["recording"], { type: "audio/webm" }))
+    .finally(() => earlier.mockRestore());
+  const s = fixture(pod);
+  online = false;
+  await s.mount();
+  expect((await pod.fetch(src)).status).toBe(200);
+  await goOnline();
+  await vi.waitFor(async () => expect((await pod.fetch(src)).status).toBe(404));
+});
+
 const goOnline = async () => {
   online = true;
   await act(async () => {

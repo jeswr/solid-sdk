@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -14,7 +15,7 @@ import {
 import { splitImages } from "../lib/offline/pictures";
 import { openedNotes } from "../lib/opened-notes";
 import { isRecording } from "../lib/recordings";
-import { recoveredNote } from "../lib/ui/capture";
+import { fitNoteTitle, recoveredNote } from "../lib/ui/capture";
 import { getPendingDrafts, heartbeatLive } from "./draft-registry";
 import type { useNotesOffline } from "./offline";
 import type { useNotesOfflineChanges } from "./offline-changes";
@@ -178,7 +179,7 @@ export function useWaitingElsewhere({
           await pending.recover(note, save);
           const latest = pending.get(note.url)?.draft;
           if (!latest) return;
-          await save({ title: latest.title, body: latest.body, labels: latest.labels });
+          await save({ ...fitNoteTitle(latest.title, latest.body), labels: latest.labels });
           pending.discard(note.url);
         }),
         discard: settle(async () => pending.discardAll(note.url)),

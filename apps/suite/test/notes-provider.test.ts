@@ -5,7 +5,13 @@ import type { ReactNode } from "react";
 import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import { writeRdf } from "../src/apps/docs/lib/model/rdf-io";
 import { privateAcl } from "../src/apps/drive/lib/client/access";
-import { NoteMoveBlockedError, NoteMoveCleanupError } from "../src/apps/notes/lib/model/errors";
+import {
+  CHECK_COPIES,
+  NoteConflictError,
+  NoteMoveBlockedError,
+  NoteMoveCleanupError,
+  NoteMoveUncertainError,
+} from "../src/apps/notes/lib/model/errors";
 import { buildNote } from "../src/apps/notes/lib/model/note";
 import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
 import { NoteSharingAdapter } from "../src/apps/notes/lib/sharing";
@@ -81,6 +87,74 @@ async function fixture(children?: ReactNode) {
     render,
   };
 }
+it("sends each new capture straight to its own address without reloading any list", async () => {
+  const s = await fixture();
+  await act(async () => {
+    await s.value.create({ title: "Set up folders" }, false, "default");
+  });
+  s.fetchImpl.mockClear();
+  await act(async () => {
+    await s.value.create({ title: "Market" }, false, "default", [], crypto.randomUUID(), "first");
+    await s.value.create({ title: "Apples" }, false, "default");
+  });
+  const requests = s.fetchImpl.mock.calls.filter(([url]) =>
+    String(url).startsWith(s.value.store.containers.active),
+  );
+  expect(requests).toHaveLength(2);
+  for (const [, init] of requests) {
+    expect(init?.method).toBe("PUT");
+    expect(new Headers(init?.headers).get("if-none-match")).toBe("*");
+  }
+  expect(s.value.notes).toHaveLength(3);
+});
+
+it("shows one card when the lists load during a replay and keeps the edited archive afterwards", async () => {
+  const s = await fixture();
+  const send = s.fetchImpl.getMockImplementation() as typeof fetch;
+  const other = createNotesStore({
+    fetch: send,
+    webId: s.value.session.webId,
+    podRoot: s.value.session.storageUrl,
+    now: () => new Date("2026-01-01T12:00:00Z"),
+  });
+  const started = deferred<void>();
+  const release = deferred<void>();
+  const id = crypto.randomUUID();
+  const input = { title: "Trip", body: "Tuesday" };
+  s.fetchImpl.mockImplementation(async (address, init) => {
+    if (String(address).endsWith(".ttl") && String(address).includes("/notes/trip-")) {
+      if (init?.method === "PUT") {
+        const saved = await other.createOnce(input, id, true);
+        const moved = await other.archive(saved);
+        await other.save(moved, { body: "Wednesday" }, moved.etag);
+      }
+      if (init?.method === "DELETE") {
+        started.resolve();
+        await release.promise;
+      }
+    }
+    return send(address, init);
+  });
+  let saving!: Promise<StoredNote>;
+  await act(async () => {
+    saving = s.value.create(input, false, "default", [], id);
+    await started.promise;
+  });
+  try {
+    await act(async () => {
+      await s.value.refresh();
+    });
+    expect(s.value.notes.filter((note) => note.title === "Trip")).toHaveLength(1);
+  } finally {
+    await act(async () => {
+      release.resolve();
+      await saving;
+    });
+  }
+  expect(s.value.notes).toMatchObject([{ location: "archived", body: "Wednesday" }]);
+  expect(await other.list("active")).toEqual([]);
+});
+
 it("keeps all three lists mounted across route and dialog navigation", async () => {
   const s = await fixture();
   let note!: Awaited<ReturnType<typeof s.value.create>>;
@@ -404,6 +478,43 @@ it.each([
   expect(alert?.textContent).toContain("Unknown: Stop sharing");
   await click(alert?.querySelector("button") as HTMLButtonElement);
   expect(document.querySelector('[aria-label="Share"]')?.textContent).toBe(shared.url);
+});
+
+it("explains a draft conflict before a move and keeps the unsaved tick for review", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Shop", body: taskListHtml(shopping) }, false, "default");
+  });
+  const pending = getPendingDrafts(s.value.session.webId);
+  const move = vi.spyOn(s.value.store, "archive");
+  vi.spyOn(s.value.store, "save").mockRejectedValue(new NoteConflictError(note.url));
+  await act(() => s.value.toggleItem(note, 1));
+  await act(() => s.value.attempt(() => s.value.move(note, "archive")));
+  await vi.waitFor(() =>
+    expect(navigation.toastError).toHaveBeenLastCalledWith(
+      "This note changed somewhere else. Open it to review your changes.",
+    ),
+  );
+  expect(move).not.toHaveBeenCalled();
+  expect(s.value.unsaved(note.url)).toBe("conflict");
+  expect(checklistItems(pending.get(note.url)?.draft.body as string)[1]?.checked).toBe(true);
+  await act(() => pending.discard(note.url));
+});
+
+it("asks for review after an uncertain move without offering to create another copy", async () => {
+  const s = await fixture();
+  for (const cause of [new Error("unknown"), { status: 403 }]) {
+    const issue = new NoteMoveUncertainError("a", "b", { cause });
+    await act(() =>
+      s.value.attempt(async () => {
+        throw issue;
+      }),
+    );
+    expect(navigation.toastError).toHaveBeenLastCalledWith(
+      "status" in cause ? `You don't have access. ${CHECK_COPIES}` : CHECK_COPIES,
+    );
+  }
 });
 
 it("explains refused changes and sharing, and retries the same change on request", async () => {

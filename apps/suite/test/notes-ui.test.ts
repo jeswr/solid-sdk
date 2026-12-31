@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it } from "vitest";
 import {
   captureTitle,
@@ -33,6 +34,29 @@ describe("quick capture HTML", () => {
       title: `${"a".repeat(199)}…`,
       body: `<p>${line}</p><p>Rest</p>`,
     });
+  });
+  it("keeps a long list title in full above the items, just like a long text title", () => {
+    const title = `${"🍓".repeat(100)} <ripe>`;
+    const items = [{ text: "Berries", checked: true }];
+    expect(captureToNote(`1. ${title}`, "Next")?.body).toBe(
+      `<p>1. ${"🍓".repeat(100)} &lt;ripe&gt;</p><p>Next</p>`,
+    );
+    expect(captureToNote(title, "", items)).toEqual({
+      title: `${"🍓".repeat(99)}…`,
+      body: `<p>${"🍓".repeat(100)} &lt;ripe&gt;</p>${taskListHtml(items)}`,
+    });
+  });
+  it("keeps instructions between checklist sections and never promotes a later line to the title", () => {
+    const start = taskListHtml([{ text: "Eggs", checked: false }]);
+    const end = taskListHtml([
+      { text: "Flour", checked: true },
+      { text: "Milk", checked: false },
+    ]);
+    const text = "[ ] Eggs\r\nMix <well>\r\n[x] Flour\r\n- [ ] Milk\r\nBake";
+    const body = `${start}<p>Mix &lt;well&gt;</p>${end}<p>Bake</p>`;
+    expect(captureToNote("", text)).toEqual({ title: "", body });
+    expect(captureToNote("Cake", text)).toEqual({ title: "Cake", body });
+    expect(captureToNote("", `Cake\n${text}`)).toEqual({ title: "Cake", body });
   });
   it("escapes markup and preserves Unicode", () => {
     expect(escapeHtml(`&<>"'🌱`)).toBe("&amp;&lt;&gt;&quot;&#39;🌱");

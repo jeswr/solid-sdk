@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY GPT-6.3 Astra
-import { noteRecordings } from "../images";
+import { noteImages } from "../images";
 import { filterNotesByLabels, type LabelFilterMode } from "../labels";
 import { orderNotes } from "../ordering";
 import { rankNotes } from "../organise/search";
+import { isRecording, readLabel } from "../recordings";
 import { reminderRound } from "../reminders/repeat";
 import { arrangeCards } from "../ui/card-order";
 import type { Note, NoteLocation } from "./note";
@@ -16,7 +17,7 @@ export interface NotesFilter {
   labels?: readonly string[] | undefined;
   labelMode?: LabelFilterMode | undefined;
   query?: string | undefined;
-  /** Only recordings belonging to this storage can contribute a name to the search. */
+  /** Only files belonging to this storage can contribute a description to the search. */
   podRoot?: string;
   /** Find words one slip away from the query's, for a query that finds nothing. */
   close?: boolean | undefined;
@@ -26,15 +27,17 @@ export function hasNoteReminder(note: Pick<Note, "reminder">): boolean {
   return Number.isFinite(Date.parse(note.reminder ?? ""));
 }
 
-// File names and addresses are private. Only the label the person gave a playable
-// recording is searchable. A search does not fetch the sound or change the note's text.
+// Search the words kept with approved pictures, drawings and recordings. Never
+// index addresses, file names or durations, or fetch the files to look inside them.
 const searchable = new WeakMap<Note, { root: string; text: string }>();
 function searchText(note: Note, root: string | undefined) {
   const plain = noteText(note.body);
   if (!root || !/<img\b/i.test(note.body)) return plain;
   const known = searchable.get(note);
   if (known?.root === root) return known.text;
-  const names = noteRecordings(note.body, root).map(({ name }) => name);
+  const names = noteImages(note.body, root).map(({ src, alt }) =>
+    isRecording(src) ? readLabel(alt).name : alt,
+  );
   const text = [plain, ...names].join("\n");
   searchable.set(note, { root, text });
   return text;

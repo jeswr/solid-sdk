@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it } from "vitest";
 import type { Note } from "../src/apps/notes/lib/model/note";
 import type { NotesPreferences } from "../src/apps/notes/lib/model/prefs";
@@ -120,6 +121,33 @@ describe("Notes search predicate", () => {
     expect(
       matchesNoteSearch(note, { q: "" }, { ...context, prefs: { ...prefs, pinned: [note.url] } }),
     ).toBe(true);
+  });
+
+  it("finds descriptions only on this storage's pictures, including in Archive", () => {
+    const described = {
+      ...note,
+      body: `<p>Climbing</p><img src="${root}notes/media/private-name.png" alt="Blue &amp; white">
+        <img src="${root}docs/walk/assets/map.png" alt="Hilltop sketch">
+        <img src="https://other.example/notes/media/bird.png" alt="Curlew">`,
+    };
+    const finds = (q: string) => matchesNoteSearch(described, { q, type: "images" }, context);
+    expect(finds("climbing blue white")).toBe(true);
+    expect(finds("HILLTOP")).toBe(true);
+    expect(finds("private")).toBe(false);
+    expect(finds("curlew")).toBe(false);
+    expect(
+      matchesNoteSearch(
+        described,
+        { q: "hilltop" },
+        { ...context, podRoot: "https://other.example/" },
+      ),
+    ).toBe(false);
+    expect(
+      matchesNoteSearch({ ...described, location: "archived" }, { q: "sketch" }, context),
+    ).toBe(true);
+    expect(matchesNoteSearch({ ...described, location: "trashed" }, { q: "sketch" }, context)).toBe(
+      false,
+    );
   });
 
   it("uses the approved image projection and actual checklist items", () => {

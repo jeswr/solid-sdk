@@ -8,6 +8,7 @@ import { normalizePodBase, refuseRedirects } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
 import { Container, ContainerDataset, Resource } from "@solid/object";
 import { DataFactory } from "n3";
+import { isStrongEtag } from "../../../lib/strong-etag";
 import { parseDocument } from "../../docs/lib/model/document";
 import { ResourceDeleteError } from "../../docs/lib/model/errors";
 import { DOCS_SLUG, isDirectChild, LEGACY_DOCS_SLUG } from "../../docs/lib/model/layout";
@@ -17,6 +18,7 @@ import { ByteLimitError, noteImageSource, notesMediaContainer, readCappedBlob } 
 import { accessDenied } from "./model/errors";
 import type { Note } from "./model/note";
 import { CAPTURE_QUEUE_PREFIX } from "./offline/capture-queue";
+import { originalUploadVersion, type unfinishedUploads, uploadId } from "./offline/uploads";
 import { isRecording } from "./recordings";
 
 export interface UnusedNoteImage {
@@ -101,7 +103,7 @@ function imageNames(url: string): string[] {
   } catch {
     // Keep the raw spelling only.
   }
-  return [...new Set([raw, decoded])].filter(Boolean);
+  return [...new Set([raw, decoded, uploadId(decoded) ?? ""])].filter(Boolean);
 }
 const mentioned = (texts: readonly string[], url: string) => {
   const names = imageNames(url);
@@ -133,7 +135,6 @@ const uploadType = (url: string) =>
   UPLOAD_TYPES.get(url.slice(url.lastIndexOf(".") + 1).toLowerCase());
 const matchesUpload = (url: string, head: Response) =>
   head.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === uploadType(url);
-const hasVersion = (etag: string | null) => etag && !/^W\//i.test(etag);
 
 function mediaFile(url: string, podRoot: string): boolean {
   return (
@@ -529,7 +530,7 @@ export class NoteImageCleanup {
       const etag = head.headers.get("etag");
       // Ignore unrelated files before checking their size. A file lacking
       // both a type and a strong version is counted but never offered.
-      if ((head.headers.has("content-type") || hasVersion(etag)) && !matchesUpload(url, head))
+      if ((head.headers.has("content-type") || isStrongEtag(etag)) && !matchesUpload(url, head))
         continue;
       const age = this.age(head);
       // Fail closed: just-uploaded images may belong to a note that is not saved yet.
@@ -555,7 +556,7 @@ export class NoteImageCleanup {
     const found = old.filter(({ url }) => free.has(url));
     // Delete is conditional on a strong validator. Without one that image's delete would
     // fail after the user confirmed, so it is kept and reported; the others are still offered.
-    const images = found.filter(({ etag }) => hasVersion(etag));
+    const images = found.filter(({ etag }) => isStrongEtag(etag));
     const unversioned = found.length - images.length;
     return {
       images,
@@ -566,28 +567,66 @@ export class NoteImageCleanup {
     };
   }
 
+  /**
+   * A discarded upload has no note to remove it with. Only revisit this device's
+   * unclaimed creates, after the same grace period as a manual scan. A draft may
+   * still be waiting to send, so leave its receipt for a later visit.
+   */
+  async tidyUploads(
+    uploads: ReturnType<typeof unfinishedUploads>,
+    isOnline: () => boolean,
+    inUse: () => readonly string[],
+    waiting: WaitingWrites,
+  ) {
+    const due = uploads.due(this.now() - IMAGE_GRACE_MS);
+    if (!due.length || !isOnline()) return;
+    const drafts = [...this.draftTexts(), ...inUse()];
+    const images = due.filter(({ url }) => mediaFile(url, this.podRoot) && !mentioned(drafts, url));
+    const result = await this.remove(images, isOnline, inUse, waiting, {
+      version: (image, head) => originalUploadVersion(image, head, this.http),
+      current: (image) => image.current(),
+    });
+    // An upload found in use, changed or no longer verifiable stays for manual review.
+    if (!result.stopped && !result.denied)
+      for (const image of images) if (image.current()) image.forget();
+    return result;
+  }
+
   async delete(
     plan: NoteImageCleanupPlan,
     isOnline: () => boolean = () => navigator.onLine,
     inUse: () => readonly string[] = () => [],
     waiting: WaitingWrites = () => [],
   ): Promise<NoteImageCleanupResult> {
+    return this.remove(plan.images, isOnline, inUse, waiting);
+  }
+
+  private async remove<T extends UnusedNoteImage>(
+    images: readonly T[],
+    isOnline: () => boolean,
+    inUse: () => readonly string[],
+    waiting: WaitingWrites,
+    original?: {
+      version: (image: T, head: Response) => Promise<string | undefined>;
+      current: (image: T) => boolean;
+    },
+  ): Promise<NoteImageCleanupResult> {
     // Check the whole supplied plan before any I/O, including forged/stale UI state.
-    if (plan.images.some((image) => !mediaFile(image.url, this.podRoot)))
+    if (images.some((image) => !mediaFile(image.url, this.podRoot)))
       throw new Error("Image cleanup can only delete files inside Notes media");
     const result: { deleted: number; kept: number; failed: number; denied?: true } = {
       deleted: 0,
       kept: 0,
       failed: 0,
     };
-    if (!plan.images.length) return result;
+    if (!images.length) return result;
     if (!isOnline()) return { ...result, stopped: "offline" };
     if (await this.waiting(waiting)) throw new ImageCleanupBlockedError(OUTBOX_WAITING);
     let unused: Set<string>;
     try {
       // One complete, fail-closed rescan immediately before the deletion batch.
       const again = await this.candidates(
-        plan.images.map((image) => image.url),
+        images.map((image) => image.url),
         inUse,
         isOnline,
       );
@@ -596,7 +635,7 @@ export class NoteImageCleanup {
       if (!isOnline()) return { ...result, stopped: "offline" };
       throw error; // No delete has started, so a failed rescan cannot lose partial counts.
     }
-    for (const image of plan.images) {
+    for (const image of images) {
       if (!isOnline()) return { ...result, stopped: "offline" };
       if (!unused.has(image.url)) {
         result.kept++;
@@ -605,12 +644,23 @@ export class NoteImageCleanup {
       try {
         const head = await this.http(image.url, { method: "HEAD" });
         if (head.status === 403) result.denied = true;
+        // A temporary refusal is not a verdict on the file. Keep the receipt
+        // so a later visit can retry the whole check when the pod answers.
+        if (original && !head.ok && head.status !== 404 && head.status !== 410) {
+          result.failed++;
+          return { ...result, stopped: "failed" };
+        }
         const age = head.ok ? this.age(head) : undefined;
         if (age === undefined || age < IMAGE_GRACE_MS || !matchesUpload(image.url, head)) {
           result.kept++;
           continue;
         }
         if (!isOnline()) return { ...result, stopped: "offline" };
+        const etag = original ? await original.version(image, head) : (image.etag ?? null);
+        if (etag === undefined) {
+          result.kept++;
+          continue;
+        }
         // The walk through the pod, or a previous deletion, may have taken long
         // enough for another device to create a note or edit an existing one.
         // Re-list as well as re-read so that new notes and moves are covered.
@@ -618,13 +668,17 @@ export class NoteImageCleanup {
         const queued = await this.waiting(waiting);
         if (!isOnline()) return { ...result, stopped: "offline" };
         const drafts = [...this.draftTexts(), ...inUse()];
-        if (queued || !planUnusedNoteImages(this.podRoot, [image.url], docs, drafts).length) {
+        if (
+          queued ||
+          !planUnusedNoteImages(this.podRoot, [image.url], docs, drafts).length ||
+          (original && !original.current(image))
+        ) {
           result.kept++;
           continue;
         }
         // If-Match protects the file itself. A link written between the last
         // read of its note and this DELETE cannot be tested atomically by Solid.
-        await deleteRdf(image.url, this.http, image.etag);
+        await deleteRdf(image.url, this.http, etag);
         result.deleted++;
       } catch (error) {
         if (error instanceof ResourceDeleteError && error.status === 412) {

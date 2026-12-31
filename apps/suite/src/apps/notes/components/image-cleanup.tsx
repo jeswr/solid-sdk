@@ -23,7 +23,7 @@ import {
   outboxWaiting,
 } from "../lib/image-cleanup";
 import { isRecording } from "../lib/recordings";
-import { getPendingDrafts } from "../state/draft-registry";
+import { unsavedPictureTexts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
 
 type Phase =
@@ -62,14 +62,7 @@ export function ImageCleanup({
   const warning = useId();
   const request = useRef(0);
   // In-memory drafts of this tab, including any whose durable copy could not be written.
-  const unsaved = () =>
-    getPendingDrafts(session.webId)
-      .all()
-      .flatMap(({ note, draft }) => [
-        draft.body,
-        note.body,
-        ...note.revisions.map((revision) => revision.body),
-      ]);
+  const unsaved = () => unsavedPictureTexts(session.webId);
   const reasonOf = (error: unknown) =>
     (error as { status?: number } | undefined)?.status === 403
       ? "You don't have access."

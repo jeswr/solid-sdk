@@ -15,9 +15,11 @@ import { syncBody } from "../editor/sync-body";
 import { noticesFetch } from "../lib/live-note";
 import { createNotesStore, type StoredNote } from "../lib/model/store";
 import { rememberNote } from "../lib/opened-notes";
+import { NOTE_TITLE_LIMIT } from "../lib/ui/capture";
 import { getPendingDrafts } from "../state/draft-registry";
 import { lookAtNote, type NoteGone, useLiveNote } from "../state/use-live-note";
 import { useNoteDraft } from "../state/use-note-draft";
+import { LongTitleChoice } from "./controls";
 import { KeptWordsChoice, ownNotes, useRescue } from "./kept-words";
 import { LinkPopover } from "./link-popover";
 import { NoteNews } from "./note-news";
@@ -159,6 +161,7 @@ export function SharedNoteEditor({
   useEffect(() => rememberNote(session.webId, note.url, note.title), [session, note]);
   const people = useDisplayNames([note.creator], session);
   const stuck = unsent && (!!viewOnly || gone !== undefined);
+  const longTitle = !gone && !viewOnly && draft.title.length > NOTE_TITLE_LIMIT;
   const saying = gone
     ? gone === "denied"
       ? "You can no longer open this note."
@@ -178,8 +181,8 @@ export function SharedNoteEditor({
         Shared with you {note.creator && `by ${people(note.creator)} `}from{" "}
         {new URL(ownerRoot).host}
         {" · "}
-        <span role="status">{saying}</span>
-        {status === "failed" && !gone && (
+        <span role="status">{longTitle ? "Shorten the title to save" : saying}</span>
+        {status === "failed" && !gone && !longTitle && (
           <Button variant="link" onClick={() => void flush().catch(() => {})}>
             Try again
           </Button>
@@ -192,11 +195,13 @@ export function SharedNoteEditor({
         rows={1}
         className="notes-title-input"
         aria-label="Note title"
+        aria-invalid={longTitle || undefined}
         placeholder="Title"
         value={draft.title}
         readOnly={!!viewOnly || !!gone}
         onChange={(event) => change({ title: event.target.value.replace(/[\r\n]+/g, " ") })}
       />
+      {longTitle && <LongTitleChoice draft={draft} onKeep={change} />}
       {stuck && (
         <KeptWordsChoice
           denied={gone === "denied" || (!gone && !!viewOnly)}

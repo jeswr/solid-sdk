@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3 Astra
 import { z } from "zod";
-import { accessDenied, NO_ACCESS } from "../model/errors";
+import { accessDenied, NO_ACCESS, NoteCaptureUncertainError } from "../model/errors";
 import { NoteColour } from "../model/prefs";
 import type { StoredNote } from "../model/store";
 import { escapeHtml } from "../ui/capture";
@@ -211,7 +211,12 @@ export async function drainCaptureQueue(options: {
       }
       updateQueuedCapture(options.storage, entry, {
         tries: attempts,
-        error: accessDenied(error) ? NO_ACCESS : FAILED,
+        error:
+          error instanceof NoteCaptureUncertainError
+            ? error.message
+            : accessDenied(error)
+              ? NO_ACCESS
+              : FAILED,
       });
       result.failed++;
     }

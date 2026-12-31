@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -16,11 +17,40 @@ import {
 } from "@jeswr/suite-ui";
 import { Palette, Tag } from "lucide-react";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { type Ref, useId, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { NoteConflictError, NoteMoveBlockedError } from "../lib/model/errors";
 import { NoteColour } from "../lib/model/prefs";
+import { fitNoteTitle } from "../lib/ui/capture";
 import { useNotesContext } from "../state/notes-context";
+
+export function LongTitleChoice({
+  button,
+  disabled,
+  draft,
+  onKeep,
+}: {
+  button?: Ref<HTMLButtonElement>;
+  disabled?: boolean;
+  draft: { title: string; body: string };
+  onKeep: (words: { title: string; body: string }) => void;
+}) {
+  return (
+    <div className="notes-conflict">
+      <p role="alert">
+        This title is too long. Shorten it or keep the full text at the start of the note.
+      </p>
+      <Button
+        ref={button}
+        variant="outline"
+        disabled={disabled}
+        onClick={() => onKeep(fitNoteTitle(draft.title, draft.body))}
+      >
+        Keep full title in note
+      </Button>
+    </div>
+  );
+}
 
 export function ColourPicker({
   value,

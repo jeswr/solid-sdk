@@ -107,8 +107,10 @@ export function noteOfDraft(
   draft: CaptureDraft,
   notes: readonly StoredNote[],
 ): StoredNote | undefined {
-  if (draft.noteId !== undefined)
-    return notes.find(({ instanceId }) => instanceId === draft.noteId);
+  if (draft.noteId !== undefined) {
+    const matches = notes.filter(({ instanceId }) => instanceId === draft.noteId);
+    return matches.length === 1 ? matches[0] : undefined;
+  }
   const { sent, kept } = splitImages(draft.images ?? []);
   const written = recoveredNote(draft.title, draft.body, draft.items, sent);
   if (kept.length || !written) return undefined;

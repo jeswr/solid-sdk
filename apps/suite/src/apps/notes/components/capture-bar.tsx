@@ -21,6 +21,7 @@ import { useDiscardQuestion } from "@/components/discard-question";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import type { ChecklistItem } from "../lib/capture";
 import { noteImageSource } from "../lib/images";
+import { accessDenied, isCopyReview, NoteCaptureUncertainError } from "../lib/model/errors";
 import type { NoteColour } from "../lib/model/prefs";
 import {
   type CaptureDraft,
@@ -41,7 +42,7 @@ import { readLabel, recordingLabel } from "../lib/recordings";
 import { type CaptureImage, captureToNote, recoveredNote } from "../lib/ui/capture";
 import { continueList, itemsToText, textToItems } from "../lib/ui/capture-text";
 import { downloadBlob } from "../lib/ui/download";
-import { getPendingDrafts, heartbeatLive } from "../state/draft-registry";
+import { getPendingDrafts, heartbeatLive, openCaptures } from "../state/draft-registry";
 import { OPEN_CAPTURE } from "../state/focus-capture";
 import { useNotesContext } from "../state/notes-context";
 import { CaptureList } from "./capture-list";
@@ -58,9 +59,11 @@ const UNKNOWN_STORAGE =
   "This text was kept without the storage it was for. Save it to the storage you have open, or discard it.";
 const CHECKING = "Checking whether this note was already saved…";
 const createProblem = (error: unknown) =>
-  (error as { status?: number } | null)?.status === 403
-    ? "You don't have access. Your note has been kept."
-    : "Couldn't create your note. Your text has been kept.";
+  error instanceof NoteCaptureUncertainError
+    ? error.message
+    : accessDenied(error)
+      ? "You don't have access. Your note has been kept."
+      : "Couldn't create your note. Your text has been kept.";
 const captureRetry = "notes-capture-retry";
 interface CaptureUploads {
   pending: Set<Promise<void>>;
@@ -88,7 +91,9 @@ export function CaptureBar({ label }: { label?: string }) {
   const connection = useConnectionState();
   const createNote = useRef(create);
   createNote.current = create;
-  const { tabId } = getPendingDrafts(session.webId);
+  const { tabId, unsavedCaptures } = getPendingDrafts(session.webId);
+  const pod = session.storageUrl;
+  const [onlyHere, setOnlyHere] = useState(false);
   const captureKey = `${capturePrefix}:${tabId}`;
   const [expanded, setExpanded] = useState(false);
   const [title, setTitle] = useState("");
@@ -162,33 +167,63 @@ export function CaptureBar({ label }: { label?: string }) {
       })
     : null;
   captureSnapshot.current = captureText;
+  useLayoutEffect(() => {
+    const read = () => (captureSnapshot.current ?? "") + JSON.stringify(latestImages.current);
+    openCaptures.add(read);
+    return () => {
+      openCaptures.delete(read);
+    };
+  }, []);
+  const keepDraft = useCallback(
+    (saved: CaptureDraft) => {
+      try {
+        const previous = localStorage.getItem(captureKey);
+        if (!mounted.current && previous !== recovery.current) return false;
+        // A switch of storage may have left another draft in this tab's slot.
+        // If it couldn't be set aside, keep the new words separately in memory.
+        if (previous === null || previous === recovery.current) {
+          const record = JSON.stringify(saved);
+          localStorage.setItem(captureKey, record);
+          recovery.current = record;
+          unsavedCaptures.delete(pod);
+          setOnlyHere(false);
+          return true;
+        }
+      } catch {
+        // Browser storage may be full or blocked.
+      }
+      if (
+        session.active?.() !== false &&
+        (saved.title.trim() ||
+          saved.body.trim() ||
+          saved.items?.some((item) => item.text.trim()) ||
+          saved.images?.length)
+      ) {
+        unsavedCaptures.set(pod, { saved, version: recovery });
+        setOnlyHere(true);
+      }
+      return false;
+    },
+    [captureKey, pod, session, unsavedCaptures],
+  );
   const persistCapture = useCallback(() => {
     clearTimeout(persistTimer.current);
     const text = captureSnapshot.current;
     if (text === null) return false;
-    try {
-      if (!mounted.current && localStorage.getItem(captureKey) !== recovery.current) return false;
-      // An upload may finish during Close, before React has painted its result.
-      const written = {
-        ...JSON.parse(text),
-        images: latestImages.current.length ? latestImages.current : undefined,
-      };
-      const last = cutOff.current;
-      const record = JSON.stringify({
-        ...written,
-        updatedAt: Date.now(),
-        submitting: submitting.has(captureKey),
-        // Other words than those sent are not in the note that has this identity.
-        noteId: creating.current ?? (last && sameWords(last, written) ? last.noteId : undefined),
-      });
-      localStorage.setItem(captureKey, record);
-      recovery.current = record;
-      return true;
-    } catch {
-      // The mounted form still retains its text if browser storage is full.
-      return false;
-    }
-  }, [captureKey]);
+    // An upload may finish during Close, before React has painted its result.
+    const written = {
+      ...JSON.parse(text),
+      images: latestImages.current.length ? latestImages.current : undefined,
+    };
+    const last = cutOff.current;
+    return keepDraft({
+      ...written,
+      updatedAt: Date.now(),
+      submitting: submitting.has(captureKey),
+      // Other words than those sent are not in the note that has this identity.
+      noteId: creating.current ?? (last && sameWords(last, written) ? last.noteId : undefined),
+    });
+  }, [captureKey, keepDraft]);
   const receiveFile = useCallback(
     (image: CaptureImage, old?: CaptureImage) => {
       const current = latestImages.current;
@@ -214,6 +249,8 @@ export function CaptureBar({ label }: { label?: string }) {
   const byKey = useRef(false);
   const latestClose = useRef(() => {});
   const reset = () => {
+    unsavedCaptures.delete(pod);
+    setOnlyHere(false);
     nameRecording.current = false;
     uploads.current.discarded = true;
     uploads.current = { pending: new Set() };
@@ -299,14 +336,18 @@ export function CaptureBar({ label }: { label?: string }) {
     if (input) {
       const saved = { ...input, labels };
       const last = cutOff.current;
-      const again = last && sameWords(last, { title, body, items, images: pictures, labels });
-      creating.current = (again && last.noteId) || crypto.randomUUID();
+      const previous =
+        last && sameWords(last, { title, body, items, images: pictures, labels })
+          ? last.noteId
+          : undefined;
+      creating.current = previous || crypto.randomUUID();
       submitted.current = true;
       submitting.add(captureKey);
       persistCapture();
       if (mounted.current) setBusy(true);
       try {
-        await create(saved, pinned, colour, kept, creating.current);
+        if (previous) await create(saved, pinned, colour, kept, previous);
+        else await create(saved, pinned, colour, kept, creating.current, "first");
       } catch (error) {
         // A gateway can report a failure after storage accepted the note.
         // Retrying the same words must still name the original note.
@@ -322,6 +363,7 @@ export function CaptureBar({ label }: { label?: string }) {
           pinned,
           colour,
           error: message,
+          ...(error instanceof NoteCaptureUncertainError && { maybeSaved: true }),
           tabId,
           updatedAt: Date.now(),
           submitting: false,
@@ -329,13 +371,7 @@ export function CaptureBar({ label }: { label?: string }) {
         };
         cutOff.current = attempt;
         creating.current = undefined;
-        try {
-          const text = JSON.stringify(attempt);
-          localStorage.setItem(captureKey, text);
-          recovery.current = text;
-        } catch {
-          // The mounted form still retains its text if browser storage is full.
-        }
+        const durable = keepDraft(attempt);
         submitted.current = false;
         submitting.delete(captureKey);
         if (session.active?.() === false) {
@@ -345,6 +381,12 @@ export function CaptureBar({ label }: { label?: string }) {
         if (mounted.current) {
           setBusy(false);
           setError(message);
+        }
+        if (error instanceof NoteCaptureUncertainError) {
+          if (mounted.current) setMaybeSaved(true);
+          toast.error(message);
+          draftSettled(captureKey);
+          return;
         }
         toast.error(message, {
           action: {
@@ -361,7 +403,12 @@ export function CaptureBar({ label }: { label?: string }) {
               // No capture bar is mounted for this key: retry from this closure, but
               // only while the kept text is still the one this failure stored
               // (a later bar may already have saved or replaced it).
-              if (!detail.handled && keptUnchanged(captureKey, recovery.current))
+              if (
+                !detail.handled &&
+                (durable
+                  ? keptUnchanged(captureKey, recovery.current)
+                  : unsavedCaptures.get(pod)?.saved === attempt)
+              )
                 void finish(confirmed);
             },
           },
@@ -371,6 +418,7 @@ export function CaptureBar({ label }: { label?: string }) {
       }
       creating.current = undefined;
       captureSnapshot.current = null;
+      unsavedCaptures.delete(pod);
       clearTimeout(persistTimer.current);
       try {
         if (recovery.current !== null && localStorage.getItem(captureKey) === recovery.current)
@@ -382,10 +430,11 @@ export function CaptureBar({ label }: { label?: string }) {
       settled = true;
     } else if (expanded) {
       // An emptied capture: nothing to create, nothing to keep.
+      unsavedCaptures.delete(pod);
       clearTimeout(persistTimer.current);
       captureSnapshot.current = null;
       try {
-        if (confirmed || localStorage.getItem(captureKey) === recovery.current)
+        if (localStorage.getItem(captureKey) === recovery.current)
           localStorage.removeItem(captureKey);
       } catch {
         // Nothing stored to remove.
@@ -418,7 +467,58 @@ export function CaptureBar({ label }: { label?: string }) {
       if (session.active?.() === false) return;
       const inFlight = submitting.has(captureKey);
       setBusy(inFlight);
-      if (inFlight) return;
+      // A failed save also announces settlement. An older device copy must
+      // never replace words in a box that is already open.
+      if (inFlight || captureSnapshot.current !== null) return;
+      const open = (saved: CaptureDraft, version: string | null, flagged: boolean) => {
+        const unknown = saved.podRoot !== session.storageUrl;
+        cutOff.current = (flagged || saved.noteId) && !unknown ? saved : undefined;
+        recovery.current = version;
+        setTitle(saved.title);
+        setBody(saved.body);
+        setItems(saved.items);
+        latestImages.current = saved.images ?? [];
+        setImages(latestImages.current);
+        setLabels(saved.labels);
+        setPinned(saved.pinned);
+        setColour(saved.colour);
+        // The page closed while this capture's create was in flight; it may exist already.
+        setMaybeSaved(flagged || unknown);
+        setError(
+          flagged && !isCopyReview(saved.error)
+            ? MAYBE_SAVED
+            : unknown
+              ? UNKNOWN_STORAGE
+              : saved.error,
+        );
+        setExpanded(true);
+      };
+      const takeUploads = (key: string, version: string | typeof recovery) => {
+        const waiting = waitingForFiles.get(key);
+        // When the device is full, the last written text can be stale or
+        // absent. Only the box that kept this exact draft owns the upload.
+        if (
+          waiting &&
+          (typeof version === "string"
+            ? waiting.version.current === version
+            : waiting.version === version)
+        ) {
+          uploads.current = waiting.uploads;
+          uploads.current.receive = receiveFile;
+          waitingForFiles.delete(key);
+        }
+      };
+      const memory = unsavedCaptures.get(pod);
+      if (memory) {
+        setOnlyHere(true);
+        takeUploads(captureKey, memory.version);
+        open(
+          memory.saved,
+          memory.version.current,
+          !!memory.saved.maybeSaved || !!memory.saved.submitting,
+        );
+        return;
+      }
       try {
         // Migrate once to a durable orphan slot without overwriting this tab's draft.
         const legacy = localStorage.getItem(capturePrefix);
@@ -474,30 +574,21 @@ export function CaptureBar({ label }: { label?: string }) {
           const flagged = Boolean(
             saved.submitting || saved.maybeSaved || (saved.noteId && !saved.error),
           );
-          cutOff.current = (flagged || saved.noteId) && !unknown(saved) ? saved : undefined;
-          const hold = flagged || unknown(saved);
           const text = JSON.stringify({ ...saved, tabId, submitting: false, maybeSaved: flagged });
-          localStorage.setItem(captureKey, text);
-          const waiting = waitingForFiles.get(newest.key);
-          if (waiting && waiting.version.current === newest.text) {
-            uploads.current = waiting.uploads;
-            uploads.current.receive = receiveFile;
-            waitingForFiles.delete(newest.key);
+          try {
+            localStorage.setItem(captureKey, text);
+          } catch {
+            // Reading this tab's own draft needs no extra space. An orphan
+            // still needs a durable copy before it can change hands.
+            if (newest.key === captureKey) {
+              takeUploads(newest.key, newest.text);
+              open(saved, newest.text, flagged);
+            } else toast.error("Free some space on this device to reopen a draft.");
+            return;
           }
+          takeUploads(newest.key, newest.text);
           if (newest.key !== captureKey) removeExact(newest.key, newest.text);
-          recovery.current = text;
-          setTitle(saved.title);
-          setBody(saved.body);
-          setItems(saved.items);
-          latestImages.current = saved.images ?? [];
-          setImages(latestImages.current);
-          setLabels(saved.labels);
-          setPinned(saved.pinned);
-          setColour(saved.colour);
-          // The page closed while this capture's create was in flight; it may exist already.
-          setMaybeSaved(hold);
-          setError(flagged ? MAYBE_SAVED : hold ? UNKNOWN_STORAGE : saved.error);
-          setExpanded(true);
+          open(saved, text, flagged);
         }
         for (const orphan of drafts) {
           // Never auto-create a capture that may already have been saved; it
@@ -512,7 +603,6 @@ export function CaptureBar({ label }: { label?: string }) {
             removeExact(orphan.key, orphan.text);
             continue;
           }
-          submitting.add(orphan.key);
           // Cut off as well, it is sent under the same name the next time, and never twice.
           const noteId = orphan.saved.noteId ?? crypto.randomUUID();
           try {
@@ -520,8 +610,11 @@ export function CaptureBar({ label }: { label?: string }) {
             localStorage.setItem(orphan.key, text);
             orphan.text = text;
           } catch {
-            // Full browser storage still has the draft as it was.
+            // Without a durable id a lost reply could turn into a second note.
+            // Leave the words to be offered when the current box is closed.
+            if (!orphan.saved.noteId) continue;
           }
+          submitting.add(orphan.key);
           void createNote
             .current({ ...input, labels }, pinned, colour, kept, noteId)
             .then(() => removeExact(orphan.key, orphan.text))
@@ -529,7 +622,12 @@ export function CaptureBar({ label }: { label?: string }) {
               if (localStorage.getItem(orphan.key) === orphan.text)
                 localStorage.setItem(
                   orphan.key,
-                  JSON.stringify({ ...orphan.saved, noteId, error: createProblem(error) }),
+                  JSON.stringify({
+                    ...orphan.saved,
+                    noteId,
+                    error: createProblem(error),
+                    ...(error instanceof NoteCaptureUncertainError && { maybeSaved: true }),
+                  }),
                 );
             })
             .catch(() => {})
@@ -565,7 +663,7 @@ export function CaptureBar({ label }: { label?: string }) {
       window.removeEventListener(DRAFT_SETTLED, settled);
       window.removeEventListener(captureRetry, retry);
     };
-  }, [session, captureKey, tabId, receiveFile]);
+  }, [session, captureKey, tabId, receiveFile, pod, unsavedCaptures]);
   useEffect(() => {
     if (captureText === null) return;
     persistTimer.current = setTimeout(persistCapture, 200);
@@ -575,17 +673,27 @@ export function CaptureBar({ label }: { label?: string }) {
   latestPersist.current = persistCapture;
   useEffect(() => {
     const flush = () => latestPersist.current();
+    const leaving = (event: BeforeUnloadEvent) => {
+      // There may still be a keystroke waiting for the draft timer.
+      flush();
+      if (unsavedCaptures.has(pod)) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
     const hidden = () => {
       if (document.visibilityState === "hidden") flush();
     };
     addEventListener("pagehide", flush);
+    addEventListener("beforeunload", leaving);
     document.addEventListener("visibilitychange", hidden);
     return () => {
       flush();
       removeEventListener("pagehide", flush);
+      removeEventListener("beforeunload", leaving);
       document.removeEventListener("visibilitychange", hidden);
     };
-  }, []);
+  }, [pod, unsavedCaptures]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -599,6 +707,8 @@ export function CaptureBar({ label }: { label?: string }) {
   const checkDrafts = useEffectEvent((inPod: NonNullable<typeof active.data>) => {
     if (!inPod.length || session.active?.() === false) return;
     const settle = (draft: CaptureDraft, pin = draft.pinned, tint = draft.colour) => {
+      // A partial refresh can show just one of the two copies needing review.
+      if (isCopyReview(draft.error)) return false;
       const note = noteOfDraft(draft, inPod);
       // Fill in missing preferences. Only explicit edits during the check
       // replace choices already made on another device.
@@ -764,7 +874,7 @@ export function CaptureBar({ label }: { label?: string }) {
     file: File,
     about: Pick<CaptureImage, "alt" | "voice">,
     old?: CaptureImage,
-    recordingId?: string,
+    uploadId: string = crypto.randomUUID(),
   ): Promise<boolean> => {
     // The next note gets its own set. A late upload from a discarded draft
     // must never add a file, start a local copy or close a new recorder.
@@ -782,7 +892,7 @@ export function CaptureBar({ label }: { label?: string }) {
     };
     const keep = async () => {
       try {
-        return add({ src: "", picture: await onDevice.keep(file, recordingId) });
+        return add({ src: "", picture: await onDevice.keep(file, uploadId) });
       } catch (error) {
         if (group.discarded) return false;
         if (session.active?.() === false) throw error;
@@ -807,7 +917,7 @@ export function CaptureBar({ label }: { label?: string }) {
     // Without an answer from the pod the image stays on this device and goes with the note.
     const added =
       connection === "online"
-        ? store.uploadImage(file, recordingId).then(
+        ? store.uploadImage(file, uploadId).then(
             (src) => add({ src }),
             (error) => {
               if (group.discarded) return false;
@@ -927,6 +1037,13 @@ export function CaptureBar({ label }: { label?: string }) {
             ref={opening}
             aria-label="Take a note"
             placeholder="Take a note…"
+            onPaste={(event) => {
+              // An input would silently join all the lines before onChange.
+              const text = event.clipboardData.getData("text/plain");
+              if (busy || !/[\r\n]/.test(text)) return;
+              event.preventDefault();
+              carryOn(text.replace(/\r\n?/g, "\n"));
+            }}
             // Focus alone does not open it: closing the box leads back here, and so does coming
             // back from another window.
             onClick={() => setExpanded(true)}
@@ -985,6 +1102,11 @@ export function CaptureBar({ label }: { label?: string }) {
             <p role="status">{CHECKING}</p>
           ) : (
             error && <p role="alert">{error}</p>
+          )}
+          {onlyHere && (
+            <p role="status">
+              This device can't keep your draft. Keep this tab open until it saves.
+            </p>
           )}
           <Input
             dir="auto"

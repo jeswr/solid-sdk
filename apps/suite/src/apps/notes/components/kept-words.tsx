@@ -10,6 +10,7 @@ import { withoutPictures } from "../lib/images";
 import { accessDenied, NO_ACCESS } from "../lib/model/errors";
 import { createNotesStore, type NoteChanges, type StoredNote } from "../lib/model/store";
 import { NoteLinkError, noteHref, PrivateNoteError } from "../lib/shared-note";
+import { fitNoteTitle } from "../lib/ui/capture";
 import { getPendingDrafts } from "../state/draft-registry";
 
 /** The store of the account's own notes, wherever an open note is from. */
@@ -32,7 +33,10 @@ export function useRescue(session: PodSession) {
     let url: string | undefined;
     const keep = async (words: NoteChanges) => {
       const plain = withoutPictures(words.body ?? "");
-      const saved = await ownNotes(session).create({ ...words, body: plain.html });
+      const saved = await ownNotes(session).create({
+        ...words,
+        ...fitNoteTitle(words.title ?? "", plain.html),
+      });
       pictures += plain.pictures;
       recordings += plain.recordings ?? 0;
       url = saved.url;

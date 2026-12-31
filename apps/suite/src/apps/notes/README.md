@@ -58,6 +58,28 @@ cancelled. Archive, unarchive, Trash, restore and permanent deletion remove that
 with its ETag only after verifying owner-only grants and private inherited access;
 shared or unknown access and failed conditional deletion still block the operation.
 
+A move creates its destination first and checks both versions before removing the source.
+If another device has moved or changed the source during the copy, only this move's
+unchanged new copy can be rolled back. An edit to a missing note stays in the local
+draft for review. The editor offers to save it as a new note.
+
+Undo after Delete puts the note back before restoring its reminder and repeat schedule.
+If the reminder write fails, Retry uses the restored version. In a group it resumes at
+that note, leaving the ones already restored alone.
+
+A new capture uses one create-only write after folder setup. On replay Notes looks for the
+capture ID before writing and, if it created a file, checks again afterwards. If a move
+freed the address during the write, Notes keeps the moved version, including later edits.
+It retracts only its own unchanged replay after confirming the other version. Two existing
+copies, a failed check or a change to the replay need review.
+
+The Solid client can require an empty destination (`If-None-Match: *`) and an unchanged
+source (`If-Match`) when deleting it. Each condition covers one address at a time.
+There is no atomic move or condition on both URLs. Another device can still change a
+different address after the last read, and a lost reply can leave two copies without
+proof of which one to remove.
+Keep both sets of words when reviewing such a conflict.
+
 Batch archive/Trash actions, Keep import, empty Trash and automatic Trash expiry
 check each note separately. Other notes continue, and refused notes are reported
 individually with Share actions. An imported note that cannot be archived stays in
@@ -206,6 +228,21 @@ While the shell outbox (signed-in accounts) holds a waiting write or create in t
 body may be text, the scan is refused and the delete step keeps every remaining image.
 Not covered: a draft that another device has kept unsaved for more than 30 days.
 
+Notes also checks unfinished uploads on returning online or opening Notes. A successful
+create-only upload leaves a receipt on this device until the note is saved. This includes
+a picture or recording that finished uploading after Discard. The receipt keeps the
+original size and strong ETag. If the reply lacks a strong ETag, it keeps a SHA-256
+checksum of the uploaded bytes instead.
+
+After 30 days an unclaimed upload goes through the same checks for references, age
+and type. Its size and version must still match. With only a checksum, Notes needs a
+strong ETag now and downloads that exact version to check the bytes before the final
+search for links. The delete requires the same ETag. Notes never makes a receipt from
+an address in a draft or an existing file found during retry. Signing out of the last
+account for a WebID clears its receipts.
+If the original upload reply was lost or this device couldn't keep a receipt, use
+Clean up unused images.
+
 ## List, capture and checklists
 
 Cards are packed by script (`lib/ui/masonry.ts`): each goes to the column that ends highest, so
@@ -220,6 +257,12 @@ notes sit at the bottom, and the heading keeps its height, so the card under the
 
 Without a title, the first line typed becomes the title and is not repeated in the text. A line
 that starts a list, or is too long for a title, stays in the text and the note has no title.
+When an explicit title exceeds the document limit of 200 UTF-16 units, a new note keeps
+it in full above the body with a shorter heading. In an open note the person can choose
+to do the same or shorten the title themselves.
+
+Pasting several lines into the closed box opens the full editor for the paste. When
+checkboxes and prose alternate, each group stays in its original place.
 
 The capture box continues `- `, `1. ` and `[ ] ` lists on Enter and saves the first two as lists.
 Checklists there and in the editor share one model of rows with levels (`lib/ui/task-tree.ts`):
@@ -242,6 +285,10 @@ second.
 
 A search marks the words it found on each card and shows the text around the first one when that is
 further down than a card reaches; a matching list item moves up (`lib/organise/matches.ts`).
+Search includes the descriptions of pictures and drawings and the names of recordings
+that the note can show. The matching picture becomes the card's cover while searching.
+If the words are only on a file, opening the result goes to that picture or recording.
+Search reads no file bytes and leaves file names and addresses out of the index.
 
 Ctrl or Cmd+F, or Find in note in the More menu, searches the open note with the find bar of
 Docs. A ticked item that holds a match is shown while the match is selected.
@@ -293,7 +340,7 @@ Recordings search filter finds notes with audio. Searching by a recording's name
 name on the card and opens the note at the player, without loading the sound. Templates leave
 recordings out. Copy to Docs preserves their names and lengths in the text and leaves the
 files with Notes. Moving to Docs puts the original note in Trash for 30 days. Unused audio
-files stay in Notes until the owner removes them in Clean up unused images.
+files from saved notes stay in Notes until the owner removes them in Clean up unused images.
 
 ## Two devices, long lists and long notes
 
@@ -322,10 +369,15 @@ is hidden or left (`state/draft-registry.ts`).
 The box for a new note keeps the draft and its identifier on this device until storage answers.
 Each account uses its own draft in a tab. A reload checks the owner before reusing the tab's
 saved draft, so switching accounts leaves the other person's words and files intact.
+If device storage is full or blocked, the latest draft stays in memory for that account
+and storage while the tab is open. A recording that finishes uploading after navigation
+goes back only to that draft. Notes warns before leaving the page. A reload or
+closing the tab can still lose changes that only lived in memory.
 After an interrupted save, Notes looks for that identifier in active notes, Archive and Trash.
 Only older drafts without an identifier can match by words, labels and files outside Trash
 (`noteOfDraft` in `lib/offline/capture-drafts.ts`). A match
-clears the draft only if the person has made no further edits. Otherwise the box stays open
+clears the draft only if the person has made no further edits and no check for a
+second copy failed. Otherwise the box stays open
 with the draft and explains that the note may already have been saved.
 
 ## Pins, colours and order

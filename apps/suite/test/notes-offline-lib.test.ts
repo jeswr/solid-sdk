@@ -3,6 +3,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CHECK_COPIES, NoteCaptureUncertainError } from "../src/apps/notes/lib/model/errors";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import {
   drainCaptureQueue,
@@ -317,6 +318,40 @@ describe("capture queue", () => {
     expect(countQueuedNotesFor(WEBID, localStorage)).toEqual({ notes: 2, changes: 0 });
     await drain("https://elsewhere.example/");
     expect(sent).toEqual(["Here", "There"]);
+  });
+
+  it("keeps the queued words for review when two copies changed", async () => {
+    const entry = enqueueCapture(
+      localStorage,
+      capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Plan"),
+    );
+    expect(
+      await drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot: POD,
+        create: async () => {
+          throw new NoteCaptureUncertainError();
+        },
+        unreachable: isNetworkFailure,
+      }),
+    ).toEqual({ created: 0, failed: 1, stopped: false });
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([{ ...entry, error: CHECK_COPIES }]);
+    expect(
+      await drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot: POD,
+        retryFailed: true,
+        create: async () => {
+          throw new NoteCaptureUncertainError({ cause: { status: 403 } });
+        },
+        unreachable: isNetworkFailure,
+      }),
+    ).toEqual({ created: 0, failed: 1, stopped: false });
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([
+      { ...entry, error: `You don't have access. ${CHECK_COPIES}` },
+    ]);
   });
 
   it("keeps a refused capture and says why until it can be saved", async () => {

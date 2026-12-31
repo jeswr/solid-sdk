@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3 Astra
 import { afterEach, expect, it, vi } from "vitest";
+import { CHECK_COPIES } from "../src/apps/notes/lib/model/errors";
 import { act, click, h, mount } from "./drive-ui-dom";
 
 const { NotesDeviceStatus } = await import("../src/apps/notes/components/notes-states");
@@ -77,6 +78,31 @@ it("distinguishes refused notes and changes without showing raw errors", async (
   expect(ui.host.textContent).toContain(`New note ${error}`);
   expect(ui.host.textContent).toContain(`Old note ${error}`);
   expect(ui.host.textContent).not.toContain("raw");
+});
+
+it("names all three folders when a replay may have left a second copy", async () => {
+  const ui = await mount(
+    h(NotesDeviceStatus, {
+      queued: [{ id: "a", input: { title: "Visit" }, error: CHECK_COPIES }],
+      onRetry: vi.fn(),
+      onDiscard: vi.fn(),
+    }),
+  );
+  expect(ui.host.textContent).toContain(
+    "Visit This note may be in two places. Check Notes, Archive and Trash",
+  );
+});
+
+it("shows both the refusal and where to look when a check after saving was denied", async () => {
+  const message = `You don't have access. ${CHECK_COPIES}`;
+  const ui = await mount(
+    h(NotesDeviceStatus, {
+      queued: [{ id: "b", input: { title: "Ferry" }, error: message }],
+      onRetry: vi.fn(),
+      onDiscard: vi.fn(),
+    }),
+  );
+  expect(ui.host.textContent).toContain(`Ferry ${message}`);
 });
 
 it("offers to retry or discard captures that couldn't be added", async () => {

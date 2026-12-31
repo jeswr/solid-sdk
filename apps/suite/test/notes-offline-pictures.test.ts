@@ -72,6 +72,10 @@ it("keeps a file on discard as long as another draft or a queued note needs the 
   expect(await (await pictures.read(draft))?.text()).toBe("draft");
   expect(await (await pictures.read(waiting))?.text()).toBe("queued");
   expect(await pictures.read(gone)).toBeUndefined();
+  // Finishing a different note with the same files must also honour the references.
+  await pictures.tidy([draft, waiting], new Set());
+  expect(await (await pictures.read(draft))?.text()).toBe("draft");
+  expect(await (await pictures.read(waiting))?.text()).toBe("queued");
   localStorage.clear();
   await pictures.tidy([draft, waiting]);
   expect(await pictures.read(draft)).toBeUndefined();
@@ -137,6 +141,10 @@ it("never uploads a picture twice when a try is cut short, and counts the missin
 });
 
 it("tells pictures on this device from those in the pod", () => {
+  expect(splitImages([{ src: "", picture: "voice", voice: true, alt: "Directions" }])).toEqual({
+    sent: [],
+    kept: [{ id: "voice", voice: true, alt: "Directions" }],
+  });
   const sent = { src: "https://a.example/1.png", alt: "" };
   expect(splitImages([sent, { src: "", alt: "Cat", picture: "p" }])).toEqual({
     sent: [sent],
@@ -289,6 +297,7 @@ describe("a draft whose page closed while it was being saved", () => {
     expect(noteOfDraft(other, [{ ...written(other), instanceId: undefined }])).toBeUndefined();
     const named = draft({ noteId: "abcdefgh", body: "Edited since" });
     expect(noteOfDraft(named, [written(draft(), "trashed")])?.url).toBe(url);
+    expect(noteOfDraft(named, [written(draft()), written(draft(), "trashed")])).toBeUndefined();
     expect(noteOfDraft({ ...named, noteId: "ijklmnop" }, [written(draft())])).toBeUndefined();
     const empty = draft({ title: "", body: "", labels: [] });
     expect(noteOfDraft(empty, [{ ...written(empty), title: "", body: "" }])).toBeUndefined();

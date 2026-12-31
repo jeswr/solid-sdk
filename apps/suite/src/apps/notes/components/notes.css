@@ -242,6 +242,12 @@
   font-weight: 600;
   line-height: 1.4;
 }
+/* AUTHORED-BY GPT-6.3 Astra */
+/* A long paste must leave room for the choice to keep it above the keyboard. */
+.notes-title-input[aria-invalid="true"] {
+  max-height: min(6rem, 20dvh);
+  overflow-y: auto;
+}
 .notes-dialog .notes-title-input:focus-visible {
   outline: none;
   box-shadow: inset 0 -2px var(--ring);

@@ -4,9 +4,12 @@
 import { Button } from "@jeswr/suite-ui";
 import {
   accessDenied,
+  moveReview,
   NO_ACCESS,
   NoteConflictError,
   NoteMoveBlockedError,
+  NoteMoveCleanupError,
+  NoteMoveUncertainError,
 } from "../lib/model/errors";
 import type { NoteFailure } from "../lib/model/store";
 import { useNotesContext } from "../state/notes-context";
@@ -33,6 +36,8 @@ export function NoteFailures({ failures }: { failures: readonly NoteFailure[] })
               </>
             ) : error instanceof NoteConflictError ? (
               "This note changed somewhere else. The list has been refreshed."
+            ) : error instanceof NoteMoveUncertainError || error instanceof NoteMoveCleanupError ? (
+              moveReview(error)
             ) : accessDenied(error) ? (
               NO_ACCESS
             ) : (

@@ -282,6 +282,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   // Where other people's notes opened here are.
   { prefix: "suite.notes.opened.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "suite.notes.purged.", owns: byWebId, shared: true, atSignOut: "delete" },
+  { prefix: "suite.notes.uploads.v1:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.drive.upload-job.", owns: byDriveAccount, atSignOut: "delete" },
   { prefix: "suite.drive.folder-draft.", owns: byDriveAccount, atSignOut: "delete" },
   { prefix: "suite.drive.share-retry.", owns: byDriveAccount, atSignOut: "delete" },

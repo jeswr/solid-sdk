@@ -4,8 +4,14 @@
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
-import { NoteConflictError } from "../lib/model/errors";
-import type { NoteChanges, NoteMoveProgress, NotesStore, StoredNote } from "../lib/model/store";
+import { NoteCaptureUncertainError, NoteConflictError } from "../lib/model/errors";
+import type {
+  CaptureKey,
+  NoteChanges,
+  NoteMoveProgress,
+  NotesStore,
+  StoredNote,
+} from "../lib/model/store";
 import { QUEUED_NOTE_PREFIX } from "../lib/offline/capture-queue";
 import type { NoteAction } from "../lib/state";
 
@@ -23,7 +29,11 @@ export function useNotesMutations(
    * absent one removes it. With it, an action settles on its own answer instead of also waiting
    * for every note to be read again.
    */
-  commit?: (previous: StoredNote | undefined, saved: StoredNote | undefined) => void,
+  commit?: (
+    previous: StoredNote | undefined,
+    saved: StoredNote | undefined,
+    capture?: string,
+  ) => void,
 ) {
   const [pending, setPending] = useState<{ store: NotesStore; id: symbol; apply: Projection }[]>(
     [],
@@ -39,6 +49,7 @@ export function useNotesMutations(
     apply: Projection,
     write: () => Promise<T>,
     previous?: StoredNote,
+    capture?: string,
   ): Promise<T> {
     const id = Symbol();
     setFailure(undefined);
@@ -46,7 +57,8 @@ export function useNotesMutations(
     try {
       const result = await write();
       if (owner.current === store) {
-        if (commit) commit(previous, (result as StoredNote | null | undefined) ?? undefined);
+        if (commit)
+          commit(previous, (result as StoredNote | null | undefined) ?? undefined, capture);
         else await refresh();
       }
       return result;
@@ -56,6 +68,7 @@ export function useNotesMutations(
         toast.error("This note changed somewhere else. The list has been refreshed.");
         await refresh();
       }
+      if (owner.current === store && error instanceof NoteCaptureUncertainError) await refresh();
       throw error;
     } finally {
       setPending((items) => items.filter((item) => item.id !== id));
@@ -73,7 +86,7 @@ export function useNotesMutations(
         .filter((item) => item.store === store)
         .reduce((data, item) => item.apply(data), [...notes]),
     /** With a capture key the create is idempotent (see NotesStore.createOnce). */
-    create: (input: NoteChanges = {}, key?: string) => {
+    create: (input: NoteChanges = {}, key?: CaptureKey) => {
       const draft: StoredNote = {
         url: `${store.containers.active}pending-${crypto.randomUUID()}.ttl`,
         title: input.title ?? "",
@@ -91,10 +104,20 @@ export function useNotesMutations(
       // A capture sent from this device's queue replaces its "Saved on this device" card
       // instead of showing a second card beside it while it is created.
       const queued =
-        key === undefined ? undefined : `${store.containers.active}${QUEUED_NOTE_PREFIX}${key}.ttl`;
+        key === undefined
+          ? undefined
+          : `${store.containers.active}${QUEUED_NOTE_PREFIX}${key.id}.ttl`;
       return run(
-        (notes) => [draft, ...notes.filter((item) => item.url !== queued)],
-        () => (key === undefined ? store.create(input) : store.createOnce(input, key)),
+        // A change notification can publish the stored note before its PUT
+        // returns. Keep a single pending card until the server checks settle.
+        (notes) => [
+          draft,
+          ...notes.filter((item) => item.url !== queued && (!key || item.instanceId !== key.id)),
+        ],
+        () =>
+          key === undefined ? store.create(input) : store.createOnce(input, key.id, key.first),
+        undefined,
+        key?.id,
       );
     },
     save: (note: StoredNote, change: NoteChanges) =>
