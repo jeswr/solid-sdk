@@ -1,0 +1,215 @@
+# AUTHORED-BY Claude Opus 5.6
+# Terms of the threat model graphs. The shared ones are in ../terms.ttl. DRAFT, NOT PUBLISHED: each
+# may be renamed or removed until a maintainer decides to publish it.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ans:Asset a owl:Class ; vs:term_status "unstable" ; rdfs:label "Asset" ;
+    rdfs:comment "Something the design protects." .
+ans:Boundary a owl:Class ; vs:term_status "unstable" ; rdfs:label "Boundary" ;
+    rdfs:comment "A place where content, actions or people meet the agent. Every threat crosses one." .
+ans:Adversary a owl:Class ; vs:term_status "unstable" ; rdfs:label "Adversary" ;
+    rdfs:comment "A party that the design assumes will try to do harm, and what it can do." .
+ans:Threat a owl:Class ; vs:term_status "unstable" ; rdfs:label "Threat" ;
+    rdfs:comment "A way in which an adversary could do harm." .
+ans:Answer a owl:Class ; vs:term_status "unstable" ; rdfs:label "Answer" ;
+    rdfs:comment "What the design does about a threat, in one of the words that the threat model defines." .
+ans:AnswerCase a owl:Class ; vs:term_status "unstable" ; rdfs:label "Answer case" ;
+    rdfs:comment "One part of the answer to a threat: an answer, and what limits it." .
+ans:GuaranteePart a owl:Class ; vs:term_status "unstable" ; rdfs:label "Guarantee part" ;
+    rdfs:comment "One sentence of a guarantee, where the sentences rest on different assumptions." .
+ans:Choice a owl:Class ; vs:term_status "unstable" ; rdfs:label "Choice" ;
+    rdfs:comment "Something a community, a principal or an operator chooses that can change the answer to a threat." .
+ans:LayerChoice a owl:Class ; vs:term_status "unstable" ; rdfs:label "Layer choice" ;
+    rdfs:comment "The choice of a profile for one layer." ;
+    rdfs:subClassOf ans:Choice .
+ans:OtherChoice a owl:Class ; vs:term_status "unstable" ; rdfs:label "Other choice" ;
+    rdfs:comment "A choice made outside the configuration: the mandate, the domain profile or the deployment." ;
+    rdfs:subClassOf ans:Choice .
+ans:DeploymentVariant a owl:Class ; vs:term_status "unstable" ; rdfs:label "Deployment variant" ;
+    rdfs:comment "A way of running an agent, with the assumptions that need care in it." .
+ans:ThreatListEntry a owl:Class ; vs:term_status "unstable" ; rdfs:label "Threat list entry" ;
+    rdfs:comment "An entry of a published list of threats." .
+ans:ThreatModel a owl:Class ; vs:term_status "unstable" ; rdfs:label "Threat model" ;
+    rdfs:comment "The threat model of one configuration. It answers every threat that varies with a layer." .
+ans:ConfiguredAnswer a owl:Class ; vs:term_status "unstable" ; rdfs:label "Configured answer" ;
+    rdfs:comment "The answer that one configuration gives to one threat." .
+ans:ProfileTrust a owl:Class ; vs:term_status "unstable" ; rdfs:label "Profile trust" ;
+    rdfs:comment "What the choice of one profile adds to the parts that are trusted." .
+ans:Weakness a owl:Class ; vs:term_status "unstable" ; rdfs:label "Weakness" ;
+    rdfs:comment "A place where a configuration is weak and another profile would change that." .
+ans:RecordedRun a owl:Class ; vs:term_status "unstable" ; rdfs:label "Recorded run" ;
+    rdfs:comment "A recorded run of the reference implementation that shows a mechanism at work." .
+
+ans:position a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Position" ;
+    rdfs:comment "Place of the resource in its table, for resources without a number." ;
+    rdfs:range xsd:integer .
+ans:loss a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Loss" ;
+    rdfs:comment "What a loss of the asset looks like." ;
+    rdfs:domain ans:Asset ;
+    rdfs:range xsd:string .
+ans:crossing a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Crossing" ;
+    rdfs:comment "What crosses the boundary." ;
+    rdfs:domain ans:Boundary ;
+    rdfs:range xsd:string .
+ans:ability a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Ability" ;
+    rdfs:comment "What the adversary can do." ;
+    rdfs:domain ans:Adversary ;
+    rdfs:range xsd:string .
+ans:inBaseModel a rdf:Property ; vs:term_status "unstable" ; rdfs:label "In base model" ;
+    rdfs:comment "Whether the guarantees hold against the adversary." ;
+    rdfs:domain ans:Adversary ;
+    rdfs:range xsd:string .
+ans:failureNote a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Failure note" ;
+    rdfs:comment "Text that follows the guarantees that fail without the assumption." ;
+    rdfs:domain ans:Assumption ;
+    rdfs:range xsd:string .
+ans:waysToHold a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Ways to hold" ;
+    rdfs:comment "Ways to make the assumption hold." ;
+    rdfs:domain ans:Assumption ;
+    rdfs:range xsd:string .
+ans:guaranteePart a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Guarantee part" ;
+    rdfs:comment "A part of the guarantee." ;
+    rdfs:domain ans:Guarantee ;
+    rdfs:range ans:GuaranteePart .
+ans:printedOrder a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Printed order" ;
+    rdfs:comment "The clauses of ans:reliesOnClause in the order of the table, as a list, where the table does not follow the usual order of the documents." ;
+    rdfs:range rdf:List .
+ans:reliesOnProfile a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Relies on profile" ;
+    rdfs:comment "A profile that carries part of the answer." ;
+    rdfs:range ans:LayerProfile .
+ans:supportNote a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Support note" ;
+    rdfs:comment "What a part rests on besides the assumptions." ;
+    rdfs:domain ans:GuaranteePart ;
+    rdfs:range xsd:string .
+ans:holdsWhile a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Holds while" ;
+    rdfs:comment "An assumption while which a threat is prevented. The specification does not print these for a single threat. They were chosen by Claude from the assumptions of the guarantees and from the clauses that carry the answer." ;
+    rdfs:domain ans:AnswerCase ;
+    rdfs:range ans:Assumption .
+ans:byAdversary a rdf:Property ; vs:term_status "unstable" ; rdfs:label "By adversary" ;
+    rdfs:comment "An adversary that can carry out the threat." ;
+    rdfs:domain ans:Threat ;
+    rdfs:range ans:Adversary .
+ans:crosses a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Crosses" ;
+    rdfs:comment "The boundary that the threat crosses." ;
+    rdfs:domain ans:Threat ;
+    rdfs:range ans:Boundary .
+ans:threatens a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Threatens" ;
+    rdfs:comment "An asset that is lost when the threat succeeds. The specification does not print these links. They were chosen by Claude." ;
+    rdfs:domain ans:Threat ;
+    rdfs:range ans:Asset .
+ans:answerCases a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Answer cases" ;
+    rdfs:comment "The parts of the answer, as a list." ;
+    rdfs:range rdf:List .
+ans:answer a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Answer" ;
+    rdfs:comment "The word for what the design does." ;
+    rdfs:domain ans:AnswerCase ;
+    rdfs:range ans:Answer .
+ans:otherwise a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Otherwise" ;
+    rdfs:comment "True when the part is for what the part before it leaves out." ;
+    rdfs:domain ans:AnswerCase ;
+    rdfs:range xsd:boolean .
+ans:qualification a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Qualification" ;
+    rdfs:comment "What limits the part of the answer, verbatim." ;
+    rdfs:domain ans:AnswerCase ;
+    rdfs:range xsd:string .
+ans:variesWith a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Varies with" ;
+    rdfs:comment "A choice that changes the answer or what remains. A threat with none is the same under every choice." ;
+    rdfs:domain ans:Threat ;
+    rdfs:range ans:Choice .
+ans:remains a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Remains" ;
+    rdfs:comment "What the answer leaves." ;
+    rdfs:range xsd:string .
+ans:remainsSee a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Remains see" ;
+    rdfs:comment "A threat, an assumption, a clause or a profile that the text on what remains names." ;
+    rdfs:range rdfs:Resource .
+ans:listedAs a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Listed as" ;
+    rdfs:comment "An entry of a published list that the threat belongs to." ;
+    rdfs:domain ans:Threat ;
+    rdfs:range ans:ThreatListEntry .
+ans:ofLayer a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Of layer" ;
+    rdfs:comment "The layer for which a profile is chosen." ;
+    rdfs:domain ans:LayerChoice ;
+    rdfs:range ans:Layer .
+ans:choiceDecides a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Choice decides" ;
+    rdfs:comment "What the choice of a profile for the layer decides." ;
+    rdfs:domain ans:LayerChoice ;
+    rdfs:range xsd:string .
+ans:profilesDiffer a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Profiles differ" ;
+    rdfs:comment "How some profiles of the layer differ." ;
+    rdfs:domain ans:LayerChoice ;
+    rdfs:range xsd:string .
+ans:changes a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Changes" ;
+    rdfs:comment "What is different in the deployment." ;
+    rdfs:domain ans:DeploymentVariant ;
+    rdfs:range xsd:string .
+ans:lookFirst a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Look first" ;
+    rdfs:comment "The assumptions that need the most care, with the reason." ;
+    rdfs:domain ans:DeploymentVariant ;
+    rdfs:range xsd:string .
+ans:lookFirstAt a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Look first at" ;
+    rdfs:comment "An assumption that needs the most care in the deployment." ;
+    rdfs:domain ans:DeploymentVariant ;
+    rdfs:range ans:Assumption .
+ans:ofConfiguration a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Of configuration" ;
+    rdfs:comment "The configuration that the threat model is about." ;
+    rdfs:domain ans:ThreatModel .
+ans:inThreatModel a rdf:Property ; vs:term_status "unstable" ; rdfs:label "In threat model" ;
+    rdfs:comment "The threat model of a configuration that the resource belongs to." ;
+    rdfs:range ans:ThreatModel .
+ans:toThreat a rdf:Property ; vs:term_status "unstable" ; rdfs:label "To threat" ;
+    rdfs:comment "The threat that is answered." ;
+    rdfs:domain ans:ConfiguredAnswer ;
+    rdfs:range ans:Threat .
+ans:mechanism a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Mechanism" ;
+    rdfs:comment "How the profiles of the configuration give the answer." ;
+    rdfs:domain ans:ConfiguredAnswer ;
+    rdfs:range xsd:string .
+ans:recordedRuns a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Recorded runs" ;
+    rdfs:comment "The recorded runs in which the mechanism can be seen, as a list." ;
+    rdfs:domain ans:ConfiguredAnswer ;
+    rdfs:range rdf:List .
+ans:runText a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Run text" ;
+    rdfs:comment "The text about the recorded runs, where it says more than their names." ;
+    rdfs:domain ans:ConfiguredAnswer ;
+    rdfs:range xsd:string .
+ans:traceName a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Trace name" ;
+    rdfs:comment "The name of the scenario and branch that the trace records." ;
+    rdfs:domain ans:RecordedRun ;
+    rdfs:range xsd:string .
+ans:differsBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Differs by" ;
+    rdfs:comment "A profile that the run uses in place of the one in the configuration." ;
+    rdfs:domain ans:RecordedRun ;
+    rdfs:range ans:LayerProfile .
+ans:ofProfile a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Of profile" ;
+    rdfs:comment "The version of the profile whose choice adds the trust." ;
+    rdfs:domain ans:ProfileTrust ;
+    rdfs:range ans:ProfileVersion .
+ans:trusted a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Trusted" ;
+    rdfs:comment "What is trusted because of the profile." ;
+    rdfs:domain ans:ProfileTrust ;
+    rdfs:range xsd:string .
+ans:notNeeded a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Not needed" ;
+    rdfs:comment "What the profile makes it unnecessary to trust." ;
+    rdfs:domain ans:ProfileTrust ;
+    rdfs:range xsd:string .
+ans:concerns a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Concerns" ;
+    rdfs:comment "A threat that the weakness is about." ;
+    rdfs:domain ans:Weakness ;
+    rdfs:range ans:Threat .
+ans:change a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Change" ;
+    rdfs:comment "What to change to remove or lessen the weakness." ;
+    rdfs:domain ans:Weakness ;
+    rdfs:range xsd:string .
+ans:changesTo a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Changes to" ;
+    rdfs:comment "A profile that would change an answer or leave less behind it." ;
+    rdfs:domain ans:Weakness ;
+    rdfs:range ans:LayerProfile .
+ans:cost a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Cost" ;
+    rdfs:comment "What the change costs." ;
+    rdfs:domain ans:Weakness ;
+    rdfs:range xsd:string .

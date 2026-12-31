@@ -154,10 +154,27 @@ export type UnjudgedEntry = Omit<RecordFinding, "problem">;
  * and that an entry says too little about, is `cannot-be-judged`. */
 export type ClauseResult = "holds" | "fails" | "cannot-be-judged" | "not-exercised";
 
+export interface SubjectPair {
+  readonly id: string;
+  readonly digest: string;
+}
+
+/** What a finding about a decision to send belongs to. It names the pairs of the sending that the
+ * check matched to that `go`. It clears nothing, proves no approval or question and changes no
+ * clause, so a caller still counts the finding. */
+export interface ReleaseContext {
+  /** The place of the finding in `findings`, from 0. */
+  readonly findingIndex: number;
+  readonly message: SubjectPair;
+  readonly action: SubjectPair;
+}
+
 export interface RecordReport {
   /** Entries of each kind CORE-R-1 names. */
   readonly counts: Readonly<Record<EntryKind, number>>;
   readonly findings: readonly RecordFinding[];
+  /** For each `run-shared` and `question-elsewhere` on a `go` whose sending names an action. */
+  readonly releaseContexts?: readonly ReleaseContext[];
   readonly unjudged: readonly UnjudgedEntry[];
   readonly clauses: Readonly<Record<RecordClause, ClauseResult>>;
 }
@@ -179,6 +196,9 @@ export interface CoreRecordEntry {
   /** The message or action the entry is about. An entry that gives two names neither. `of` says
    * what the digest is of, for a writer that takes more than one digest of a thing. */
   readonly subject?: { readonly id?: string; readonly digest?: string; readonly of?: string };
+  /** For the start of a sending, whose subject is the message, the action that the message carries
+   * out (CORE-R-2). */
+  readonly carriesOut?: SubjectPair;
   /** Set when the digest stands in for one the writer did not have. */
   readonly placeholder?: string;
   /** For a question about one statement of the message, what identifies that statement. It counts
@@ -439,6 +459,9 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
   const names = kind === "outcome" && Array.isArray(record.checks) ? record.checks.map(String) : [];
   const activity = text("activity");
   const run = runIn(record, "gateRun");
+  const subject = subjects.length === 1 ? subjects[0] : undefined;
+  const action = { id: text("actionId"), digest: text("actionDigest") };
+  const sending = record.type === "activity" && record.activityType === "message-release";
   return {
     position: seq,
     kind,
@@ -446,7 +469,16 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
     ...(record.type === "approval" && record.late === true ? { late: true } : {}),
     id: kind === "question" ? digestOf(record) : text("id"),
     time: text("at") ?? text("startedAt") ?? at,
-    ...(subjects.length === 1 ? { subject: subjects[0] } : {}),
+    ...(subject ? { subject } : {}),
+    ...(sending &&
+    record.status === "started" &&
+    subject?.id &&
+    subject.digest &&
+    action.id &&
+    action.digest &&
+    (subject.id !== action.id || subject.digest !== action.digest)
+      ? { carriesOut: { id: action.id, digest: action.digest } }
+      : {}),
     ...(basis && PLACEHOLDERS.has(basis) ? { placeholder: basis } : {}),
     ...(kind === "question" && text("statementDigest") ? { part: text("statementDigest") } : {}),
     question: text("check"),
@@ -553,6 +585,8 @@ export function checkCoreRecord(
   { decisionSemantics = false }: RecordCheckOptions = {},
 ): RecordReport {
   const findings: RecordFinding[] = [];
+  /** The entry that each finding is about. */
+  const foundAt = new Map<RecordFinding, CoreRecordEntry>();
   const unjudged: UnjudgedEntry[] = [];
   const unsure = (clause: RecordClause, detail: string, entry: CoreRecordEntry) =>
     unjudged.push({ clause, seq: entry.position, type: entry.label, detail });
@@ -569,12 +603,14 @@ export function checkCoreRecord(
     detail: string,
     entry?: CoreRecordEntry,
   ) => {
-    findings.push({
+    const finding = {
       clause,
       problem,
       ...(entry ? { seq: entry.position, type: entry.label } : {}),
       detail,
-    });
+    };
+    findings.push(finding);
+    if (entry) foundAt.set(finding, entry);
   };
 
   if (!integrity.ok || invalidPrefix)
@@ -960,6 +996,20 @@ export function checkCoreRecord(
   }
   findings.sort((a, b) => (a.seq ?? -1) - (b.seq ?? -1));
 
+  const sendingOf = new Map(
+    [...subjects.values()].flatMap(({ released }) =>
+      released.map(({ go, action }) => [go, action] as const),
+    ),
+  );
+  const releaseContexts = findings.flatMap((finding, findingIndex): ReleaseContext[] => {
+    if (finding.problem !== "run-shared" && finding.problem !== "question-elsewhere") return [];
+    const entry = foundAt.get(finding);
+    const sending = entry && sendingOf.get(entry);
+    const { id, digest } = sending?.subject ?? {};
+    if (!sending?.carriesOut || !id || !digest) return [];
+    return [{ findingIndex, message: { id, digest }, action: sending.carriesOut }];
+  });
+
   const counts = Object.fromEntries(
     ENTRY_KINDS.map((kind) => [kind, record.filter((entry) => entry.kind === kind).length]),
   ) as Record<EntryKind, number>;
@@ -989,5 +1039,11 @@ export function checkCoreRecord(
             : "not-exercised",
     ]),
   ) as Record<RecordClause, ClauseResult>;
-  return { counts, findings, unjudged, clauses };
+  return {
+    counts,
+    findings,
+    ...(releaseContexts.length ? { releaseContexts } : {}),
+    unjudged,
+    clauses,
+  };
 }
