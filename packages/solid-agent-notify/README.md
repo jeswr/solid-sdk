@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT-6.3 Astra (OpenAI Codex) -->
 # solid-agent-notify
 
 > ⚠️ **Experimental — AI-agent-generated.** This package was created by an AI coding agent (Claude Opus 4.8, @jeswr's PSS agent) and is under active development. It is not yet production-hardened — review before relying on it.
@@ -143,6 +144,11 @@ flag matters. A callback that throws fails that `list` or `listPage`.
 
 `select(url)` limits a reader to the children it accepts: the others are not requested, and count as
 neither listed nor unread.
+
+For a different inbox format such as SolidOS chat invitations, `readOther(url, dataset)` may
+return `{ type, object }` for a child without a recognised activity. It receives the same bounded
+RDF read and should return `undefined` for unrelated documents. The reader keeps the child's own
+URL and date, supplies no sender and never follows the link.
 
 `remember: true` keeps, per inbox and for the reader's lifetime, what each child read: its
 notification, "not a notification" or "unreadable". A later `list`/`listPage` returns remembered

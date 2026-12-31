@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { type FetchedRdf, fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { Parser, Store } from "n3";
 import { httpsIri, inboxDiscovery } from "./client-discovery.js";
@@ -51,6 +52,11 @@ export interface InboxReaderOptions extends ClientTransportOptions {
   select?: (url: string) => boolean;
   /** Preserve readable documents with no identifiable activity subject. */
   includeUnknownActivities?: boolean;
+  /** Recognise a link in another inbox format, using the already bounded, parsed child. */
+  readOther?: (
+    url: string,
+    dataset: import("@rdfjs/types").DatasetCore,
+  ) => { type: string; object: string } | undefined;
   /**
    * Remember, per inbox, each child this reader has read, so a later listing fetches only
    * children it has not read yet. `maxItems` then bounds new fetches per listing, and an inbox
@@ -209,6 +215,10 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
             const { dataset, headers } = await fetchRdf(member, { fetch: fetcher, signal });
             checkAbort(signal);
             let item = parseInboxNotification(member, dataset);
+            if (!item && options.readOther && !isInboxContainer(member, dataset)) {
+              const link = options.readOther(member, dataset);
+              if (link) item = { url: member, type: link.type, object: link.object };
+            }
             if (!item && options.includeUnknownActivities && !isInboxContainer(member, dataset))
               item = { url: member, type: "Notification" };
             const received = dates.get(member) ?? serverDate(headers.get("last-modified"));

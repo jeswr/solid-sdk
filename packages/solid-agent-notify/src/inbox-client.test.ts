@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { expect, test, vi } from "vitest";
 import { createInboxReader, createNotifyClient, inboxNotificationDate } from "./client.js";
 
@@ -461,6 +462,35 @@ test.each([
   expect(
     await createInboxReader({ fetch, devLoopback: true, dnsLookup: null }).listPage(ownInbox),
   ).toEqual({ notifications: [], members: [], truncated: false });
+});
+
+test("an optional reader sees only otherwise unknown documents within the same child budget", async () => {
+  const url = `${inbox}chat`;
+  const target = "https://rooms.example/IndividualChats/pod.example/index.ttl#this";
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input) => {
+    if (input === inbox)
+      return listing([url, `${inbox}known`, `${inbox}folder`, `${inbox}empty`, target]);
+    if (input === `${inbox}known`) return note();
+    if (input === `${inbox}folder`) return turtle("<> a <http://www.w3.org/ns/ldp#Container>.");
+    if (input === `${inbox}empty`) return turtle("");
+    return turtle(`<> a <http://www.w3.org/ns/pim/meeting#LongChatInvite>;
+      <http://www.w3.org/1999/02/22-rdf-syntax-ns#seeAlso> <${target}>.`);
+  });
+  const known = { url: `${inbox}known`, type: "Announce", summary: "hello" };
+  expect(await createInboxReader({ fetch }).list(inbox)).toEqual([known]);
+  fetch.mockClear();
+  const readOther = vi.fn((member: string, dataset: { size: number }) =>
+    member === url && dataset.size === 2
+      ? { type: "Offer", object: target, url: "https://ignored.example/" }
+      : undefined,
+  );
+  const reader = createInboxReader({ fetch, readOther, remember: true });
+  const expected = [{ url, type: "Offer", object: target }, known];
+  expect(await reader.list(inbox)).toEqual(expected);
+  expect(await reader.list(inbox)).toEqual(expected);
+  expect(readOther.mock.calls.map(([member]) => member).sort()).toEqual([url, `${inbox}empty`]);
+  expect(fetch).toHaveBeenCalledTimes(6);
+  expect(fetch.mock.calls.some(([address]) => address === target)).toBe(false);
 });
 
 test("unknown-activity opt-in retains even empty readable RDF documents", async () => {
