@@ -206,6 +206,7 @@ export function createHostingRepository(options: HostOptions) {
       maxQuads: 20000,
     });
     const events: HostView[] = [],
+      emptyFolders: string[] = [],
       unavailable: string[] = [];
     for (const child of files ?? []) {
       const id = child.url.slice(base.length, -1);
@@ -216,10 +217,25 @@ export function createHostingRepository(options: HostOptions) {
         events.push(await open(paths.eventUrl));
       } catch {
         options.sessionGuard();
-        unavailable.push(paths.eventUrl);
+        try {
+          await store(paths.eventUrl).access.emptyFolders();
+          emptyFolders.push(paths.eventUrl);
+        } catch {
+          options.sessionGuard();
+          unavailable.push(paths.eventUrl);
+        }
       }
     }
-    return { events, unavailable };
+    options.sessionGuard();
+    return { events, unavailable, ...(emptyFolders.length ? { emptyFolders } : {}) };
+  }
+  function finishDeletion(url: string) {
+    const s = store(url);
+    return lock(url, async () => {
+      s.session();
+      await s.access.emptyFolders(s.session);
+      s.session();
+    });
   }
   function create(source: EventData, id = hostingId()) {
     ensure(validId(id));
@@ -349,6 +365,7 @@ export function createHostingRepository(options: HostOptions) {
     decide,
     recover,
     delete: removeEvent,
+    finishDeletion,
     history,
   };
 }

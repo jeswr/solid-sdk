@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 import { EVENT_STATUS, type HostView, hostingPaths, type Review } from "@jeswr/solid-events";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { HostingWorkspace } from "../../src/apps/events/components/hosting-workspace";
@@ -142,4 +143,36 @@ it("never refreshes offline, retries on reconnection, and never derives authorit
     webId: suggestedGuest,
     grants: true,
   });
+});
+
+it("offers an explicit retry for interrupted event cleanup and signals completion on success", async () => {
+  const { HostingListError } = await import("../../src/apps/events/components/hosting-workspace");
+  const finishDeletion = vi
+    .fn()
+    .mockRejectedValueOnce(Error("interrupted"))
+    .mockResolvedValue(undefined);
+  const refresh = vi.fn();
+  const notice = (offline: boolean) =>
+    h(HostingListError, {
+      work: {
+        account: { repo: { finishDeletion } },
+        failed: [],
+        emptyFolders: [url],
+        missing: false,
+        update,
+        refresh,
+        offline,
+      } as unknown as HostingWorkspace,
+    });
+  const view = await mount(notice(true));
+  expect(button("Finish deletion").disabled).toBe(true);
+  await view.render(notice(false));
+  expect(finishDeletion).not.toHaveBeenCalled();
+  await click(button("Finish deletion"));
+  expect(finishDeletion).toHaveBeenCalledWith(url);
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(update).not.toHaveBeenCalled();
+  expect(view.host.textContent).toContain("Couldn’t remove");
+  await click(button("Finish deletion"));
+  expect(update).toHaveBeenCalledWith(url);
 });

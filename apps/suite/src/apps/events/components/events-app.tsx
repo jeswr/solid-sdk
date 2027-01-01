@@ -326,7 +326,9 @@ function EventsWorkspace() {
         ) : place.event ? (
           loading || work.loading ? (
             <LoadingSkeleton preset="list" />
-          ) : work.failed.includes(place.event) || work.failed.includes("") ? (
+          ) : work.failed.includes(place.event) ||
+            work.emptyFolders.includes(place.event) ||
+            work.failed.includes("") ? (
             <HostingListError work={work} />
           ) : (
             <EmptyState

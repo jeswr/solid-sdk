@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   type CoHostView,
@@ -28,6 +29,7 @@ export function useHostingWorkspace(session: PodSession, ready: boolean) {
   const { disabled: offline } = useNeedsConnection();
   const [rows, setRows] = useState<HostView[]>([]);
   const [loading, setLoading] = useState(!!account);
+  const [emptyFolders, setEmptyFolders] = useState<string[]>([]);
   const [failed, setFailed] = useState<string[]>([]);
   const [saved, setSaved] = useState<HostingBookmark[]>([]);
   const [missing, setMissing] = useState(false);
@@ -105,7 +107,11 @@ export function useHostingWorkspace(session: PodSession, ready: boolean) {
     if (events.status === "fulfilled") {
       setRows(events.value.events);
       setFailed(events.value.unavailable);
-    } else setFailed([""]);
+      setEmptyFolders(events.value.emptyFolders ?? []);
+    } else {
+      setFailed([""]);
+      setEmptyFolders([]);
+    }
     if (links.status === "fulfilled") {
       setSaved(links.value.saved);
       setMissing(links.value.unavailable);
@@ -117,6 +123,7 @@ export function useHostingWorkspace(session: PodSession, ready: boolean) {
       if (!active() || !mounted.current) return;
       run.current++;
       setRows((before) => [...before.filter((v) => v.url !== url), ...(card ? [card] : [])]);
+      setEmptyFolders((before) => before.filter((v) => v !== url));
       setFailed((before) => before.filter((v) => v !== url));
       setLoading(false);
     },
@@ -166,6 +173,7 @@ export function useHostingWorkspace(session: PodSession, ready: boolean) {
     rows,
     loading,
     failed,
+    emptyFolders,
     missing,
     saved,
     refresh,
@@ -181,7 +189,49 @@ export function useHostingWorkspace(session: PodSession, ready: boolean) {
 }
 export type HostingWorkspace = ReturnType<typeof useHostingWorkspace>;
 export function HostingListError({ work }: { work: HostingWorkspace }) {
-  if (!work.failed.length && !work.missing) return null;
+  return (
+    <>
+      {work.emptyFolders.map((url) => (
+        <FinishDeletion key={url} work={work} url={url} />
+      ))}
+      {(work.failed.length > 0 || work.missing) && <HostingCheckError work={work} />}
+    </>
+  );
+}
+
+function FinishDeletion({ work, url }: { work: HostingWorkspace; url: string }) {
+  const [status, setStatus] = useState<"ready" | "busy" | "failed">("ready");
+  async function finish() {
+    if (!work.account || work.offline || status === "busy") return;
+    setStatus("busy");
+    try {
+      await work.account.repo.finishDeletion(url);
+      work.update(url);
+    } catch {
+      setStatus("failed");
+      await work.refresh();
+    }
+  }
+  return (
+    <div className="ev-notice ev-host-line">
+      <span role="status">
+        {status === "failed"
+          ? "Couldn’t remove the empty folders. Check your connection and try again."
+          : "An event was deleted but its empty folders remain."}
+      </span>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={work.offline || status === "busy"}
+        onClick={() => void finish()}
+      >
+        {status === "busy" ? "Finishing…" : "Finish deletion"}
+      </Button>
+    </div>
+  );
+}
+
+function HostingCheckError({ work }: { work: HostingWorkspace }) {
   return (
     <div className="ev-notice ev-host-line" role="status">
       <span>

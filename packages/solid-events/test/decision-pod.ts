@@ -247,6 +247,22 @@ export function makePod() {
     async checkRetired(id) {
       if (!retired.has(id) || assignments.has(id)) throw Error("Still open");
     },
+    async emptyFolders(guard) {
+      const folders = [paths.hosting, paths.folder];
+      if (
+        registrations.length ||
+        [...files.keys()].some((url) => url.startsWith(paths.folder) && !folders.includes(url))
+      )
+        throw Error("Event data remains");
+      if (!guard) return;
+      for (const url of folders) {
+        if (!files.has(url)) continue;
+        const ifMatch = file(url).etag;
+        await guard({ method: "DELETE", target: url, url, ifMatch });
+        const response = await fetch(url, { method: "DELETE", headers: { "if-match": ifMatch } });
+        if (!response.ok) throw Error("The folder changed");
+      }
+    },
     async deleteHostedEvent(plan, guard) {
       if (guests.size || assignments.size || file(paths.log).etag !== plan.logEtag)
         throw Error("Unsafe deletion");

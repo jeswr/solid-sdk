@@ -59,6 +59,10 @@ for (const model of ["wac", "acp"] as const) {
     }
     expect(files.has(paths.folder)).toBe(false);
     expect(await repo.list()).toEqual({ events: [], unavailable: [] });
+    // Another tab may already have finished while this one still offers a retry.
+    pod.reset();
+    await repo.finishDeletion(paths.eventUrl);
+    expect(writes).toHaveLength(0);
   });
   it(`Deletion interrupted · ${model} · a new file or changed permission vetoes empty-folder cleanup`, async () => {
     const { repo, pod } = await paused(model, "log");

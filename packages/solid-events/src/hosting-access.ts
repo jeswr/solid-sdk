@@ -236,6 +236,9 @@ export interface HostingAccess {
    * children and live grants. Deletes children, invitation, private registration,
    * log and empty folders in order. Repeat with the original plan to finish. */
   deleteHostedEvent(plan: HostedDeletion, guard: HostingGuard): Promise<void>;
+  /** After losing the final log DELETE response, verify that only empty private
+   * folders remain. Without a guard this is a read-only inspection. */
+  emptyFolders(guard?: HostingGuard): Promise<void>;
 }
 
 type Model = PolicyEvidence["model"];
@@ -360,14 +363,13 @@ function inLayout(paths: HostingPaths, url: string) {
 
 // A listing is a veto, never a source of deletions. Snapshot and validate the
 // exact names from the owner's recorded plan before the first await.
-function deletionLayout(paths: HostingPaths, plan: HostedDeletion) {
-  const { logEtag, invitationEtag } = plan;
-  strong(logEtag);
-  strong(invitationEtag);
-  const assignments = Array.from(plan.assignmentIds, paths.assignment);
-  const guests = [...plan.inviteeUrls];
-  const answers = [...plan.replyUrls];
-  const archives = [...plan.historyUrls];
+function deletionLayout(paths: HostingPaths, plan: HostedDeletion | "empty") {
+  const logEtag = plan === "empty" ? null : strong(plan.logEtag);
+  const invitationEtag = plan === "empty" ? null : strong(plan.invitationEtag);
+  const assignments = plan === "empty" ? [] : Array.from(plan.assignmentIds, paths.assignment);
+  const guests = plan === "empty" ? [] : [...plan.inviteeUrls];
+  const answers = plan === "empty" ? [] : [...plan.replyUrls];
+  const archives = plan === "empty" ? [] : [...plan.historyUrls];
   requireAccess(
     guests.every((url) => url.startsWith(paths.invitees) && privateName(paths, url)) &&
       archives.every((url) => url.startsWith(paths.hosting) && privateName(paths, url)) &&
@@ -1381,7 +1383,7 @@ export function createHostingAccess(
       "Couldn't confirm the private Type Index change",
     );
   }
-  async function deleteHostedEvent(plan: HostedDeletion, guard: HostingGuard) {
+  async function cleanup(plan: HostedDeletion | "empty", confirmation?: HostingGuard) {
     const { logEtag, invitationEtag, helpers, children, order, folders } = deletionLayout(
       paths,
       plan,
@@ -1441,6 +1443,17 @@ export function createHostingAccess(
         "Unfinished deletion without its invitation",
       );
     const registration = await indexLayout(true);
+    if (plan === "empty") {
+      // With no log there is no authority to remove a registration or any
+      // event data. Only the final two directories can remain.
+      requireAccess(!logged && !frozen.has(eventUrl) && !registration.referencesEvent);
+      if (!confirmation) {
+        requireAccess(frozen.has(paths.folder));
+        return;
+      }
+    }
+    requireAccess(confirmation);
+    const guard = confirmation;
 
     async function discard(url: string) {
       const previous = frozen.get(url);
@@ -1508,6 +1521,7 @@ export function createHostingAccess(
     assignmentRights,
     retireAssignment,
     checkRetired,
-    deleteHostedEvent,
+    deleteHostedEvent: (plan: HostedDeletion, guard: HostingGuard) => cleanup(plan, guard),
+    emptyFolders: (guard?: HostingGuard) => cleanup("empty", guard),
   });
 }
