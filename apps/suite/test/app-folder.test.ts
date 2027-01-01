@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import { emptyScene } from "@jeswr/excalidraw-scene";
 import { createTypeIndex } from "@jeswr/pod-type-index";
@@ -280,6 +281,33 @@ it("keeps sharing the person added to a new folder whose access couldn't be set 
 });
 
 describe("a folder that others can already read", () => {
+  it("Mail skips a duplicate but refuses a new message after an earlier private import", async () => {
+    const pod = await publicPod();
+    async function* mailbox(id: string) {
+      yield new TextEncoder().encode(
+        `From a@example.org Tue Dec 01 09:00:00 2026\r\nFrom: a@example.org\r\nTo: robin@example.com\r\nSubject: Results\r\nMessage-ID: <${id}@example.org>\r\n\r\nBody\r\n`,
+      );
+    }
+    const initial = mail(pod.session);
+    expect(await initial.importMailbox("imported", mailbox("results"))).toMatchObject({
+      messages: 1,
+    });
+    pod.policies.set(`${ROOT}mail/.policy`, await aclBody(`${ROOT}mail/`, true));
+    const client = mail({ ...pod.session, fetch: asServer(pod) });
+    const before = pod.pod.snapshot();
+    expect(await client.importMailbox("imported", mailbox("results"))).toMatchObject({
+      messages: 0,
+      already: 1,
+      failed: 0,
+    });
+    expect(pod.pod.snapshot()).toEqual(before);
+    await expect(client.importMailbox("imported", mailbox("followup"))).rejects.toThrow(
+      /your Mail folder, so nothing was saved/,
+    );
+    expect(pod.pod.snapshot()).toEqual(before);
+    await vi.waitFor(() => expect(warning).toHaveBeenCalled());
+  });
+
   it("Mail saves nothing, says why, and imports once the folder is made private", async () => {
     const pod = await publicPod();
     await pod.folder("mail/");

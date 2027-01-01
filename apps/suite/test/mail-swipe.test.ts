@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/noNonNullAssertion: DOM assertions establish the controls before use.
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -317,11 +318,15 @@ it("opens on a steady long press without a following click or interfering with a
     await fire("pointermove", 110);
     await act(() => vi.advanceTimersByTime(600));
     expect(picker()).toBeNull();
+    const release = () =>
+      link.dispatchEvent(new Event("touchend", { bubbles: true, cancelable: true }));
+    expect(release()).toBe(true);
     await fire("pointerdown", 80);
     await fire("pointermove", 83);
     await act(() => vi.advanceTimersByTime(600));
     expect(picker()).toBeTruthy();
     await fire("pointerup", 84);
+    expect(release()).toBe(false);
     const clicked = new MouseEvent("click", { detail: 1, bubbles: true, cancelable: true });
     await act(() => link.dispatchEvent(clicked));
     expect(clicked.defaultPrevented).toBe(true);

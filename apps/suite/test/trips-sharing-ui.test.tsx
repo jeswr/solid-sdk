@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
@@ -7,7 +8,7 @@ import type { Reservation } from "@jeswr/solid-trips";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { readAgreements } from "../src/lib/other-pods/agreements";
+import { readAgreements, withdrawAgreement } from "../src/lib/other-pods/agreements";
 import type { PodSession } from "../src/lib/session/pod-session";
 import type { ShareDialogProps } from "../src/shell/share";
 import { ANNA, dinner, documentOf, MAIL, stay, tripsPod } from "./trips-pod";
@@ -325,6 +326,40 @@ it("opens a trip someone shared after asking once, to view, and remembers it", a
   cleanup();
   await openTheirs(anna().session);
   await screen.findByText("This trip is private");
+});
+
+it("asks once for both known bookings after a partial refresh and a withdrawn agreement", async () => {
+  const hotel = documentOf(kit.trip(id).reservations[0] as string);
+  kit.state.addBooking(id, dinner);
+  await kit.settle();
+  await shareWithAnna();
+  const { session } = anna();
+  await openTheirs(session);
+  await screen.findByText("This trip is private");
+  await press("Open with your account");
+  await screen.findByRole("article", { name: "Casa Azul" });
+  expect(screen.getByRole("article", { name: "Marisol" })).toBeDefined();
+
+  cleanup();
+  const later = anna();
+  const interrupted: typeof fetch = async (input, init) => {
+    if (String(input) === hotel) throw new TypeError("Interrupted");
+    return later.session.fetch(input, init);
+  };
+  await openTheirs({ ...later.session, fetch: interrupted }, []);
+  await screen.findByText(/1 booking on this trip couldn't be read/);
+  expect(screen.getByRole("article", { name: "Marisol" })).toBeDefined();
+  withdrawAgreement(later.session, documentOf(id));
+
+  cleanup();
+  const next = anna();
+  await openTheirs(next.session, []);
+  await screen.findByText("This trip is private");
+  expect(next.granted.size).toBe(0);
+  await press("Open with your account");
+  await screen.findByRole("article", { name: "Marisol" });
+  expect(screen.getByRole("article", { name: "Casa Azul" })).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Open with your account" })).toBeNull();
 });
 
 it("shows the list of trips opened from other people under the reader's own", async () => {

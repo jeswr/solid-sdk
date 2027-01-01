@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** Trips in other people's pods, as this account opens them. */
 import { bookingBeside, type SharedTrip } from "@jeswr/solid-trips";
@@ -41,10 +42,18 @@ export function rememberBookings(
   if (trip) {
     const name = (id: string) => id.replace(/#.*/, "").split("/").at(-1) as string;
     const known = new Set(all[trip.url]);
-    // Taking the agreement back while the trip is being read leaves its bookings unread. They are
-    // still the ones to ask for next time.
+    // A withdrawn agreement or an interrupted refresh can leave just part of the trip unread.
+    // Offer those bookings next time only if this reader has already opened them.
     const kept = (trip.unread ?? [])
-      .filter(({ url, status }) => status === 401 && known.has(name(url)))
+      .filter(
+        ({ url, status }) =>
+          known.has(name(url)) &&
+          (status === undefined ||
+            status === 401 ||
+            status === 408 ||
+            status === 429 ||
+            status >= 500),
+      )
       .map(({ url }) => url);
     all[trip.url] = [...trip.bookings, ...kept].slice(0, MOST_NAMED).map(name);
   }

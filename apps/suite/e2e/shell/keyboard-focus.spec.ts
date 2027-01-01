@@ -75,10 +75,15 @@ for (const path of ["/slides", "/whiteboard", "/docs"])
     await page.goto(path);
     const menus = main(page).getByRole("button", { name: /^(Options|Actions|More|Menu)\b.* for / });
     await menus.nth(1).waitFor();
+    const first = (await menus.first().getAttribute("aria-label")) ?? "";
     const second = (await menus.nth(1).getAttribute("aria-label")) ?? "";
     await choose(page, menus.first(), /^(Delete|Move to trash)/i);
-    // Slides goes to the presentation itself, the others to its menu.
-    const next = path === "/slides" ? second.replace(/^.*? for /, "") : second;
+    await expect(main(page).getByRole("button", { name: first, exact: true })).toHaveCount(0);
+    // Whiteboard focuses the next board's preview. Slides focuses the title and Docs the menu.
+    const title = second.replace(/^.*? for /, "");
+    const next = path === "/whiteboard" ? `Open ${title}` : path === "/slides" ? title : second;
+    if (path === "/whiteboard")
+      await expect(main(page).getByRole("button", { name: second, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: next, exact: true })).toBeFocused();
   });
 
