@@ -729,6 +729,11 @@ export function ThreadList({
               }}
               onPointerUp={cancelPress}
               onPointerCancel={cancelPress}
+              onTouchEnd={(event) => {
+                // The picker now sits under the finger. Stop the browser generating a
+                // click there on release, before it can choose a preset on its own.
+                if (pressed.current) event.preventDefault();
+              }}
               onClickCapture={(event) => {
                 // The click on lifting a finger belongs to the long press.
                 if (pressed.current && event.detail) {
