@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { TooltipProvider } from "@jeswr/suite-ui";
 import { act, createElement, type ReactNode } from "react";
@@ -8,7 +9,14 @@ import { DocumentList } from "../src/apps/docs/components/document-list";
 import { returnToList } from "../src/apps/docs/hooks/use-list-place";
 import { sharingSaved } from "../src/apps/docs/hooks/use-shared-label";
 import type { DocumentEntry } from "../src/apps/docs/lib/model";
+import { applyToDocuments } from "../src/apps/drive/lib/documents/folder-sharing";
 import type * as Adapter from "../src/apps/drive/lib/sharing/adapter";
+import {
+  closePlacement,
+  currentPlacement,
+  offerPlacement,
+} from "../src/apps/drive/state/placement-offers";
+import { sharePlacement } from "../src/apps/drive/state/share-placement";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 const state = vi.hoisted(() => ({
@@ -24,6 +32,10 @@ vi.mock("next/navigation", () => ({
 vi.mock("../src/apps/drive/lib/sharing/adapter", async (original) => ({
   ...(await original<typeof Adapter>()),
   loadSharing: state.sharing,
+}));
+vi.mock("../src/apps/drive/lib/documents/folder-sharing", async (original) => ({
+  ...(await original<typeof import("../src/apps/drive/lib/documents/folder-sharing")>()),
+  applyToDocuments: vi.fn(),
 }));
 vi.mock("../src/apps/docs/hooks/use-docs-store", () => ({ useDocsStore: () => state.store }));
 vi.mock("../src/apps/docs/editor/drafts", () => ({ listLocalDrafts: async () => [] }));
@@ -84,8 +96,90 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  const pending = currentPlacement(session);
+  if (pending) closePlacement(pending);
   document.body.replaceChildren();
   vi.unstubAllGlobals();
+});
+
+const viewer = "https://viewer.test/#me";
+const folder = "https://pod.test/drive/Family/";
+const placed = {
+  url: URLS[0] as string,
+  name: "Document 0",
+  app: "docs",
+  identity: { instanceId: "original" },
+  shortcut: `${folder}Plan.shortcut.ttl`,
+} as const;
+
+async function showOffer() {
+  state.sharing.mockResolvedValueOnce({
+    contentsDiffer: false,
+    state: { link: "none", people: [{ webId: viewer, role: "viewer" }] },
+  });
+  await offerPlacement(session, folder, [placed]);
+  await render();
+  await vi.waitFor(() => expect(cells()).toEqual(URLS.map(() => "—")));
+  const offer = currentPlacement(session);
+  if (!offer) throw new Error("Expected a pending sharing offer");
+  return offer;
+}
+
+it("refreshes just the affected Shared cell after confirming a folder offer", async () => {
+  const offer = await showOffer();
+  vi.mocked(applyToDocuments).mockImplementationOnce(async () => {
+    state.sharing.mockResolvedValue(sharedTo(1));
+    return { added: [placed], failed: [], remaining: [] };
+  });
+  state.sharing.mockClear();
+  await act(async () => sharePlacement(session, offer, new Set([viewer]), false));
+  await vi.waitFor(() => expect(cells()[0]).toBe("1 person"));
+  expect(state.sharing).toHaveBeenCalledOnce();
+  expect(state.sharing.mock.calls[0]?.[1]).toBe(placed.url);
+});
+
+it("renames the pending sharing notice and dialog with the saved document", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  await showOffer();
+  const button = (text: string) => {
+    const found = [...document.querySelectorAll("button")].find(
+      (node) => node.getAttribute("aria-label") === text || node.textContent === text,
+    );
+    if (!found) throw new Error(`Missing button: ${text}`);
+    return found;
+  };
+  await vi.waitFor(() => button("Review sharing"), { timeout: 10000 });
+  await act(async () => {
+    button("Actions for Document 0").dispatchEvent(
+      new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+    );
+  });
+  await act(async () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((node) => node.textContent === "Rename")
+      ?.click(),
+  );
+  const input = await vi.waitFor(() => {
+    const node = document.querySelector<HTMLInputElement>("#rename-title");
+    if (!node) throw new Error("Rename dialog is not open");
+    return node;
+  });
+  const title = "Family plan";
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, title);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const saved = { url: placed.url, data: { ...placed.identity, title } };
+  state.store.read.mockResolvedValueOnce({ ...saved, data: { ...saved.data, title: placed.name } });
+  state.store.save.mockResolvedValueOnce(saved);
+  await act(async () => button("Save title").click());
+  expect(button("Review sharing").closest('[role="status"]')?.textContent).toContain(title);
+  await act(async () => button("Review sharing").click());
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(title);
 });
 
 it("says who each document is shared with in Drive's words, and reads it again once changed", async () => {

@@ -8,6 +8,7 @@ import {
   SAVE_RELOAD_TIMEOUT_MS,
   SAVE_WRITE_TIMEOUT_MS,
 } from "../../../shell/share/bounded";
+import { sharingSaved } from "../../docs/hooks/use-shared-label";
 import { createSolidDriveClient, nameOf } from "../lib/client/client";
 import {
   applyToDocuments,
@@ -48,6 +49,7 @@ export async function sharePlacement(
     provision: false,
   });
   const retry: DocumentBatch[] = [];
+  const refresh = new Set<string>();
   const inviting = new Map(offer.inviting);
   const told = new Set(offer.told);
   const missed = [...offer.missed];
@@ -87,6 +89,10 @@ export async function sharePlacement(
       SAVE_WRITE_TIMEOUT_MS,
       "Document sharing",
     ).catch(() => undefined);
+    // A lost reply can still leave a grant in place. Recheck each affected
+    // Docs row once, even when the folder contains several recipients.
+    for (const { app, url } of batch.documents)
+      if (app === "docs" && !result?.unconfirmed?.includes(url)) refresh.add(url);
     if (!result) {
       retry.push(batch);
       remember(index + 1);
@@ -116,5 +122,6 @@ export async function sharePlacement(
     ).catch(() => [webId]);
     missed.push(...failures);
   }
+  for (const url of refresh) sharingSaved(session, url);
   updatePlacement(offer, { busy: false, retry, inviting, told, missed });
 }

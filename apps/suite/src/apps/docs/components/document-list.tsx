@@ -39,6 +39,7 @@ import { useAppSearchItems } from "@/shell/search/search-context";
 import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { PlacementOffers } from "../../drive/components/placement-offers";
+import { updatePlacementTitle } from "../../drive/state/placement-offers";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
 import { resumeListedPictures } from "../editor/pending-pictures";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
@@ -622,7 +623,15 @@ function AccountDocuments({ session }: { session: PodSession }) {
                 if (!renaming) return;
                 void act(async () => {
                   const stored = await store.read(renaming.entry.url);
-                  if (stored) await store.save(stored, { title: renaming.title });
+                  if (stored) {
+                    const saved = await store.save(stored, { title: renaming.title });
+                    updatePlacementTitle(
+                      session,
+                      saved.url,
+                      saved.data.title,
+                      saved.data.instanceId,
+                    );
+                  }
                   await reload();
                   setRenaming((current) => (current === renaming ? null : current));
                 });

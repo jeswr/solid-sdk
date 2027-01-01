@@ -148,7 +148,7 @@ it.each([
   const second = { ...entry("Second"), url: "https://pod.test/docs/other.ttl" };
   state.store.list.mockResolvedValue([first, second]);
   state.store.read.mockResolvedValue({ data: { body: "<p>Body</p>", format: "text/html" } });
-  const save = deferred<void>();
+  const save = deferred<{ url: string; data: { title: string } }>();
   state.store.save.mockReturnValue(save.promise);
   const { root } = await mount();
   const rename = async (name: string) => {
@@ -183,7 +183,7 @@ it.each([
       );
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => save.resolve());
+    await act(async () => save.resolve({ url: first.url, data: { title: first.title } }));
     expect(document.querySelector("#rename-title")).toBe(input);
     expect(input.value).toBe("Unsaved title");
   } finally {
@@ -370,7 +370,7 @@ it.each([
     .mockReturnValueOnce(old.promise)
     .mockResolvedValueOnce([entry("After")]);
   state.store.read.mockResolvedValue({ data: { body: "<p>Body</p>", format: "text/html" } });
-  state.store.save.mockResolvedValue(undefined);
+  state.store.save.mockResolvedValue({ url: entry("Before").url, data: { title: "After" } });
   const { host, root } = await mount();
   try {
     await act(async () => button("Refresh documents").click());
@@ -453,6 +453,7 @@ it("round46 a row that has gone after its rename leaves the focus in the list", 
   state.store.read.mockResolvedValue({ data: { body: "<p>Body</p>", format: "text/html" } });
   state.store.save.mockImplementation(async () => {
     state.store.list.mockResolvedValue([]);
+    return { url: entry("First").url, data: { title: "Renamed" } };
   });
   const { root } = await mount();
   try {
