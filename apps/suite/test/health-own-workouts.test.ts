@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
 import { sampleGpx } from "../src/apps/health/demo/sample";
 import { saveAppleWorkouts } from "../src/apps/health/lib/data/apple-workouts";
@@ -84,9 +85,17 @@ it("keeps a workout in the shape an imported one has, without a route", async ()
   });
   expect(highlights([], {}, [saved], now)[0]?.text).toBe("1 workout in the last 7 days");
   const file = toFhirRecords([], [], [], [], [], [saved]);
-  expect(JSON.stringify(file.records)).toContain(
-    "Workout: Lunch run, Run\\nDistance: 5.25 km\\nWindy",
-  );
+  expect(file.records.observations).toMatchObject([
+    {
+      metric: "exerciseDuration",
+      unit: "min",
+      value: 30,
+      detail: "Workout: Lunch run, Run\nDistance: 5.25 km",
+      source: "Manual entry",
+    },
+  ]);
+  // The note belongs to the saved workout and stays out of the shared file.
+  expect(JSON.stringify(file.records)).not.toContain("Windy");
 });
 
 it("stores a kind the model has no word for by its name", async () => {

@@ -116,14 +116,22 @@ it("confirms equivalent RDF while rejecting changed or extended GPX indexes", as
   );
 });
 
-it("confirms a create-only record after response loss and preserves a different existing record", async () => {
+it.each([
+  true,
+  false,
+])("confirms a create-only record after response loss without overwriting it (readback available: %s)", async (readable) => {
   const pod = createDemoPod({ root: ROOT });
-  let lose = true;
+  const url = `${ROOT}health/medications/stable.ttl`;
+  let state: "ready" | "confirming" | "checked" = "ready";
   const store = createHealthDataStore(
     async (input, init) => {
+      if (String(input) === url && state === "confirming" && (init?.method ?? "GET") === "GET") {
+        state = "checked";
+        if (!readable) return new Response(null, { status: 503 });
+      }
       const response = await pod.fetch(input, init);
-      if (lose && init?.method === "PUT" && String(input).endsWith("stable.ttl")) {
-        lose = false;
+      if (String(input) === url && state === "ready" && init?.method === "PUT") {
+        state = "confirming";
         throw new Error("Response lost");
       }
       return response;
@@ -133,12 +141,14 @@ it("confirms a create-only record after response loss and preserves a different 
   );
   const save = (draft = DRAFT) =>
     saveRecord(store, OWNER, "medications", "stable", draft, { create: true }, NOW);
-  await expect(save()).rejects.toThrow("Response lost");
-  await save();
+  if (readable) await expect(save()).resolves.toBe(`${url}#it`);
+  else await expect(save()).rejects.toThrow("Response lost");
+  expect(state).toBe("checked");
+  const { etag } = await store.read(url);
+  expect(etag).toBeTruthy();
+  await expect(save()).resolves.toBe(`${url}#it`);
   await expect(save({ ...DRAFT, name: "Different draft" })).rejects.toMatchObject({ status: 412 });
-  expect((await loadRecords(store, "medications")).map((record) => record.name)).toEqual([
-    DRAFT.name,
-  ]);
+  expect(await loadRecords(store, "medications")).toMatchObject([{ name: DRAFT.name, etag }]);
 });
 
 it("keeps a create conflict when confirmation cannot read the existing resource", async () => {
