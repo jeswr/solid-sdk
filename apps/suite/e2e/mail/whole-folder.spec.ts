@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { importSampleMailbox, resetMailDemo } from "./helpers";
@@ -95,6 +96,8 @@ test("puts the signature under a new message, with the cursor above it", async (
   await accessible(page);
   await page.goto("/mail/compose?to=bob@example.org");
   const message = page.getByLabel("Message", { exact: true });
+  // Compose takes focus before the mailbox loads. The first edit stops late signatures.
+  await expect(message).toHaveValue("\n\n-- \nRobin, plot 12");
   await expect(message).toBeFocused();
   await page.keyboard.type("See you there.");
   await expect(message).toHaveValue("See you there.\n\n-- \nRobin, plot 12");
