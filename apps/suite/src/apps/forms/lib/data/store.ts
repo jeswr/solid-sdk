@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 import type { DatasetCore } from "@jeswr/fetch-rdf";
 import {
   build,
@@ -30,6 +31,7 @@ import {
   storable,
   withRight,
 } from "../questions";
+import { recordSingles } from "../seen";
 import { addEnvelope, addFileName, readEnvelope, readFileName } from "./envelope";
 import { addExtras, addRightAnswers, readRightAnswers } from "./extras";
 import { preserveProperties } from "./retained";
@@ -358,7 +360,14 @@ export interface FormsStore {
   keepCopy(form: FormModel, values: FormValues): Promise<void>;
 }
 
+/** Session-scoped comparison keys, never answer text or an RDF dataset. */
+export type AnswerChecks = Map<
+  string,
+  { stamp: string; schema: string } & ({ key: string } | { retryAt: number })
+>;
+
 export function createFormsStore(options: {
+  checks?: AnswerChecks;
   storage: StorageClient;
   /** Atomic folder versions supplied by the transport for pending child deletions. */
   parentVersions?: Map<string, string | undefined>;
@@ -374,7 +383,7 @@ export function createFormsStore(options: {
   /** A cached answer and its version must always come from the same read. */
   const read = new Map<string, CheckedAnswer>();
   const arrivalSummary = async (form: FormModel, dates = true) => {
-    const listing = await listedArrivals(storage, form.shape, dates, read);
+    const listing = await listedArrivals(storage, form.shape, dates, read, options.checks);
     return { times: await listing.distinct(form), listed: listing.times };
   };
   /** Pictures that were shown or added in this tab, so that Undo can put a deleted one back. */
@@ -1033,6 +1042,7 @@ export function createFormsStore(options: {
     arrivalSummary,
     async answers(form, asked = 0) {
       const { answers: listed, files } = await listAnswers(storage, form);
+      const schema = await comparisonKey(JSON.stringify(form.fields));
       const filesOf = Map.groupBy(files, ({ url }) => fileOwner(url));
       const readAnswer = answerReader(form);
       const observed = new Map<string, string | null>();
@@ -1065,7 +1075,10 @@ export function createFormsStore(options: {
             key: await comparisonKey(answer.id),
             ...(display && { answer: { ...answer, dataset: file.dataset } }),
           };
-          if (stamp) read.set(url, item);
+          if (stamp) {
+            read.set(url, item);
+            options.checks?.set(url, { stamp, schema, key: item.key });
+          }
           return item;
         } catch (error) {
           const server = error instanceof StorageError && error.code === "server";
@@ -1294,6 +1307,8 @@ export async function listedArrivals(
   shape: string,
   dates = true,
   read?: Map<string, CheckedAnswer>,
+  checks?: AnswerChecks,
+  budget?: { remaining: number },
 ) {
   const { answers } = await listAnswers(storage, { shape }, dates);
   const times = answers.map(({ sent }) => sent);
@@ -1322,12 +1337,25 @@ export async function listedArrivals(
       )
         return times;
       const readAnswer = answerReader(form);
+      const schema = await comparisonKey(JSON.stringify(form.fields));
       const keys = await mapConcurrent(
         possible,
         async ({ url, stamp }) => {
           signal?.throwIfAborted();
           const known = read?.get(url);
           if (stamp && known?.stamp === stamp && known.form === form) return known.key;
+          // A notice may be interrupted after any batch. Reuse only comparison
+          // keys from unchanged entries read against the same set of fields.
+          const checked = checks?.get(url);
+          if (stamp && checked?.stamp === stamp && checked.schema === schema) {
+            if ("key" in checked) return checked.key;
+            if (budget && Date.now() < checked.retryAt) return undefined;
+          }
+          // Unchecked entries count separately until a later refresh compares them.
+          if (budget) {
+            if (budget.remaining <= 0) return undefined;
+            budget.remaining--;
+          }
           try {
             const { dataset, etag } = await storage.readRdf(url, {
               maxBytes: MAX_ANSWER_BYTES,
@@ -1335,9 +1363,16 @@ export async function listedArrivals(
               ...(signal && { signal }),
             });
             const key = await comparisonKey(readAnswer(dataset).id);
-            if (stamp) read?.set(url, { form, stamp, etag, key });
+            if (stamp) {
+              read?.set(url, { form, stamp, etag, key });
+              checks?.set(url, { stamp, schema, key });
+            }
             return key;
           } catch {
+            // Give other answers a turn before resuming a failed read.
+            // Opening Answers always retries immediately.
+            if (budget && stamp && !signal?.aborted)
+              checks?.set(url, { stamp, schema, retryAt: Date.now() + 60_000 });
             // Unreadable documents still need the author's attention.
             return undefined;
           }
@@ -1349,7 +1384,17 @@ export async function listedArrivals(
       const copies = new Set(
         [...groups.values()].flatMap((group) => group.slice(0, -1).map(({ url }) => url)),
       );
-      return answers.filter(({ url }) => !copies.has(url)).map(({ sent }) => sent);
+      const distinct = answers.filter(({ url }) => !copies.has(url)).map(({ sent }) => sent);
+      // A file without another copy cannot be an older copy promoted to
+      // first arrival by a later rewrite. Only complete comparisons prove this.
+      if (possible.length === candidates.length && keys.every((key) => key !== undefined))
+        recordSingles(
+          distinct,
+          [...groups.values()].flatMap((group) =>
+            group.length === 1 ? group.map(({ sent }) => sent) : [],
+          ),
+        );
+      return distinct;
     },
   };
 }

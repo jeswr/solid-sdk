@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 import type { FormReaderSession } from "@/apps/forms/lib/data/open-store";
 import { formHref } from "@/apps/forms/lib/form-url";
 import { knownForms, newSince, onAnswers } from "@/apps/forms/lib/seen";
@@ -20,18 +21,31 @@ export function createFormNotificationSource(session: FormReaderSession): Notifi
       signal.throwIfAborted();
       const seen = knownForms(session.webId, folder);
       if (!seen.size) return [];
-      const [{ formCandidates, readCandidate }, { listedArrivals }] = await Promise.all([
-        import("@/apps/forms/lib/data/browse"),
-        import("@/apps/forms/lib/data/store"),
-      ]);
+      const [{ formCandidates, readCandidate }, { listedArrivals }, { answerChecks }] =
+        await Promise.all([
+          import("@/apps/forms/lib/data/browse"),
+          import("@/apps/forms/lib/data/store"),
+          import("@/apps/forms/lib/data/open-store"),
+        ]);
       signal.throwIfAborted();
       const { storage, urls } = await formCandidates(session);
+      // Four batches of three answer reads across all forms. Preserve
+      // completed comparisons if the source deadline interrupts a refresh.
+      const budget = { remaining: 12 };
+      const checks = answerChecks(session);
       const items = await mapConcurrent(
         urls.filter((url) => seen.has(url)),
         async (url): Promise<SuiteNotification | undefined> => {
           signal.throwIfAborted();
           try {
-            const arrivals = await listedArrivals(storage, `${url}#form`);
+            const arrivals = await listedArrivals(
+              storage,
+              `${url}#form`,
+              true,
+              undefined,
+              checks,
+              budget,
+            );
             const since = seen.get(url);
             if (!since || !newSince(arrivals.times, since)) return;
             signal.throwIfAborted();

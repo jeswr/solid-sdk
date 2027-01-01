@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import dns from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -401,7 +402,7 @@ it("keeps a seen copy read when the original is reformatted later", async () => 
 });
 
 it("counts a new submission in the same second as a seen copy of an earlier answer", async () => {
-  const { source, form, session, library } = await fixture();
+  const { source, form, session, library, folder, pod } = await fixture();
   const { model, url } = form;
   const { store } = library;
   const values = toValues(model, { [model.fields[0]?.key as string]: "Green" });
@@ -421,6 +422,77 @@ it("counts a new submission in the same second as a seen copy of an earlier answ
     expect(times).toHaveLength(2);
     expect(listed).toHaveLength(3);
     expect(countNew(ALICE, url, times, listed)).toBe(1);
+
+    // Moving only the retry to a later clock tick leaves the earlier tick
+    // with its original file count, but the file there now is the new answer.
+    vi.setSystemTime(Date.now() + 60_000);
+    const retry = page.answers[0]?.urls.find((address) => address !== `${folder}survey-1.ttl`);
+    if (!retry) throw new Error("Expected a retry beside the original");
+    const body = await (await pod.fetch(retry)).text();
+    const changed = await pod.fetch(retry, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: `\n  ${body}\n`,
+    });
+    expect(changed.ok).toBe(true);
+    expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+    const after = await store.arrivalSummary(model);
+    expect(countNew(ALICE, url, after.times, after.listed)).toBe(1);
+    expect((await store.answers(model)).total).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not reopen sixty unchanged answers for a single new notification", async () => {
+  const { source, form, library, requests, folder, pod, as, session } = await fixture();
+  const { model, url } = form;
+  const send = async (n: number) => {
+    const address = `${folder}reply-${String(n).padStart(2, "0")}.ttl`;
+    const values = toValues(model, { [model.fields[0]?.key as string]: "x".repeat(n) });
+    const { body } = await writeAnswer(model, `${address}#response`, values);
+    const result = await pod.fetch(address, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body,
+    });
+    expect(result.ok).toBe(true);
+  };
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    for (let n = 1; n <= 60; n++) await send(n);
+    const page = await library.store.answers(model);
+    expect(page.total).toBe(60);
+    markSeen(ALICE, url, [page.newest], page.newestDistinct ?? page.newestCount, page.newestFiles);
+    vi.setSystemTime(Date.now() + 60_000);
+    await send(61);
+    requests.length = 0;
+    const notices = await source.list(signal());
+    expect(notices[0]?.title).toBe("1 new answer to “Meetup”");
+    expect(JSON.stringify(notices)).not.toContain("xxxxx");
+    const opened = () =>
+      requests.filter(
+        ({ method, url }) => method === "GET" && url.startsWith(folder) && url !== folder,
+      );
+    expect(opened().filter(({ url }) => url !== `${folder}reply-61.ttl`)).toHaveLength(0);
+    expect(opened().length).toBeLessThanOrEqual(1);
+
+    // A new session still has the device's receipt, but must build its own
+    // comparison cache. Each refresh must fit within the notification deadline.
+    const fresh = createFormNotificationSource({ ...session, fetch: as(ALICE) });
+    const compared = new Set<string>();
+    let latest: string | undefined;
+    for (let n = 0; n < 6; n++) {
+      requests.length = 0;
+      latest = (await fresh.list(signal()))[0]?.title;
+      expect(opened().length).toBeLessThanOrEqual(12);
+      for (const { url } of opened()) {
+        expect(compared.has(url)).toBe(false);
+        compared.add(url);
+      }
+    }
+    expect(compared.size).toBe(61);
+    expect(latest).toBe("1 new answer to “Meetup”");
   } finally {
     vi.useRealTimers();
   }

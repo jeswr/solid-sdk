@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { createPodClient } from "@jeswr/storage-client";
 import { folderReceipt } from "@/apps/drive/lib/client/server-gaps";
@@ -9,7 +10,7 @@ import { sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
 import type { PodSession } from "@/lib/session/pod-session";
 import { wacView } from "@/lib/wac-view";
 import { createFormAccess, type FormAccessControl } from "./access";
-import { createFormsStore, type FormsStore } from "./store";
+import { type AnswerChecks, createFormsStore, type FormsStore } from "./store";
 
 const CONTAINER = '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"';
 
@@ -57,6 +58,17 @@ export async function formReader(session: FormReaderSession) {
   return { storage, access: createFormAccess(storage, viewed), parentVersions };
 }
 
+/** Share completed comparisons with this session’s notification source. */
+const checked = new WeakMap<typeof fetch, AnswerChecks>();
+export function answerChecks(session: FormReaderSession): AnswerChecks {
+  let checks = checked.get(session.fetch);
+  if (!checks) {
+    checks = new Map();
+    checked.set(session.fetch, checks);
+  }
+  return checks;
+}
+
 /** One opening per session: a second screen must not see a folder that is still being set up. */
 const opened = new WeakMap<typeof fetch, Promise<FormsLibrary>>();
 export function openForms(session: PodSession): Promise<FormsLibrary> {
@@ -79,6 +91,7 @@ async function openLibrary(session: PodSession): Promise<FormsLibrary> {
   const { url: formsFolder, created } = await ensure("forms/");
   const { storage, access, parentVersions } = await formReader(session);
   const store = createFormsStore({
+    checks: answerChecks(session),
     storage,
     parentVersions,
     formsFolder,

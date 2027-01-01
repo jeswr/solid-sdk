@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 import { deviceWritesEnded } from "@/lib/session/device-storage";
 
 /**
@@ -56,6 +57,14 @@ export function knownForms(person: string, folder: string) {
   );
 }
 
+type Times = readonly (Date | undefined)[];
+// Keep the evidence with this one snapshot. No document names, answer
+// contents or identifiers are saved on the device.
+const singles = new WeakMap<Times, Times>();
+export function recordSingles(arrivals: Times, unique: Times) {
+  singles.set(arrivals, unique);
+}
+
 export function newSince(
   arrivals: readonly (Date | undefined)[],
   last: { when: number; count: number | undefined; files?: number | undefined },
@@ -76,7 +85,10 @@ export function newSince(
   // like a first arrival. No new file arrived at that time in this case.
   if (fresh && files !== undefined && files > count) {
     const atTime = listed.filter((at) => at?.getTime() === last.when).length;
-    fresh = Math.min(fresh, Math.max(0, atTime - files));
+    // A retry may itself have moved to a later date, leaving a new
+    // submission in its place. The file count alone loses that answer.
+    const separate = singles.get(arrivals)?.filter((at) => at?.getTime() === last.when).length ?? 0;
+    fresh = Math.min(fresh, Math.max(0, atTime - files, separate - count));
   }
   return later + fresh;
 }
