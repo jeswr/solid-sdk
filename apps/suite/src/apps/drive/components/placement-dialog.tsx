@@ -191,7 +191,11 @@ function Question({ offer, session, notice }: Props) {
         ) : retry ? (
           retry.map(({ change, documents, unconfirmed }) => (
             <div key={change.webId}>
-              <UnconfirmedSelection documents={documents} unconfirmed={unconfirmed} />
+              <UnconfirmedSelection
+                webId={change.webId}
+                documents={documents}
+                unconfirmed={unconfirmed}
+              />
               {unconfirmed?.length !== documents.length && (
                 <>
                   <p role="alert">

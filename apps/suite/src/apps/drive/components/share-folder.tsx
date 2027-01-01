@@ -45,15 +45,22 @@ export function DocumentNames({ documents }: { documents: readonly FolderDocumen
 }
 
 export function UnconfirmedSelection({
+  webId,
   documents,
   unconfirmed,
 }: {
   documents: readonly FolderDocument[];
+  webId?: string;
   unconfirmed: readonly string[] | undefined;
 }) {
   if (!unconfirmed?.length) return null;
   return (
     <div role="alert">
+      {webId && (
+        <p>
+          Sharing with <bdi>{webId}</bdi>
+        </p>
+      )}
       <p>
         {unconfirmed.length === 1
           ? "We couldn’t confirm this is the same document in the folder. We didn’t share it."
