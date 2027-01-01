@@ -14,7 +14,7 @@ import {
 } from "@jeswr/solid-events";
 import { Badge, Button } from "@jeswr/suite-ui";
 import { UserPlus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { coHostHref } from "@/lib/event-invitation";
 import type { PodSession } from "@/lib/session/pod-session";
 import { PUBLIC_SUITE_URL } from "@/lib/urls";
@@ -64,11 +64,12 @@ export function GrantPreview({ webId }: { webId: string }) {
 
 function PrivateOffer({
   member,
+  nameId,
   card,
   blocked,
   session,
   account,
-}: HostControls & { member: Appointment }) {
+}: HostControls & { member: Appointment; nameId: string }) {
   const [status, setStatus] = useState<"ready" | "sending" | "sent" | "failed" | "check">("ready");
   const active = useMemo(() => sessionGuard(session), [session]);
   const target = hostedTarget(card.url);
@@ -92,11 +93,12 @@ function PrivateOffer({
   return (
     <div className="ev-host-stack">
       <div className="ev-actions">
-        <CopyButton label="Copy private link" value={link} />
+        <CopyButton label="Copy private link" value={link} describedBy={nameId} />
         {status !== "sent" && (
           <Button
             variant="outline"
             size="sm"
+            aria-describedby={nameId}
             disabled={blocked || status === "sending"}
             onClick={() => void send()}
           >
@@ -125,6 +127,7 @@ export function HostTeam(props: HostControls & { check(): void }) {
   const { card, contacts, session, blocked, ask, change, writing, check } = props;
   const { log } = card;
   const team = log.assignments.filter((a) => a.stage !== "ended");
+  const teamId = useId();
   const fields = writing.entries.get("offer");
   const [adding, setAdding] = useState(!!fields);
   const [problem, setProblem] = useState("");
@@ -162,6 +165,7 @@ export function HostTeam(props: HostControls & { check(): void }) {
       <ul className="ev-host-rows">
         {team.map((member) => {
           const name = nameOf(contacts, member.webId);
+          const nameId = `${teamId}-${member.id}`;
           const removable =
             !log.pending ||
             log.pending.phase === "sync" ||
@@ -170,7 +174,9 @@ export function HostTeam(props: HostControls & { check(): void }) {
           return (
             <li className="ev-host-stack" key={member.id}>
               <div className="ev-host-line">
-                <strong dir="auto">{name}</strong>
+                <strong id={nameId} dir="auto">
+                  {name}
+                </strong>
                 <Badge variant="secondary">
                   {member.stage === "active"
                     ? "Co-host"
@@ -182,12 +188,15 @@ export function HostTeam(props: HostControls & { check(): void }) {
                 </Badge>
               </div>
               <p className="ev-muted">{member.duties.map((d) => dutyName[d]).join(" · ")}</p>
-              {live && member.stage === "offered" && <PrivateOffer {...props} member={member} />}
+              {live && member.stage === "offered" && (
+                <PrivateOffer {...props} member={member} nameId={nameId} />
+              )}
               {removable && member.stage !== "closing" && (
                 <div className="ev-actions">
                   <Button
                     size="sm"
                     variant="ghost"
+                    aria-describedby={nameId}
                     disabled={blocked}
                     onClick={() =>
                       ask({

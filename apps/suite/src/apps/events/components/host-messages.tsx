@@ -265,7 +265,7 @@ export function HostHistory({ account, card, session, contacts, blocked }: Props
                   <bdi>{row.actor === session.webId ? "You" : nameOf(contacts, row.actor)}</bdi> ·{" "}
                   <time dateTime={row.created.toISOString()}>{moment(row.created)}</time>
                 </p>
-                <Difference before={row.before} after={row.after} />
+                <Difference before={row.before} after={row.after} contacts={contacts} />
                 <details className="ev-team-details">
                   <summary>Accounts</summary>
                   {row.actor !== session.webId && (
@@ -276,6 +276,19 @@ export function HostHistory({ account, card, session, contacts, blocked }: Props
                   <p>
                     Decided by <bdi>{session.webId}</bdi>
                   </p>
+                  {row.after.suggestedGuest && (
+                    <p>
+                      Guest <bdi>{row.after.suggestedGuest}</bdi>
+                    </p>
+                  )}
+                  {row.after.recipient && (
+                    <p>
+                      {row.operation === "offer" || row.operation === "remove"
+                        ? "Co-host"
+                        : "Guest"}{" "}
+                      <bdi>{row.after.recipient}</bdi>
+                    </p>
+                  )}
                 </details>
               </li>
             ))}

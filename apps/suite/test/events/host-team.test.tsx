@@ -127,18 +127,29 @@ it("confirms both guest rights, retains the WebID on failure and never notifies 
 
 it("names each co-host when focusing copy, delivery and removal controls for two offers", async () => {
   const offered = structuredClone(card);
-  const people = ["Mika","Sam"].map((displayName)=>({
-    displayName, webId: `https://pod.example/${displayName}/profile/card#me`, emails: [],
+  const people = ["Mika", "Sam"].map((displayName) => ({
+    displayName,
+    webId: `https://pod.example/${displayName}/profile/card#me`,
+    emails: [],
   }));
   for (const [i, person] of people.entries()) {
     offered.log.assignments.push({
-      id: String(i).repeat(32), requestId: String(i+2).repeat(32),
-      duties: ["edit"], stage: "offered", webId: person.webId,
+      id: String(i).repeat(32),
+      requestId: String(i + 2).repeat(32),
+      duties: ["edit"],
+      stage: "offered",
+      webId: person.webId,
     });
   }
-  const view = await mount(h(HostTeam, { ...props, contacts: {...props.contacts, people}, card: offered, check }));
+  const view = await mount(
+    h(HostTeam, { ...props, contacts: { ...props.contacts, people }, card: offered, check }),
+  );
   for (const name of ["Remove co-host", "Copy private link", "Send to inbox"]) {
-    const buttons = [...view.host.querySelectorAll("button")].filter(b=>b.textContent===name);
-    expect(buttons.map(b=>document.getElementById(b.getAttribute("aria-describedby") ?? "")?.textContent)).toEqual(["Mika","Sam"]);
+    const buttons = [...view.host.querySelectorAll("button")].filter((b) => b.textContent === name);
+    expect(
+      buttons.map(
+        (b) => document.getElementById(b.getAttribute("aria-describedby") ?? "")?.textContent,
+      ),
+    ).toEqual(["Mika", "Sam"]);
   }
 });

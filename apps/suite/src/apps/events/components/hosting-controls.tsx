@@ -79,13 +79,22 @@ export function useWriting(session: PodSession, url: string) {
   return { entries, change, temporary };
 }
 export type Writing = ReturnType<typeof useWriting>;
-export function CopyButton({ label, value }: { label: string; value: string }) {
+export function CopyButton({
+  label,
+  value,
+  describedBy,
+}: {
+  label: string;
+  value: string;
+  describedBy?: string;
+}) {
   const [fallback, setFallback] = useState(false);
   return (
     <>
       <Button
         variant="outline"
         size="sm"
+        aria-describedby={describedBy}
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(value);
@@ -101,7 +110,13 @@ export function CopyButton({ label, value }: { label: string; value: string }) {
       {fallback && (
         <label className="ev-host-field">
           Select and copy this text
-          <textarea readOnly rows={3} value={value} onFocus={(e) => e.currentTarget.select()} />
+          <textarea
+            aria-describedby={describedBy}
+            readOnly
+            rows={3}
+            value={value}
+            onFocus={(e) => e.currentTarget.select()}
+          />
         </label>
       )}
     </>
@@ -318,7 +333,14 @@ export function EventFacts({ event }: { event: EventData }) {
   );
 }
 
-export function ActionValue({ data }: { data: HostingActionData }) {
+export function ActionValue({
+  data,
+  contacts,
+}: {
+  data: HostingActionData;
+  contacts?: Contacts | undefined;
+}) {
+  const account = (webId: string) => (contacts ? nameOf(contacts, webId) : webId);
   return (
     <div className="ev-host-value">
       {data.actionDay && <span>{dayKey(data.actionDay)} · </span>}
@@ -327,10 +349,10 @@ export function ActionValue({ data }: { data: HostingActionData }) {
           {period({ startDate: data.startDate, endDate: data.endDate })} {zone(data.startDate)}
         </span>
       )}
-      {data.suggestedGuest && <bdi>{data.suggestedGuest}</bdi>}
+      {data.suggestedGuest && <bdi>{account(data.suggestedGuest)}</bdi>}
       {data.recipient && (
         <span>
-          <bdi>{data.recipient}</bdi> ·{" "}
+          <bdi>{account(data.recipient)}</bdi> ·{" "}
         </span>
       )}
       {data.name && <bdi>{data.name}</bdi>}
@@ -348,11 +370,13 @@ export function ActionValue({ data }: { data: HostingActionData }) {
 export function Difference({
   before,
   after,
+  contacts,
   beforeLabel = "Before",
   afterLabel = "After",
 }: {
   before: HostingActionData;
   after: HostingActionData;
+  contacts?: Contacts;
   beforeLabel?: string;
   afterLabel?: string;
 }) {
@@ -361,13 +385,13 @@ export function Difference({
       <div>
         <dt>{beforeLabel}</dt>
         <dd>
-          <ActionValue data={before} />
+          <ActionValue data={before} contacts={contacts} />
         </dd>
       </div>
       <div>
         <dt>{afterLabel}</dt>
         <dd>
-          <ActionValue data={after} />
+          <ActionValue data={after} contacts={contacts} />
         </dd>
       </div>
     </dl>

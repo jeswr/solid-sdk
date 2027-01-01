@@ -137,19 +137,26 @@ it("shows the decision, author, host, time and exact original and proposed text,
 it("uses names in history and keeps the exact chosen guest or co-host in the account disclosure", async () => {
   const change = { actor: owner, created: new Date(), outcome: "applied", before: {} };
   history.mockResolvedValue([
-    { ...change, id: "offer", operation: "offer", after: { recipient: helper, actionText: "Invited" } },
+    {
+      ...change,
+      id: "offer",
+      operation: "offer",
+      after: { recipient: helper, actionText: "Invited" },
+    },
     { ...change, id: "guest", operation: "guest", after: { suggestedGuest: first } },
   ]);
   const people = [
     { displayName: "Mika", webId: helper, emails: [] },
     { displayName: "Sam", webId: first, emails: [] },
   ];
-  await mount(h(HostHistory, { ...props, contacts: { ...contacts, people }}));
+  await mount(h(HostHistory, { ...props, contacts: { ...contacts, people } }));
   await click(button("History"));
   const rows = document.querySelectorAll('[role="dialog"] ol > li');
   expect(rows).toHaveLength(2);
-  for(const person of people) {
-    const row = [...rows].find(el=>el.querySelector("details")?.textContent?.includes(person.webId));
+  for (const person of people) {
+    const row = [...rows].find((el) =>
+      el.querySelector("details")?.textContent?.includes(person.webId),
+    );
     expect(row?.querySelector("dl")?.textContent).toContain(person.displayName);
     expect(row?.querySelector("dl")?.textContent).not.toContain(person.webId);
   }
