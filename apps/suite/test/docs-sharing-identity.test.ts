@@ -142,14 +142,24 @@ it("checks the same instance immediately before writing a companion grant", asyn
   expect(inviting.size).toBe(0);
 });
 
-it.each(["removed shortcut", "unreadable document"])("explains an unconfirmed %s without inviting anyone", async (cause) => {
+it.each([
+  "removed shortcut",
+  "unreadable document",
+])("explains an unconfirmed %s without inviting anyone", async (cause) => {
   const { client, session, folder, denied, privateDocument, writes } = await fixture();
   const { url } = await placeDocument(client, folder, { url: brief });
   const documents = await folderDocuments(client, folder);
-  if (cause === "removed shortcut") expect((await session.fetch(url, {method: "DELETE"})).ok).toBe(true);
+  if (cause === "removed shortcut")
+    expect((await session.fetch(url, { method: "DELETE" })).ok).toBe(true);
   else denied.add(`GET ${brief}`);
   writes.length = 0;
-  const result = await applyToDocuments(session, client, folder, { change: viewer, documents }, signal());
+  const result = await applyToDocuments(
+    session,
+    client,
+    folder,
+    { change: viewer, documents },
+    signal(),
+  );
   denied.clear();
   await privateDocument();
   expect(result.unconfirmed).toEqual([brief]);

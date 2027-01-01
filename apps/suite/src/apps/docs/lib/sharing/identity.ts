@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3 Astra
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { parseDocument } from "@jeswr/solid-docs/document";
@@ -68,7 +69,7 @@ export function forDocument(session: SharingSession, expected: SharingIdentity):
           expected.storageUrl !== session.storageUrl
         )
           throw new UnconfirmedDocument();
-        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : null);
         signal?.throwIfAborted();
         const fresh = await readForSharing(
           { ...session, fetch: (url, options) => session.fetch(url, { ...options, signal }) },

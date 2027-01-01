@@ -339,7 +339,9 @@ it("explains when the chosen document could not be confirmed and sends no invita
   expect(screen.getByRole("dialog").textContent).toMatch(/couldn’t confirm.*same document/i);
   expect(screen.getByRole("dialog").textContent).toMatch(/didn’t share/i);
   for (const person of [viewer, editor])
-    expect(screen.getAllByRole("alert").some(node => node.textContent?.includes(person))).toBe(true);
+    expect(screen.getAllByRole("alert").some((node) => node.textContent?.includes(person))).toBe(
+      true,
+    );
   expect(tell).not.toHaveBeenCalled();
   expect(screen.queryByText("Document access confirmed.")).toBeNull();
 });
