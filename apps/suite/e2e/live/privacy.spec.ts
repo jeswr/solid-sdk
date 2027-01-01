@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // Who can read what the apps save, asked of a real server by someone who isn't signed in. The pod
 // here lets anyone read whatever is put in it unless a folder says otherwise.
 import type { BrowserContext, Page } from "@playwright/test";
@@ -19,13 +20,13 @@ test.describe.configure({ mode: "serial" });
 // (packages/pod-access/src/owner-only.test.ts, "rules above a CSS-dialect ACP pod"), and
 // playwright.live.config.ts leaves this file out there.
 
-const mailbox = {
+const mailbox = (id: string) => ({
   name: "post.mbox",
   mimeType: "application/mbox",
   buffer: Buffer.from(
-    "From a@example.org Tue Dec 01 09:00:00 2026\r\nFrom: a@example.org\r\nTo: robin@example.com\r\nSubject: Results\r\nMessage-ID: <results@example.org>\r\n\r\nBody\r\n",
+    `From a@example.org Tue Dec 01 09:00:00 2026\r\nFrom: a@example.org\r\nTo: robin@example.com\r\nSubject: Results\r\nMessage-ID: <${id}@example.org>\r\n\r\nBody\r\n`,
   ),
-};
+});
 const button = (page: Page, name: string | RegExp) =>
   page.getByRole("button", { name, exact: true }).first();
 
@@ -72,7 +73,7 @@ const SAVE: Record<string, (page: Page) => Promise<void>> = {
   },
   "mail/": async (page) => {
     await page.goto("/mail/import");
-    await page.getByLabel("Mailbox file", { exact: true }).setInputFiles(mailbox);
+    await page.getByLabel("Mailbox file", { exact: true }).setInputFiles(mailbox("results"));
     await button(page, "Import mailbox").click();
     await expect(page.getByRole("link", { name: "Open Inbox", exact: true })).toBeVisible();
   },
@@ -181,13 +182,22 @@ test("Notes says when anyone can read its folder, and makes it private", async (
 test("Mail saves nothing while anyone can read its folder", async ({ browser }) => {
   const folder = `${robin.person.storage}mail/`;
   await openToEveryone(browser, robin.person, folder);
+  expect(await strangerGets(folder)).toBe(200);
   const page = await robin.context.newPage();
+  const writes: string[] = [];
+  await onWrite(page, ({ method, url }) => {
+    if (url.startsWith(folder)) writes.push(`${method} ${url}`);
+    return "send";
+  });
   await page.goto("/mail/import");
-  await page.getByLabel("Mailbox file", { exact: true }).setInputFiles(mailbox);
+  // The first test already imported "results". A duplicate needs no save.
+  await page.getByLabel("Mailbox file", { exact: true }).setInputFiles(mailbox("followup"));
   await button(page, "Import mailbox").click();
   await expect(
     page.getByRole("main").getByText(/your Mail folder, so nothing was saved/),
   ).toBeVisible();
+  await settled(page);
+  expect(writes).toEqual([]);
   await button(page, "Make private").click();
   await expect(page.getByText("Your Mail folder is private now")).toBeVisible();
   expect(await strangerGets(folder)).toBe(401);

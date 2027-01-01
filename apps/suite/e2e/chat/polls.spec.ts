@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { DEMO_WEBID } from "../../src/lib/demo-pod/constants";
@@ -9,6 +10,20 @@ import { aboveKeyboard, backToList, createRoom, onPhone, resetChatDemo } from ".
 
 test.use({ locale: "en", storageState: { cookies: [], origins: [] } });
 test.beforeEach(async ({ page }) => {
+  // Chrome delivers storage events at the window in registration order, even
+  // to capture listeners. Suspend delivery before the shell can see sign-out.
+  await page.addInitScript(() => {
+    let away = false;
+    window.addEventListener("pagehide", (event) => {
+      away = !event.isTrusted && event.persisted;
+    });
+    window.addEventListener("pageshow", () => {
+      away = false;
+    });
+    window.addEventListener("storage", (event) => {
+      if (away) event.stopImmediatePropagation();
+    });
+  });
   await resetChatDemo(page);
   await createRoom(page);
 });
@@ -326,17 +341,11 @@ async function fillPoll(page: Page) {
 
 // Model a suspended editor that misses storage events while another tab signs
 // out and back in. The account menu, storage, locks and demo pod are real.
-async function discardWhileAway(editor: Page, other: Page) {
+async function discardWhileAway(editor: Page, other: Page, lock: string) {
   const address = editor.url();
-  await editor.evaluate(() => {
-    const away = new AbortController();
-    window.addEventListener("storage", (event) => event.stopImmediatePropagation(), {
-      capture: true,
-      signal: away.signal,
-    });
-    window.addEventListener("pageshow", () => away.abort(), { once: true });
-    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
-  });
+  await editor.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
+  );
   await other.goto(address);
   await expect(other.getByRole("button", { name: "Create poll", exact: true })).toBeVisible();
   await signOutWithOneMessage(other);
@@ -345,7 +354,7 @@ async function discardWhileAway(editor: Page, other: Page) {
     .poll(() =>
       other.evaluate(
         (name) => Object.keys(localStorage).filter((key) => key.startsWith(name.slice(0, -1))),
-        pollLock(editor),
+        lock,
       ),
     )
     .toEqual([]);
@@ -371,7 +380,7 @@ test("Discard stops a waiting Create even after the account signs back in", asyn
     await editor.getByRole("button", { name: "Create", exact: true }).click();
     await expect(editor.getByRole("button", { name: "Creating…" })).toBeDisabled();
     await expectWaiting(page, lock);
-    await discardWhileAway(page, other);
+    await discardWhileAway(page, other, lock);
     await restoreEditor(page);
   } finally {
     await releasePoll(page, lock);
@@ -393,7 +402,7 @@ test("a restored editor loads the new poll before changing an answer", async ({
   const editor = await fillPoll(page);
   const other = await context.newPage();
   try {
-    await discardWhileAway(page, other);
+    await discardWhileAway(page, other, lock);
     await other.getByRole("button", { name: "Create poll", exact: true }).click();
     await other.getByLabel("Question", { exact: true }).fill("Where next?");
     await other.getByLabel("Answer 1", { exact: true }).fill("Leeds");

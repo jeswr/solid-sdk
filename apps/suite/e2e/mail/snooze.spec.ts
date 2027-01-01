@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { finger, hideKeyboard, keyboardOverlay } from "../touch";
@@ -108,73 +109,76 @@ test("Snooze a selection and undo it", async ({ page }) => {
   await expect(row(page)).toBeVisible();
   await expect(row(page, second)).toBeVisible();
 });
-test("Choose a local time in the reader, change it and unsnooze", async ({ page }) => {
-  await openThread(page, subject);
-  await page
-    .getByRole("region", { name: "Conversation", exact: true })
-    .getByRole("button", { name: "Snooze", exact: true })
-    .click();
-  const time = picker(page).getByLabel("Date and time", { exact: true });
-  await time.fill("yesterday 5pm");
-  await action(page, "Save").click();
-  await expect(picker(page).getByRole("alert")).toContainText("future");
-  await time.fill("tomorrow 5pm");
-  const phone = (page.viewportSize()?.width ?? 0) < 640;
-  if (phone) {
-    const { visible } = await keyboardOverlay(page, 380);
-    for (const control of [time, action(page, "Save")]) {
-      await expect(control).toBeInViewport({ ratio: 1 });
-      await expect
-        .poll(() => control.evaluate((el) => el.getBoundingClientRect().bottom))
-        .toBeLessThanOrEqual(visible);
+test.describe("Snooze controls", () => {
+  // The web shell tracks the on-screen keyboard only on touch-capable devices.
+  test.use({ hasTouch: ({ viewport }, use) => use((viewport?.width ?? 0) < 640) });
+  test("Choose a local time in the reader, change it and unsnooze", async ({ page }) => {
+    await openThread(page, subject);
+    await page
+      .getByRole("region", { name: "Conversation", exact: true })
+      .getByRole("button", { name: "Snooze", exact: true })
+      .click();
+    const time = picker(page).getByLabel("Date and time", { exact: true });
+    await time.fill("yesterday 5pm");
+    await action(page, "Save").click();
+    await expect(picker(page).getByRole("alert")).toContainText("future");
+    await time.fill("tomorrow 5pm");
+    const phone = (page.viewportSize()?.width ?? 0) < 640;
+    if (phone) {
+      const { visible } = await keyboardOverlay(page, 380);
+      for (const control of [time, action(page, "Save")]) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+        await expect
+          .poll(() => control.evaluate((el) => el.getBoundingClientRect().bottom))
+          .toBeLessThanOrEqual(visible);
+      }
     }
-  }
-  await expect(action(page, "Save")).toBeInViewport();
-  await action(page, "Save").click();
-  if (phone) await hideKeyboard(page);
-  await expect(picker(page)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/mail\/inbox/);
-  await expect(row(page)).toHaveCount(0);
-  await saved(page);
-  await page.goto("/mail/snoozed");
-  await expect(row(page).locator(".mail-return")).toHaveAttribute(
-    "datetime",
-    "2027-03-28T16:00:00.000Z",
-  );
-  await row(page).getByRole("checkbox").check();
-  await action(page, "Change snooze time").click();
-  await choose(page, /^Next week/);
-  await expect(row(page).locator(".mail-return")).toHaveAttribute(
-    "datetime",
-    "2027-03-29T08:00:00.000Z",
-  );
-  await row(page).focus();
-  await page.keyboard.press("b");
-  await choose(page, /^Unsnooze$/);
-  await expect(row(page)).toHaveCount(0);
-  await page.goto("/mail/inbox");
-  await expect(row(page)).toBeVisible();
-  await expect(row(page).locator(".mail-return")).toHaveCount(0);
-});
+    await expect(action(page, "Save")).toBeInViewport();
+    await action(page, "Save").click();
+    if (phone) await hideKeyboard(page);
+    await expect(picker(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/mail\/inbox/);
+    await expect(row(page)).toHaveCount(0);
+    await saved(page);
+    await page.goto("/mail/snoozed");
+    await expect(row(page).locator(".mail-return")).toHaveAttribute(
+      "datetime",
+      "2027-03-28T16:00:00.000Z",
+    );
+    await row(page).getByRole("checkbox").check();
+    await action(page, "Change snooze time").click();
+    await choose(page, /^Next week/);
+    await expect(row(page).locator(".mail-return")).toHaveAttribute(
+      "datetime",
+      "2027-03-29T08:00:00.000Z",
+    );
+    await row(page).focus();
+    await page.keyboard.press("b");
+    await choose(page, /^Unsnooze$/);
+    await expect(row(page)).toHaveCount(0);
+    await page.goto("/mail/inbox");
+    await expect(row(page)).toBeVisible();
+    await expect(row(page).locator(".mail-return")).toHaveCount(0);
+  });
 
-test.describe("Row menu", () => {
-  test.use({ hasTouch: true });
   test("Right-click or long-press to snooze, then find the conversation in search", async ({
     page,
   }) => {
     const dinner = row(page);
+    const heading = picker(page).getByRole("heading", { name: "Snooze", exact: true });
     await dinner.scrollIntoViewIfNeeded();
     if ((page.viewportSize()?.width ?? 0) < 640) {
       const box = await dinner.boundingBox();
       if (!box) throw new Error("Missing conversation");
       const touch = await finger(page);
       await touch.down([box.x + box.width / 2, box.y + box.height / 2]);
-      await page.clock.fastForward(600);
+      // Wait for the real press and make sure lifting the finger keeps the picker open.
+      await expect(heading).toBeVisible();
       await touch.up();
     } else {
       await dinner.click({ button: "right" });
     }
-    await expect(picker(page).getByRole("heading", { name: "Snooze", exact: true })).toBeVisible();
+    await expect(heading).toBeVisible();
     await choose(page, /^Later today/);
     await expect(dinner).toHaveCount(0);
     await expect(page).toHaveURL(/\/mail\/inbox$/);
