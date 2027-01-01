@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 import { createRequire } from "node:module";
 import type AxeBuilder from "@axe-core/playwright";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { BucketTable, type ChartSeries, TrendChart } from "../src/apps/health/components/charts";
 import { trendText } from "../src/apps/health/components/dashboard";
 import { recordSchema } from "../src/apps/health/components/record-sheet";
@@ -22,6 +22,11 @@ const axe = createRequire(requireSuite.resolve("@axe-core/playwright"))("axe-cor
 };
 
 it("exposes aggregate values consistently and supports one tab stop with arrow-key point inspection", async () => {
+  // The chart includes the year only for readings outside the current calendar year.
+  vi.setSystemTime(new Date(2026, 11, 31, 12));
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const series: ChartSeries[] = [
     {
       label: "Weight",
@@ -32,13 +37,17 @@ it("exposes aggregate values consistently and supports one tab stop with arrow-k
       ],
     },
   ];
-  const view = await mount(
-    h(TrendChart, { series, unit: "kg", label: "Weight over 7d. Daily averages in kg." }),
-  );
+  const props = { series, unit: "kg", label: "Weight over 7d. Daily averages in kg." };
+  const view = await mount(h(TrendChart, props));
   const chart = view.host.querySelector("svg");
   expect(chart?.getAttribute("role")).toBe("group");
   expect(chart?.getAttribute("aria-label")).toMatch(
     /Latest: Weight, Sun,? (1 Nov|Nov 1): average of 2 readings: 80\.2 kg\./,
+  );
+  vi.setSystemTime(new Date(2027, 0, 1, 12));
+  await view.render(h(TrendChart, props));
+  expect(view.host.querySelector("svg")?.getAttribute("aria-label")).toMatch(
+    /Latest: Weight, Sun,? (1 Nov 2026|Nov 1, 2026): average of 2 readings: 80\.2 kg\./,
   );
   expect(view.host.querySelectorAll('circle[tabindex="0"]')).toHaveLength(1);
   const points = view.host.querySelectorAll<SVGCircleElement>('circle[role="button"]');
