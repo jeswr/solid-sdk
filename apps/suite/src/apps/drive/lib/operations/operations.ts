@@ -104,9 +104,9 @@ function transferIdentity(record: TrashRecord, status = record.status, lease?: D
 // Even a renewal by the original transfer invalidates the version we are about to
 // restore, purge or retire. Only a board's restore has a heartbeat of its own in this
 // tab, and its renewals change nothing.
-function recoveryIdentity(record: TrashRecord, status = record.status): string {
+function recoveryIdentity(record: TrashRecord): string {
   const own = !!record.leaseOwner && liveTransfers.has(record.leaseOwner);
-  return transferIdentity(record, status, own ? undefined : record.leaseUntil);
+  return transferIdentity(record, record.status, own ? undefined : record.leaseUntil);
 }
 
 function requireRecoveryIdentity(record: TrashRecord, expected: string | undefined): void {
@@ -741,14 +741,14 @@ async function checkPromotion(
   client: DriveClient,
   driveRoot: string,
   record: TrashRecord,
-  status: "partial" | "complete",
+  promoted: string,
 ) {
   const current = await client.readRdf(indexUrlOf(driveRoot)).catch(() => null);
   // A failed read still needs the slot receipt. A missing index retires the record.
   if (current === null) return "unconfirmed";
   if (!current) return "changed";
   const found = recoveryIdentity(trashIndexFrom(current.dataset).record(record.value));
-  if (found === recoveryIdentity(record, status)) return "confirmed";
+  if (found === promoted) return "confirmed";
   return found === recoveryIdentity(record) ? "unconfirmed" : "changed";
 }
 
@@ -768,19 +768,25 @@ async function reconcilePending(
   if (!marked && (await holdsRecovery(client, entry.url, entry.original, record.sourceVersions)))
     return undefined;
   const status = marked ?? "partial";
+  // The receipt ends the lease but still names this transfer. Without a
+  // receipt a partial recovery is only inferred: retain an expired lease,
+  // even if the pending record lost its deadline, until it is settled.
+  const until = marked
+    ? undefined
+    : (record.leaseUntil ?? (record.leaseOwner ? new Date(0) : undefined));
+  const promoted = transferIdentity(record, status, until);
   try {
     await updateIndex(client, driveRoot, (index) => {
       const current = transferRecord(index, entry.url);
       // Another tab may already have made precisely this promotion.
-      requireRecoveryIdentity(
-        current,
-        recoveryIdentity(record, current.status === status ? status : record.status),
-      );
+      if (recoveryIdentity(current) === promoted) return false;
+      requireRecoveryIdentity(current, recoveryIdentity(record));
       current.status = status;
+      current.leaseUntil = until;
     });
   } catch (error) {
     if (error instanceof DriveError && error.kind === "invalid-trash-record") return undefined;
-    const promotion = await checkPromotion(client, driveRoot, record, status);
+    const promotion = await checkPromotion(client, driveRoot, record, promoted);
     if (promotion !== "confirmed") {
       console.warn(new TrashIndexWarning(indexUrlOf(driveRoot), error));
       // A receipt for an earlier owner would stop the new owner's transfer.
@@ -796,6 +802,7 @@ async function reconcilePending(
   }
   // Restore and deletion recheck this capture against the shared index.
   record.status = status;
+  record.leaseUntil = until;
   return status;
 }
 
@@ -1299,7 +1306,8 @@ async function runTrash(
           // the move, even when the selected rows came from a later listing.
           if ((record.pairedWith || isBoardOriginal(client, entry.original)) && entry.etag)
             record.sourceVersions.add(JSON.stringify([entry.url, entry.etag]));
-          record.leaseOwner = undefined;
+          // End the lease but keep its identity. If the PUT commits and its
+          // reply is lost, the fallback receipt still names this transfer.
           record.leaseUntil = undefined;
         }
       });
@@ -1496,6 +1504,7 @@ async function settleBoardMarker(
     requireRecoveryIdentity(record, versions.get(entry.url));
     if (record.status !== "pending") return false;
     record.status = marker.status;
+    record.leaseUntil = undefined;
     versions.set(entry.url, recoveryIdentity(record));
   });
   await removeRecoveryMarker(client, driveRoot, entry, owner, recoveryIdentity(marker.record));
@@ -1947,6 +1956,7 @@ async function restoreEntriesUnlocked(
         slot,
         status,
         leaseOwner,
+        leaseReleased: record.status !== "pending" && !record.leaseUntil,
         receipt: receipt && recoveryIdentity(receipt.record),
         merge,
         resume: restoredLocation !== undefined,
@@ -2086,6 +2096,7 @@ async function restoreEntriesUnlocked(
         const owner = plan.leaseOwner;
         const settled =
           !owner ||
+          plan.leaseReleased ||
           (lease && isBoardOriginal(client, entry.original)) ||
           stoppedTransfers.has(owner) ||
           !!(await checkedRecoveryRecord(client, driveRoot, entry, owner));

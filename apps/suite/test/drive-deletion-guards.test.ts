@@ -122,9 +122,9 @@ it.each([
   expect(result.failed).toHaveLength(1);
 });
 
-// Lose only the final index write. The move itself has finished. With no slot
-// receipt a later listing can only promote the record to a partial recovery.
-async function interruptedMove(receipt: boolean) {
+// Lose only the final index write or its reply. With no slot receipt a later
+// listing can only promote a still-pending record to a partial recovery.
+async function interruptedMove(receipt: boolean, failure: "refused" | "lost reply" = "refused") {
   const pod = await wacPod();
   const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
   const source = `${PRIVATE}secret`;
@@ -139,26 +139,39 @@ async function interruptedMove(receipt: boolean) {
     if (!receipt && args[0].endsWith("/partial.ttl")) throw new TypeError("Stopped");
     return write(...args);
   };
-  pod.intercept(async (url, init) =>
-    init?.method === "PUT" && !pod.pod.has(source) && url === index
-      ? new Response(null, { status: 503 })
-      : undefined,
-  );
+  if (failure === "lost reply")
+    pod.after(async (url, method, response) => {
+      if (method === "PUT" && !pod.pod.has(source) && url === index && response.ok)
+        throw new TypeError("Connection closed");
+      return response;
+    });
+  else
+    pod.intercept(async (url, init) =>
+      init?.method === "PUT" && !pod.pod.has(source) && url === index
+        ? new Response(null, { status: 503 })
+        : undefined,
+    );
   const moved = await trashItems(client, DRIVE, [await client.stat(source)], { webId: OWNER });
   const [entry] = moved.done;
   if (!entry) throw new Error("Expected a moved file");
   expect(moved.warnings).toHaveLength(1);
   const marker = new URL("partial.ttl", entry.url).href;
   pod.intercept(undefined);
+  pod.after(undefined);
   client.write = write;
   expect(pod.pod.has(marker)).toBe(receipt);
   pod.calls.length = 0;
+  return { client, pod, source, index, entry, marker };
+}
+
+async function expiredMove(receipt: boolean) {
+  const moved = await interruptedMove(receipt);
   const later = Date.now() + 10 * 60_000;
   const clock = vi.spyOn(Date, "now").mockReturnValue(later);
   onTestFinished(() => {
     clock.mockRestore();
   });
-  return { client, pod, source, index, entry, marker };
+  return moved;
 }
 
 async function anotherTab(fetch: typeof globalThis.fetch) {
@@ -172,6 +185,44 @@ async function anotherTab(fetch: typeof globalThis.fetch) {
 }
 
 it.each([
+  "restore",
+  "permanent deletion",
+])("allows %s when the original completion reply was lost", async (operation) => {
+  const { client, pod, source, index, entry, marker } = await interruptedMove(true, "lost reply");
+  const stored = await client.readRdf(index);
+  if (!stored) throw new Error("Missing Trash index");
+  expect(trashIndexFrom(stored.dataset).record(entry.url).status).toBe("complete");
+  const restore = operation === "restore";
+  const result = await (restore ? restoreItems : deleteForever)(client, DRIVE, [entry]);
+  expect(result.failed).toEqual([]);
+  expect(result.done).toHaveLength(1);
+  expect(pod.pod.has(source)).toBe(restore);
+  if (restore) expect(await (await pod.pod.fetch(source)).text()).toBe("secret contents");
+  expect(pod.pod.has(entry.url)).toBe(false);
+  expect(pod.pod.has(marker)).toBe(false);
+  expect(await listTrash(client, DRIVE)).toEqual([]);
+});
+
+it("restores in another tab immediately after listing a receipt-backed move", async () => {
+  const { pod, source, index, entry, marker } = await interruptedMove(true);
+  const { tab, other } = await anotherTab(pod.fetch);
+  const stored = await other.readRdf(index);
+  if (!stored) throw new Error("Missing Trash index");
+  const pending = trashIndexFrom(stored.dataset).record(entry.url);
+  expect(pending.status).toBe("pending");
+  expect(pending.leaseUntil?.getTime()).toBeGreaterThan(Date.now());
+  const rows = await tab.listTrash(other, DRIVE);
+  expect(rows).toMatchObject([{ url: entry.url }]);
+  expect(rows[0]?.status).toBeUndefined();
+  const result = await tab.restoreItems(other, DRIVE, rows);
+  expect(result.failed).toEqual([]);
+  expect(result.done).toHaveLength(1);
+  expect(await (await pod.pod.fetch(source)).text()).toBe("secret contents");
+  expect(pod.pod.has(marker)).toBe(false);
+  expect(await tab.listTrash(other, DRIVE)).toEqual([]);
+});
+
+it.each([
   "same transfer",
   "complete transfer",
   "changed owner",
@@ -183,7 +234,7 @@ it.each([
   "removed index",
 ])("lists only the exact promotion after another tab writes first (%s)", async (change) => {
   const complete = change === "complete transfer";
-  const { client, pod, index, entry, marker } = await interruptedMove(complete);
+  const { client, pod, index, entry, marker } = await expiredMove(complete);
   const { tab, other } = await anotherTab(pod.fetch);
   const write = client.write;
   let advanced = false;
@@ -231,7 +282,7 @@ it.each([
   "restore",
   "permanent deletion",
 ])("rechecks ownership after a confirmed promotion before %s", async (operation) => {
-  const { client, pod, source, index, entry, marker } = await interruptedMove(false);
+  const { client, pod, source, index, entry, marker } = await expiredMove(false);
   const { other } = await anotherTab(pod.fetch);
   let lost = false;
   let changed = false;
@@ -276,7 +327,7 @@ it.each([
 });
 
 it.each(["pending", "unreadable"])("keeps a receipt while the index is still %s", async (state) => {
-  const { client, pod, index, entry, marker } = await interruptedMove(false);
+  const { client, pod, index, entry, marker } = await expiredMove(false);
   let refused = false;
   let checked = false;
   pod.intercept(async (url, init) => {
@@ -299,7 +350,7 @@ it.each([
   true,
   false,
 ])("restores after storage confirms a promotion whose reply was lost (receipt %s)", async (receipt) => {
-  const { client, pod, source, index, entry, marker } = await interruptedMove(receipt);
+  const { client, pod, source, index, entry, marker } = await expiredMove(receipt);
   let lost = false;
   pod.after(async (url, method, response) => {
     if (!lost && url === index && method === "PUT" && response.ok) {
